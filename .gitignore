@@ -1,3 +1,4 @@
+*.pdf
 /target
 pyschlandals/dist
 pyschlandals/target
