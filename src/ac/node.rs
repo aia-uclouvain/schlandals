@@ -1,7 +1,7 @@
 //! This module provide an implementation of a node in an arithmetic circuits.
 
-use malachite::rational::Rational;
 use crate::common::*;
+use malachite::rational::Rational;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 /// Types of node in an AC
@@ -11,16 +11,16 @@ pub enum NodeType {
     /// Sum nodes
     Sum,
     /// Distribution node. Send the value P[d = v] as output and act as input of the circuit
-    Distribution {d: usize, v: usize},
+    Distribution { d: usize, v: usize },
 }
 
 macro_rules! is_node_type {
     ($val:expr, $var:path) => {
         match $val {
-            $var{..} => true,
+            $var { .. } => true,
             _ => false,
         }
-    }
+    };
 }
 
 /// A node structure that represents both internal and distribution nodes.
@@ -66,7 +66,10 @@ impl Node {
     pub fn distribution(distribution: usize, value: usize, probability: Rational) -> Self {
         Node {
             value: probability,
-            nodetype: NodeType::Distribution {d: distribution, v: value},
+            nodetype: NodeType::Distribution {
+                d: distribution,
+                v: value,
+            },
             input_start: 0,
             number_inputs: 0,
             path_value: rational(1.0),
@@ -109,7 +112,7 @@ impl Node {
         // can not name the function "type" since it's a reserved keyword:(
         self.nodetype
     }
-    
+
     /// Returns the start of the input of the node
     pub fn input_start(&self) -> usize {
         self.input_start
@@ -123,7 +126,7 @@ impl Node {
     // --- Setters --- /
 
     /// Sets the value of the node to the given float
-    pub fn set_value(&mut self, value: Rational){
+    pub fn set_value(&mut self, value: Rational) {
         self.value = value
     }
 
@@ -132,17 +135,17 @@ impl Node {
     }
 
     /// Sets the path value of the node to the given float
-    pub fn set_path_value(&mut self, value: Rational){
+    pub fn set_path_value(&mut self, value: Rational) {
         self.path_value = value;
     }
 
     /// Adds the given float to the path value of the node
-    pub fn add_to_path_value(&mut self, value: Rational){
+    pub fn add_to_path_value(&mut self, value: Rational) {
         self.path_value += value;
     }
 
     /// Sets the type of the node
-    pub fn set_type(&mut self, nodetype: NodeType){
+    pub fn set_type(&mut self, nodetype: NodeType) {
         self.nodetype = nodetype;
     }
 
@@ -152,12 +155,12 @@ impl Node {
     }
 
     /// Sets the start of the input of the node
-    pub fn set_input_start(&mut self, input_start: usize){
+    pub fn set_input_start(&mut self, input_start: usize) {
         self.input_start = input_start;
     }
 
     /// Sets the number of input of the node
-    pub fn set_number_inputs(&mut self, number_inputs: usize){
+    pub fn set_number_inputs(&mut self, number_inputs: usize) {
         self.number_inputs = number_inputs;
     }
 }

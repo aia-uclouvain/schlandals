@@ -1,13 +1,13 @@
 use super::*;
+use crate::common::rational;
 use crate::core::problem::Problem;
+use malachite::rational::Rational;
+use rustc_hash::FxHashMap;
 use search_trail::StateManager;
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
-use rustc_hash::FxHashMap;
-use malachite::rational::Rational;
-use crate::common::rational;
 
 struct EdgeConstraint {
     source: isize,
@@ -17,11 +17,19 @@ struct EdgeConstraint {
 
 impl EdgeConstraint {
     fn new(source: isize, target: isize, parameter_variable: isize) -> Self {
-        Self { source, target, parameter_variable }
+        Self {
+            source,
+            target,
+            parameter_variable,
+        }
     }
 
     fn to_cnf(&self, indicator_offset: isize) -> Vec<isize> {
-        vec![-(self.source + indicator_offset), -self.parameter_variable, self.target + indicator_offset]
+        vec![
+            -(self.source + indicator_offset),
+            -self.parameter_variable,
+            self.target + indicator_offset,
+        ]
     }
 }
 
@@ -37,13 +45,16 @@ impl PgParser {
 }
 
 impl Parser for PgParser {
-
     fn problem_from_file(&self, state: &mut StateManager) -> Problem {
         let file = File::open(&self.input).unwrap();
         let reader = BufReader::new(&file);
         // Loading the content of the file. The file is loaded in a single String in which new line
         // have been removed. Then it is split by whitespace, giving only the numbers in the file.
-        let content = reader.lines().map(|l| l.unwrap()).collect::<Vec<String>>().join(" ");
+        let content = reader
+            .lines()
+            .map(|l| l.unwrap())
+            .collect::<Vec<String>>()
+            .join(" ");
         let content = content.split_whitespace().collect::<Vec<&str>>();
 
         let directed = match content[0] {
@@ -83,15 +94,25 @@ impl Parser for PgParser {
             }
             parameter_index += 2;
         }
-        let mut clauses = clauses.iter().map(|c| c.to_cnf(parameter_index - 1)).collect::<Vec<Vec<isize>>>();
+        let mut clauses = clauses
+            .iter()
+            .map(|c| c.to_cnf(parameter_index - 1))
+            .collect::<Vec<Vec<isize>>>();
 
         let content = evidence_from_os_string(&self.evidence);
         let content = content.split_whitespace().collect::<Vec<&str>>();
         if content.len() != 2 {
-            panic!("The evidence should be the source and target nodes (2 strings). Got: {}", content.join(" "));
+            panic!(
+                "The evidence should be the source and target nodes (2 strings). Got: {}",
+                content.join(" ")
+            );
         }
-        let source = *map_node_to_id.get(&content[0]).unwrap_or_else(|| panic!("Source node {} is not in the graph structure", content[0]));
-        let target = *map_node_to_id.get(&content[1]).unwrap_or_else(|| panic!("Target node {} is not in the graph structure", content[1]));
+        let source = *map_node_to_id
+            .get(&content[0])
+            .unwrap_or_else(|| panic!("Source node {} is not in the graph structure", content[0]));
+        let target = *map_node_to_id
+            .get(&content[1])
+            .unwrap_or_else(|| panic!("Target node {} is not in the graph structure", content[1]));
         clauses.push(vec![source + parameter_index - 1]);
         clauses.push(vec![-(target + parameter_index - 1)]);
         create_problem(&distributions, &clauses, state)
@@ -102,7 +123,11 @@ impl Parser for PgParser {
         let reader = BufReader::new(&file);
         // Loading the content of the file. The file is loaded in a single String in which new line
         // have been removed. Then it is split by whitespace, giving only the numbers in the file.
-        let content = reader.lines().map(|l| l.unwrap()).collect::<Vec<String>>().join(" ");
+        let content = reader
+            .lines()
+            .map(|l| l.unwrap())
+            .collect::<Vec<String>>()
+            .join(" ");
         let content = content.split_whitespace().collect::<Vec<&str>>();
 
         let directed = match content[0] {
@@ -142,15 +167,25 @@ impl Parser for PgParser {
             }
             parameter_index += 2;
         }
-        let mut clauses = clauses.iter().map(|c| c.to_cnf(parameter_index - 1)).collect::<Vec<Vec<isize>>>();
+        let mut clauses = clauses
+            .iter()
+            .map(|c| c.to_cnf(parameter_index - 1))
+            .collect::<Vec<Vec<isize>>>();
 
         let content = evidence_from_os_string(&self.evidence);
         let content = content.split_whitespace().collect::<Vec<&str>>();
         if content.len() != 2 {
-            panic!("The evidence should be the source and target nodes (2 strings). Got: {}", content.join(" "));
+            panic!(
+                "The evidence should be the source and target nodes (2 strings). Got: {}",
+                content.join(" ")
+            );
         }
-        let source = *map_node_to_id.get(&content[0]).unwrap_or_else(|| panic!("Source node {} is not in the graph structure", content[0]));
-        let target = *map_node_to_id.get(&content[1]).unwrap_or_else(|| panic!("Target node {} is not in the graph structure", content[1]));
+        let source = *map_node_to_id
+            .get(&content[0])
+            .unwrap_or_else(|| panic!("Source node {} is not in the graph structure", content[0]));
+        let target = *map_node_to_id
+            .get(&content[1])
+            .unwrap_or_else(|| panic!("Target node {} is not in the graph structure", content[1]));
         clauses.push(vec![source + parameter_index - 1]);
         clauses.push(vec![-(target + parameter_index - 1)]);
         clauses

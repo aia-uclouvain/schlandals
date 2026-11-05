@@ -12,15 +12,15 @@
 //! should only be used for learning parameters. For one shot evaluation, the search solver should
 //! be used.
 
+use crate::common::*;
+use rustc_hash::FxHashMap;
 use std::fmt;
-use std::path::PathBuf;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
-use rustc_hash::FxHashMap;
-use crate::common::*;
+use std::path::PathBuf;
 
-use crate::core::problem::{Problem, DistributionIndex, VariableIndex};
 use crate::common::Solution;
+use crate::core::problem::{DistributionIndex, Problem, VariableIndex};
 
 use super::node::*;
 use malachite::rational::Rational;
@@ -48,7 +48,6 @@ pub struct Dac {
 }
 
 impl Dac {
-
     /// Creates a new empty DAC. An input node is created for each distribution in the problem.
     pub fn new(complete: bool) -> Self {
         Self {
@@ -89,7 +88,7 @@ impl Dac {
         }
         node
     }
-    
+
     /// Adds a sum node to the circuit. Returns its index.
     pub fn sum_node(&mut self, number_children: usize) -> Node {
         let mut node = Node::sum();
@@ -125,18 +124,30 @@ impl Dac {
     pub fn input_at(&self, index: usize) -> NodeIndex {
         self.inputs[index]
     }
-    
+
     /// Returns, for a given distribution index and its value, the corresponding node index in the dac
-    pub fn distribution_value_node(&mut self, problem: &Problem, distribution: DistributionIndex, variable: VariableIndex) -> NodeIndex {
+    pub fn distribution_value_node(
+        &mut self,
+        problem: &Problem,
+        distribution: DistributionIndex,
+        variable: VariableIndex,
+    ) -> NodeIndex {
         let distribution_index = problem[distribution].old_index();
         let value_index = problem[variable].index_in_distribution().unwrap();
         let weight = problem[variable].weight().unwrap();
-        if let Some(x) = self.distribution_mapping.get(&(distribution_index, value_index)) {
+        if let Some(x) = self
+            .distribution_mapping
+            .get(&(distribution_index, value_index))
+        {
             *x
         } else {
-            self.nodes.push(Node::distribution(distribution_index, value_index, weight));
-            self.distribution_mapping.insert((distribution_index, value_index), NodeIndex(self.nodes.len()-1));
-            NodeIndex(self.nodes.len()-1)
+            self.nodes
+                .push(Node::distribution(distribution_index, value_index, weight));
+            self.distribution_mapping.insert(
+                (distribution_index, value_index),
+                NodeIndex(self.nodes.len() - 1),
+            );
+            NodeIndex(self.nodes.len() - 1)
         }
     }
 }
@@ -180,7 +191,7 @@ impl Dac {
         if self.is_empty() {
             return;
         }
-        for node in (0..self.nodes.len()-1).map(NodeIndex) {
+        for node in (0..self.nodes.len() - 1).map(NodeIndex) {
             self[node].set_path_value(rational(0.0));
         }
         self.nodes.last_mut().unwrap().set_path_value(rational(1.0));
@@ -227,8 +238,7 @@ impl Dac {
 
 // --- ITERATOR ---
 
-impl Dac
-{
+impl Dac {
     pub fn iter(&self) -> impl Iterator<Item = NodeIndex> + use<> {
         (0..self.nodes.len()).map(NodeIndex)
     }
@@ -238,8 +248,7 @@ impl Dac
     }
 }
 
-
-// --- Indexing the circuit --- 
+// --- Indexing the circuit ---
 
 impl std::ops::Index<NodeIndex> for Dac {
     type Output = Node;
@@ -259,10 +268,8 @@ impl std::ops::IndexMut<NodeIndex> for Dac {
 
 // Visualization as problemviz DOT file
 impl Dac {
-
     /// Returns a DOT representation of the circuit
     pub fn as_graphviz(&self) -> String {
-
         let dist_node_attributes = String::from("shape=doublecircle,style=filled");
         let prod_node_attributes = String::from("shape=square,style=filled");
         let sum_node_attributes = String::from("shape=circle,style=filled");
@@ -270,7 +277,7 @@ impl Dac {
         let mut out = String::new();
         out.push_str("digraph {\ntranksep = 3;\n\n");
 
-        // Generating the nodes in the network 
+        // Generating the nodes in the network
         for node in (0..self.nodes.len()).map(NodeIndex) {
             let id = node.0;
             let value = format!("{:.4}", self[node].value());
@@ -279,17 +286,17 @@ impl Dac {
                     let attributes = &sum_node_attributes;
                     let label = format!("+ {}", value);
                     out.push_str(&format!("\t{id} [{attributes},label=\"{label}\"];\n"));
-                },
+                }
                 NodeType::Product => {
                     let attributes = &prod_node_attributes;
                     let label = format!("x {}", value);
                     out.push_str(&format!("\t{id} [{attributes},label=\"{label}\"];\n"));
-                },
-                NodeType::Distribution{d ,v } => {
+                }
+                NodeType::Distribution { d, v } => {
                     let attributes = &dist_node_attributes;
                     let label = format!("D {} (d{} v{})", value, d, v);
                     out.push_str(&format!("\t{id} [{attributes},label=\"{label}\"];\n"));
-                },
+                }
             }
         }
 
@@ -307,7 +314,6 @@ impl Dac {
         out.push_str("}\n");
         out
     }
-
 }
 
 // Custom text format for the network
@@ -324,7 +330,12 @@ impl fmt::Display for Dac {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         writeln!(f)?;
         write!(f, "inputs")?;
-        for input in self.inputs.iter().copied().map(|node| format!("{}", node.0)) {
+        for input in self
+            .inputs
+            .iter()
+            .copied()
+            .map(|node| format!("{}", node.0))
+        {
             write!(f, " {}", input)?;
         }
         writeln!(f)?;
@@ -332,7 +343,7 @@ impl fmt::Display for Dac {
             match node.get_type() {
                 NodeType::Product => write!(f, "x")?,
                 NodeType::Sum => write!(f, "+")?,
-                NodeType::Distribution {d, v} => write!(f, "d {} {}", d, v)?,
+                NodeType::Distribution { d, v } => write!(f, "d {} {}", d, v)?,
             }
             writeln!(f, " {} {}", node.input_start(), node.number_inputs())?;
         }
@@ -364,31 +375,48 @@ impl Dac {
             let l = line.unwrap();
             let split = l.split_whitespace().collect::<Vec<&str>>();
             if l.starts_with("inputs") {
-                dac.inputs = split.iter().skip(1).map(|i| NodeIndex(i.parse::<usize>().unwrap())).collect();
+                dac.inputs = split
+                    .iter()
+                    .skip(1)
+                    .map(|i| NodeIndex(i.parse::<usize>().unwrap()))
+                    .collect();
             } else if l.starts_with('x') || l.starts_with('+') {
-                let values = split.iter().skip(1).take(4).map(|i| i.parse::<usize>().unwrap()).collect::<Vec<usize>>();
+                let values = split
+                    .iter()
+                    .skip(1)
+                    .take(4)
+                    .map(|i| i.parse::<usize>().unwrap())
+                    .collect::<Vec<usize>>();
                 let mut propagation = vec![];
                 let mut i = 5;
                 while i < split.len() {
                     let var = VariableIndex(split[i].parse::<usize>().unwrap());
-                    let value = split[i+1] == "t";
+                    let value = split[i + 1] == "t";
                     propagation.push((var, value));
                     i += 2;
                 }
-                let mut node = if l.starts_with('x') { Node::product() } else { Node::sum() };
+                let mut node = if l.starts_with('x') {
+                    Node::product()
+                } else {
+                    Node::sum()
+                };
                 node.set_input_start(values[2]);
                 node.set_number_inputs(values[3]);
                 dac.nodes.push(node);
             } else if l.starts_with('d') {
-                let values = split.iter().skip(1).map(|i| i.parse::<usize>().unwrap()).collect::<Vec<usize>>();
+                let values = split
+                    .iter()
+                    .skip(1)
+                    .map(|i| i.parse::<usize>().unwrap())
+                    .collect::<Vec<usize>>();
                 let d = values[0];
                 let v = values[1];
                 let mut node: Node = Node::distribution(d, v, rational(0.5));
                 node.set_input_start(values[4]);
                 node.set_number_inputs(values[5]);
-                dac.distribution_mapping.insert((d, v), NodeIndex(dac.nodes.len()-1));
-            }
-            else if !l.is_empty() {
+                dac.distribution_mapping
+                    .insert((d, v), NodeIndex(dac.nodes.len() - 1));
+            } else if !l.is_empty() {
                 panic!("Bad line format: {}", l);
             }
         }

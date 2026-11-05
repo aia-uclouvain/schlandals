@@ -1,10 +1,11 @@
 use clap::ValueEnum;
-use malachite::rational::Rational;
 use malachite::base::num::conversion::traits::RoundingFrom;
 use malachite::base::rounding_modes::RoundingMode::Nearest;
+use malachite::rational::Rational;
 
-pub fn rational<N>(value: N) -> Rational 
-    where Rational: TryFrom<N>
+pub fn rational<N>(value: N) -> Rational
+where
+    Rational: TryFrom<N>,
 {
     match Rational::try_from(value) {
         Ok(v) => v,
@@ -35,7 +36,6 @@ pub enum Caching {
     OmitBinary,
     OmitImplicit,
 }
-
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, ValueEnum)]
 pub enum Loss {
@@ -85,7 +85,6 @@ pub struct Solution {
 }
 
 impl Solution {
-
     pub fn new(lower_bound: Rational, upper_bound: Rational, time_found: u64) -> Self {
         Self {
             lower_bound,
@@ -96,7 +95,7 @@ impl Solution {
 
     pub fn has_converged(&self, epsilon: f64) -> bool {
         let conv_factor = rational((1.0 + epsilon + 0.0000001).powf(2.0));
-        self.upper_bound <= self.lower_bound.clone()*conv_factor
+        self.upper_bound <= self.lower_bound.clone() * conv_factor
     }
 
     pub fn print(&self) {
@@ -108,13 +107,16 @@ impl Solution {
     }
 
     pub fn bounds(&self) -> (f64, f64) {
-        (rational_to_f64(&self.lower_bound), rational_to_f64(&self.upper_bound))
+        (
+            rational_to_f64(&self.lower_bound),
+            rational_to_f64(&self.upper_bound),
+        )
     }
 
     pub fn epsilon(&self) -> f64 {
         let (lb, ub) = self.bounds();
         if lb != 0.0 {
-            (ub / lb ).sqrt() - 1.0
+            (ub / lb).sqrt() - 1.0
         } else {
             f64::MAX
         }
@@ -124,6 +126,14 @@ impl Solution {
 impl std::fmt::Display for Solution {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         let (lb, ub) = self.bounds();
-        write!(f, "Estimated probability {:.8} with bounds [{:.8} {:.8}] (epsilon {}) found in {} seconds", (lb * ub).sqrt(), lb, ub, self.epsilon(), self.time_found)
+        write!(
+            f,
+            "Estimated probability {:.8} with bounds [{:.8} {:.8}] (epsilon {}) found in {} seconds",
+            (lb * ub).sqrt(),
+            lb,
+            ub,
+            self.epsilon(),
+            self.time_found
+        )
     }
 }

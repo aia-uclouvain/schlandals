@@ -27,13 +27,13 @@
 //!     2. The head of the implications can not be a probabilistic variable
 
 use super::*;
+use crate::common::rational;
 use crate::core::problem::Problem;
+use malachite::rational::Rational;
 use search_trail::StateManager;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
-use malachite::rational::Rational;
-use crate::common::rational;
 
 pub struct CnfParser {
     input: PathBuf,
@@ -41,14 +41,12 @@ pub struct CnfParser {
 }
 
 impl CnfParser {
-
     pub fn new(input: PathBuf, evidence: OsString) -> Self {
         Self { input, evidence }
     }
 }
 
 impl Parser for CnfParser {
-
     fn problem_from_file(&self, state: &mut StateManager) -> Problem {
         // First pass to get the distributions
         let distributions = self.distributions_from_file();
@@ -63,14 +61,22 @@ impl Parser for CnfParser {
                     if !line.starts_with('c') && !line.starts_with('p') {
                         // Note: the space before the 0 is important so that clauses like "1 -10 0" are correctly splitted
                         for clause in line.trim_end().split(" 0").filter(|cl| !cl.is_empty()) {
-                            clauses.push(clause.split_whitespace().map(|x| x.parse::<isize>().unwrap()).collect());
+                            clauses.push(
+                                clause
+                                    .split_whitespace()
+                                    .map(|x| x.parse::<isize>().unwrap())
+                                    .collect(),
+                            );
                         }
                     }
                 }
             }
         }
         let content = evidence_from_os_string(&self.evidence);
-        let content = content.split_whitespace().map(|x| x.parse::<isize>().unwrap()).collect::<Vec<isize>>();
+        let content = content
+            .split_whitespace()
+            .map(|x| x.parse::<isize>().unwrap())
+            .collect::<Vec<isize>>();
         let mut clause: Vec<isize> = vec![];
         for literal in content.iter().copied() {
             if literal == 0 {
@@ -95,14 +101,22 @@ impl Parser for CnfParser {
                     if !line.starts_with('c') && !line.starts_with('p') {
                         // Note: the space before the 0 is important so that clauses like "1 -10 0" are correctly splitted
                         for clause in line.trim_end().split(" 0").filter(|cl| !cl.is_empty()) {
-                            clauses.push(clause.split_whitespace().map(|x| x.parse::<isize>().unwrap()).collect());
+                            clauses.push(
+                                clause
+                                    .split_whitespace()
+                                    .map(|x| x.parse::<isize>().unwrap())
+                                    .collect(),
+                            );
                         }
                     }
                 }
             }
         }
         let content = evidence_from_os_string(&self.evidence);
-        let content = content.split_whitespace().map(|x| x.parse::<isize>().unwrap()).collect::<Vec<isize>>();
+        let content = content
+            .split_whitespace()
+            .map(|x| x.parse::<isize>().unwrap())
+            .collect::<Vec<isize>>();
         let mut clause: Vec<isize> = vec![];
         for literal in content.iter().copied() {
             if literal == 0 {
@@ -115,7 +129,6 @@ impl Parser for CnfParser {
         clauses
     }
 
-    
     fn distributions_from_file(&self) -> Vec<Vec<Rational>> {
         let mut distributions: Vec<Vec<Rational>> = vec![];
         let file = File::open(&self.input).unwrap();
@@ -125,7 +138,11 @@ impl Parser for CnfParser {
                 Err(e) => panic!("Problem while parsing the distributions: {}", e),
                 Ok(line) => {
                     if line.starts_with("c p distribution") {
-                        let weights: Vec<Rational> = line.split_whitespace().skip(3).map(|token| rational(token.parse::<f64>().unwrap())).collect();
+                        let weights: Vec<Rational> = line
+                            .split_whitespace()
+                            .skip(3)
+                            .map(|token| rational(token.parse::<f64>().unwrap()))
+                            .collect();
                         distributions.push(weights);
                     }
                 }

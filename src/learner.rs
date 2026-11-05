@@ -1,7 +1,7 @@
-//! This module provides an implementation of a learner which aims at learning distribution 
+//! This module provides an implementation of a learner which aims at learning distribution
 //! parameters from a set of queries. The set of queries is expected to come from a same problem
 //! and to share distributions. The expected value of each query should also be given in the input.
-//! Each of the queries will be compiled in an arithmetic circuit (AC). The compilation can be 
+//! Each of the queries will be compiled in an arithmetic circuit (AC). The compilation can be
 //! partial (using approximations) or exact in function of the input parameters.
 //! Once the queries are compiled, the distributions can be learned with the train function using
 //! gradient descent optimization. Therefore, at each training epoch, the set of queries is evaluated
@@ -16,19 +16,19 @@
 //! Note that the 'tensor_learner' module is equivalent to this learner but uses tensor automatic
 //! backpropagation while this learner computes the gradients for floats.
 
-use std::path::PathBuf;
-use search_trail::StateManager;
-use std::time::{Instant, Duration};
 use crate::ac::ac::*;
 use crate::ac::node::NodeType;
-use crate::logger::Logger;
-use crate::*;
-use rayon::prelude::*;
 use crate::common::rational;
-use malachite::rational::Rational;
-use malachite::base::num::arithmetic::traits::{Pow, Abs};
-use std::ffi::OsString;
+use crate::logger::Logger;
 use crate::parse_csv;
+use crate::*;
+use malachite::base::num::arithmetic::traits::{Abs, Pow};
+use malachite::rational::Rational;
+use rayon::prelude::*;
+use search_trail::StateManager;
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 /// Abstraction used as a typesafe way of retrieving a `DAC` in the `Learner` structure
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -44,14 +44,21 @@ pub struct Learner<const S: bool> {
     clauses: Vec<Vec<Vec<isize>>>,
 }
 
-impl <const S: bool> Learner<S> {
+impl<const S: bool> Learner<S> {
     pub fn new(input: PathBuf, args: &Args) -> Self {
-        rayon::ThreadPoolBuilder::new().num_threads(args.jobs()).build_global().unwrap();
-    
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(args.jobs())
+            .build_global()
+            .unwrap();
+
         // Parsing the input files to retrieve the problem and the queries
         let parser = parser_from_input(input.clone(), Some(OsString::default()));
         let mut train_queries = parse_csv(args.input().to_path_buf());
-        let mut test_queries = if let Some(file) = args.testfile() { parse_csv(file) } else { vec![] };
+        let mut test_queries = if let Some(file) = args.testfile() {
+            parse_csv(file)
+        } else {
+            vec![]
+        };
         let mut clauses = vec![];
         let mut test_clauses = vec![];
         for (query, _) in train_queries.iter() {
@@ -72,11 +79,16 @@ impl <const S: bool> Learner<S> {
         let mut unsoftmaxed_distributions: Vec<Vec<Rational>> = vec![];
         for distribution in distributions.iter() {
             if !args.equal_init() {
-                let unsoftmaxed_vector = distribution.iter().map(|p| rational(p.approx_log())).collect::<Vec<Rational>>();
+                let unsoftmaxed_vector = distribution
+                    .iter()
+                    .map(|p| rational(p.approx_log()))
+                    .collect::<Vec<Rational>>();
                 unsoftmaxed_distributions.push(unsoftmaxed_vector);
-            }
-            else {
-                let unsoftmaxed_vector = distribution.iter().map(|_| rational(1.0/(distribution.len() as f64).log(std::f64::consts::E))).collect::<Vec<Rational>>();
+            } else {
+                let unsoftmaxed_vector = distribution
+                    .iter()
+                    .map(|_| rational(1.0 / (distribution.len() as f64).log(std::f64::consts::E)))
+                    .collect::<Vec<Rational>>();
                 unsoftmaxed_distributions.push(unsoftmaxed_vector);
             }
             grads.push(vec![rational(0.0); distribution.len()]);
@@ -89,7 +101,7 @@ impl <const S: bool> Learner<S> {
         let mut test_dataset = Dataset::new(vec![], vec![]);
         while let Some(d) = train_dacs.pop() {
             let expected = train_queries.pop().unwrap().1;
-            train_dataset.add_query(d,expected);
+            train_dataset.add_query(d, expected);
         }
         while let Some(d) = test_dacs.pop() {
             let expected = test_queries.pop().unwrap().1;
@@ -97,11 +109,15 @@ impl <const S: bool> Learner<S> {
         }
         // Initializing the logger
         let mut log: Logger<S> = Logger::default();
-        log.train_init(args.outfolder().as_ref(), train_dataset.len(), test_dataset.len());
+        log.train_init(
+            args.outfolder().as_ref(),
+            train_dataset.len(),
+            test_dataset.len(),
+        );
         Self {
             train: train_dataset,
             test: test_dataset,
-            unsoftmaxed_distributions, 
+            unsoftmaxed_distributions,
             gradients: grads,
             log,
             clauses,
@@ -153,7 +169,11 @@ impl <const S: bool> Learner<S> {
         self.train.get_queries_mut().par_iter_mut().for_each(|d| {
             d.evaluate();
         });
-        self.train.get_queries().iter().map(|d| d.circuit_probability()).collect()
+        self.train
+            .get_queries()
+            .iter()
+            .map(|d| d.circuit_probability())
+            .collect()
     }
 
     // Evaluate the different test DACs and return the results
@@ -165,11 +185,19 @@ impl <const S: bool> Learner<S> {
         self.test.get_queries_mut().par_iter_mut().for_each(|d| {
             d.evaluate();
         });
-        self.test.get_queries().iter().map(|d| d.circuit_probability()).collect()
+        self.test
+            .get_queries()
+            .iter()
+            .map(|d| d.circuit_probability())
+            .collect()
     }
 
     fn recompile_dacs(&mut self, args: &Args) {
-        let distributions: Vec<Vec<Rational>> = self.get_softmaxed_array().iter().map(|d| d.iter().map(|f| f.clone()).collect::<Vec<Rational>>()).collect();
+        let distributions: Vec<Vec<Rational>> = self
+            .get_softmaxed_array()
+            .iter()
+            .map(|d| d.to_vec())
+            .collect();
         let mut train_dacs = generate_dacs(&self.clauses, &distributions, args);
         let mut train_data = vec![];
         while let Some(d) = train_dacs.pop() {
@@ -185,17 +213,17 @@ impl <const S: bool> Learner<S> {
     // and uses the chaine rule of the derivative to cumulatively compute the gradient in the leaves
     pub fn compute_gradients(&mut self, gradient_loss: &[Rational]) {
         self.zero_grads();
+        #[allow(clippy::needless_range_loop)] // the body borrows other fields of `self` mutably
         for query_id in 0..self.train.len() {
             self.train[query_id].zero_paths();
             // Iterate on all nodes from the DAC, top-down way
             for node in self.train[query_id].iter_rev() {
-
                 let start = self.train[query_id][node].input_start();
                 let end = start + self.train[query_id][node].number_inputs();
                 let value = self.train[query_id][node].value().clone();
                 let path_val = self.train[query_id][node].path_value();
 
-                // Update the path value for the children sum, product nodes 
+                // Update the path value for the children sum, product nodes
                 // and compute the gradient for the children leaf distributions
                 for child_index in start..end {
                     let child = self.train[query_id].input_at(child_index);
@@ -206,28 +234,32 @@ impl <const S: bool> Learner<S> {
                             // If the value of the child is 0, then the path value is simply 0
                             let mut val = rational(0.0);
                             if *self.train[query_id][child].value() != 0.0 {
-                                val = path_val.clone() * &value / self.train[query_id][child].value();
+                                val =
+                                    path_val.clone() * &value / self.train[query_id][child].value();
                             }
                             self.train[query_id][child].add_to_path_value(val);
-                        },
+                        }
                         NodeType::Sum => {
                             // If it is a sum node, we simply propagate the path value to the children
                             self.train[query_id][child].add_to_path_value(path_val.clone());
-                        },
-                        NodeType::Distribution { .. } => {},
+                        }
+                        NodeType::Distribution { .. } => {}
                     }
-                    if let NodeType::Distribution { d, v } = self.train[query_id][child].get_type() {
+                    if let NodeType::Distribution { d, v } = self.train[query_id][child].get_type()
+                    {
                         // Compute the gradient for children that are leaf distributions
                         let mut factor = path_val.clone() * &gradient_loss[query_id];
                         if self.train[query_id][node].is_product() {
                             factor *= &value;
                             factor /= self.get_probability(d, v);
                         }
-                        // Compute the gradient contribution for the value used in the node 
+                        // Compute the gradient contribution for the value used in the node
                         // and all the other possible values of the distribution (derivative of the softmax)
                         let mut sum_other_w = rational(0.0);
                         let child_w = self.get_probability(d, v);
-                        for params in (0..self.unsoftmaxed_distributions[d].len()).filter(|i| *i != v) {
+                        for params in
+                            (0..self.unsoftmaxed_distributions[d].len()).filter(|i| *i != v)
+                        {
                             let weight = self.get_probability(d, params);
                             self.gradients[d][params] -= factor.clone() * &weight * &child_w;
                             sum_other_w += &weight;
@@ -242,7 +274,11 @@ impl <const S: bool> Learner<S> {
     /// Update the distributions with the computed gradients and the learning rate, following an SGD approach
     pub fn update_distributions(&mut self, learning_rate: f64) {
         let lr = rational(learning_rate);
-        for (distribution, grad) in self.unsoftmaxed_distributions.iter_mut().zip(self.gradients.iter()) {
+        for (distribution, grad) in self
+            .unsoftmaxed_distributions
+            .iter_mut()
+            .zip(self.gradients.iter())
+        {
             for (value, grad) in distribution.iter_mut().zip(grad.iter()) {
                 *value -= grad * &lr;
             }
@@ -257,14 +293,17 @@ impl <const S: bool> Learner<S> {
         self.log.start_train();
         let start = Instant::now();
         let to = Duration::from_secs(params.ltimeout());
-        
+
         // Evaluate the test set before training, if it exists
-        if self.test.len() != 0 {
+        if !self.test.is_empty() {
             let predictions = self.test();
-            let test_loss = predictions.iter().enumerate().map(|(i, prediction)| {
-                params.loss().loss(prediction, self.test.expected(i))
-            }).collect::<Vec<Rational>>();
-            self.log.log_test(&test_loss, params.epsilon(), &predictions);
+            let test_loss = predictions
+                .iter()
+                .enumerate()
+                .map(|(i, prediction)| params.loss().loss(prediction, self.test.expected(i)))
+                .collect::<Vec<Rational>>();
+            self.log
+                .log_test(&test_loss, params.epsilon(), &predictions);
         }
 
         // Training loop
@@ -272,28 +311,39 @@ impl <const S: bool> Learner<S> {
         let mut train_grad = vec![rational(0.0); self.train.len()];
         for e in 0..params.nepochs() {
             // Update the learning rate
-            let learning_rate = params.lr() * params.lr_drop().powf(((1+e) as f64/ params.epoch_drop() as f64).floor());
+            let learning_rate = params.lr()
+                * params
+                    .lr_drop()
+                    .powf(((1 + e) as f64 / params.epoch_drop() as f64).floor());
             // Forward pass
             let predictions = self.evaluate();
             // Compute the loss and the gradients
             for i in 0..predictions.len() {
                 train_loss[i] = params.loss().loss(&predictions[i], self.train.expected(i));
-                train_grad[i] = params.loss().gradient(&predictions[i], self.train.expected(i));
+                train_grad[i] = params
+                    .loss()
+                    .gradient(&predictions[i], self.train.expected(i));
             }
             let avg_loss = train_loss.iter().sum::<Rational>() / rational(train_loss.len());
             self.compute_gradients(&train_grad);
             // Update the parameters
             self.update_distributions(learning_rate);
             // Log the epoch
-            self.log.log_epoch(&train_loss, learning_rate, params.epsilon(), &predictions);
+            self.log
+                .log_epoch(&train_loss, learning_rate, params.epsilon(), &predictions);
             // Early stopping
             if (avg_loss.clone() - prev_loss.clone()).abs() < params.early_stop_delta() {
                 count_no_improve += 1;
             } else {
                 count_no_improve = 0;
             }
-            if avg_loss < rational(params.early_stop_threshold()) || count_no_improve >= params.patience() {
-                println!("breaking at epoch {} with avg_loss {} and prev_loss {}", e, avg_loss, prev_loss);
+            if avg_loss < rational(params.early_stop_threshold())
+                || count_no_improve >= params.patience()
+            {
+                println!(
+                    "breaking at epoch {} with avg_loss {} and prev_loss {}",
+                    e, avg_loss, prev_loss
+                );
                 break;
             }
             prev_loss = avg_loss;
@@ -308,19 +358,22 @@ impl <const S: bool> Learner<S> {
                 self.recompile_dacs(params);
             }
         }
-        
+
         // Evaluate the test set after training, if it exists
-        if self.test.len() != 0 {
+        if !self.test.is_empty() {
             let predictions = self.test();
-            let test_loss = predictions.iter().enumerate().map(|(i, prediction)| {
-                params.loss().loss(prediction, self.test.expected(i))
-            }).collect::<Vec<Rational>>();
-            self.log.log_test(&test_loss, params.epsilon(), &predictions);
+            let test_loss = predictions
+                .iter()
+                .enumerate()
+                .map(|(i, prediction)| params.loss().loss(prediction, self.test.expected(i)))
+                .collect::<Vec<Rational>>();
+            self.log
+                .log_test(&test_loss, params.epsilon(), &predictions);
         }
     }
 }
 
-impl <const S: bool> std::ops::Index<DacIndex> for Learner<S> {
+impl<const S: bool> std::ops::Index<DacIndex> for Learner<S> {
     type Output = Dac;
 
     fn index(&self, index: DacIndex) -> &Self::Output {
@@ -334,30 +387,37 @@ impl <const S: bool> std::ops::Index<DacIndex> for Learner<S> {
 /// Takes in a vector of real numbers and normalizes it to a probability distribution such that
 /// each of the components are in the interval (0, 1) and the components add up to 1. Larger input
 /// components correspond to larger probabilities.
-/// From https://docs.rs/compute/latest/src/compute/functions/statistical.rs.html#43-46
+/// From <https://docs.rs/compute/latest/src/compute/functions/statistical.rs.html#43-46>
 pub fn softmax(x: &[Rational]) -> Vec<Rational> {
     let sum_exp: Rational = x.iter().map(|r| r.pow(10i64)).sum();
     x.iter().map(|r| r.pow(10i64) / &sum_exp).collect()
 }
 
 /// Generates a vector of optional Dacs from a list of input files
-pub fn generate_dacs(queries_clauses: &Vec<Vec<Vec<isize>>>, distributions: &[Vec<Rational>], args: &Args) -> Vec<Dac> {
-    queries_clauses.par_iter().map(|clauses| {
-        // We compile the input. This can either be a .cnf file or a fdac file.
-        // If the file is a fdac file, then we read directly from it
-        let mut state = StateManager::default();
-        let problem = create_problem(distributions, clauses, &mut state); //parser.problem_from_file(&mut state);
-        let propagator = Propagator::new(&mut state);
-        let caching_scheme = CachingScheme::new(args.caching());
-        let component_extractor = ComponentExtractor::new(&problem, caching_scheme, &mut state);
-        let compiler = generic_solver(problem, state, component_extractor, propagator, &args);
-        let parameters = SolverParameters::new(&args);
-        match compiler {
-            crate::GenericSolver::Compiler(mut s) => s.compile(&parameters),
-            crate::GenericSolver::LogCompiler(mut s) => s.compile(&parameters),
-            _ => panic!("Search solver used for learning"),
-        }
-    }).collect::<Vec<_>>()
+pub fn generate_dacs(
+    queries_clauses: &Vec<Vec<Vec<isize>>>,
+    distributions: &[Vec<Rational>],
+    args: &Args,
+) -> Vec<Dac> {
+    queries_clauses
+        .par_iter()
+        .map(|clauses| {
+            // We compile the input. This can either be a .cnf file or a fdac file.
+            // If the file is a fdac file, then we read directly from it
+            let mut state = StateManager::default();
+            let problem = create_problem(distributions, clauses, &mut state); //parser.problem_from_file(&mut state);
+            let propagator = Propagator::new(&mut state);
+            let caching_scheme = CachingScheme::new(args.caching());
+            let component_extractor = ComponentExtractor::new(&problem, caching_scheme, &mut state);
+            let compiler = generic_solver(problem, state, component_extractor, propagator, args);
+            let parameters = SolverParameters::new(args);
+            match compiler {
+                crate::GenericSolver::Compiler(mut s) => s.compile(&parameters),
+                crate::GenericSolver::LogCompiler(mut s) => s.compile(&parameters),
+                _ => panic!("Search solver used for learning"),
+            }
+        })
+        .collect::<Vec<_>>()
 }
 
 /// Structure representing a dataset for the learners. A dataset is a set of queries (boolean
@@ -369,18 +429,19 @@ pub struct Dataset {
 }
 
 impl Dataset {
-
     /// Creates a new dataset from the provided queries and expected probabilities
     pub fn new(queries: Vec<Dac>, expected: Vec<Rational>) -> Self {
-        Self {
-            queries,
-            expected,
-        }
+        Self { queries, expected }
     }
 
     /// Returns size of the dataset
     pub fn len(&self) -> usize {
         self.queries.len()
+    }
+
+    /// Returns true if the dataset has no query
+    pub fn is_empty(&self) -> bool {
+        self.queries.is_empty()
     }
 
     /// Returns a reference to the queries of the dataset
@@ -436,7 +497,6 @@ pub trait LossFunctions {
 }
 
 impl LossFunctions for Loss {
-
     fn loss(&self, predicted: &Rational, expected: &Rational) -> Rational {
         match self {
             Loss::MSE => (predicted - expected).pow(2i64),
@@ -455,7 +515,7 @@ impl LossFunctions for Loss {
                 } else {
                     rational(-1.0)
                 }
-            },
+            }
         }
     }
 }

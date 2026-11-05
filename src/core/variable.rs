@@ -1,11 +1,11 @@
 //! An implementation of a variable in Schlandals. A variable is the core unit
 //! for reasoning in schlandals as they define the distributions.
 
-use search_trail::*;
-use crate::core::problem::{ClauseIndex, DistributionIndex};
-use rustc_hash::FxHashMap;
-use malachite::rational::Rational;
 use super::sparse_set::SparseSet;
+use crate::core::problem::{ClauseIndex, DistributionIndex};
+use malachite::rational::Rational;
+use rustc_hash::FxHashMap;
+use search_trail::*;
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
 pub enum Reason {
@@ -44,8 +44,13 @@ pub struct Variable {
 }
 
 impl Variable {
-    
-    pub fn new(id: usize, weight: Option<Rational>, index_in_distribution: Option<usize>, distribution: Option<DistributionIndex>, state: &mut StateManager) -> Self {
+    pub fn new(
+        id: usize,
+        weight: Option<Rational>,
+        index_in_distribution: Option<usize>,
+        distribution: Option<DistributionIndex>,
+        state: &mut StateManager,
+    ) -> Self {
         Self {
             id,
             weight,
@@ -61,7 +66,7 @@ impl Variable {
             hash: rand::random(),
         }
     }
-    
+
     /// Sets the weight of the variable to the given value
     pub fn set_weight(&mut self, weight: Rational) {
         self.weight = Some(weight);
@@ -71,22 +76,22 @@ impl Variable {
     pub fn set_distribution_index(&mut self, index: usize) {
         self.index_in_distribution = Some(index);
     }
-    
+
     /// Set the distribution of the variable to the given distribution
     pub fn set_distribution(&mut self, distribution: DistributionIndex) {
         self.distribution = Some(distribution);
     }
-    
+
     /// Returns the distribution of the variable
     pub fn distribution(&self) -> Option<DistributionIndex> {
         self.distribution
     }
-    
+
     /// Returns true iff the variable is probabilistic
     pub fn is_probabilitic(&self) -> bool {
         self.weight.is_some()
     }
-    
+
     /// Returns the weight of the variable
     pub fn weight(&self) -> Option<Rational> {
         self.weight.clone()
@@ -100,51 +105,51 @@ impl Variable {
     pub fn old_index(&self) -> usize {
         self.id
     }
-    
+
     /// Sets the variable to the given value. This operation is reverted when
     /// the trail is restored
     pub fn set_value(&self, value: bool, state: &mut StateManager) {
         state.set_option_bool(self.value, value);
     }
-    
+
     /// Returns the value of the variable
     pub fn value(&self, state: &StateManager) -> Option<bool> {
         state.get_option_bool(self.value)
     }
-    
+
     /// Returns the reversible boolean representing the value assignment
     /// of the variable
     pub fn get_value_index(&self) -> ReversibleOptionBool {
         self.value
     }
-    
+
     /// Returns true iff the variable is fixed
     pub fn is_fixed(&self, state: &StateManager) -> bool {
         state.get_option_bool(self.value).is_some()
     }
-    
+
     /// Adds the clause in the positive occurence list
     pub fn add_clause_positive_occurence(&mut self, clause: ClauseIndex, state: &mut StateManager) {
         self.clauses_positive.add(clause, state);
     }
-    
+
     /// Adds the clause in the negative occurence list
     pub fn add_clause_negative_occurence(&mut self, clause: ClauseIndex, state: &mut StateManager) {
         self.clauses_negative.add(clause, state);
     }
-    
+
     /// Sets the decision level for the variable to the given level
     pub fn set_decision_level(&mut self, level: isize) {
         self.decision = level
     }
-    
+
     /// Returns the decision level for the variable. This function assume that the query is done
     /// only on fixed variable since the level is not reversible. Since this function is used in
     /// clause learning, it should always be the case
     pub fn decision_level(&self) -> isize {
         self.decision
     }
-    
+
     /// Sets the reason of the variable. The reason is either a clause or a distribution which forced,
     /// during boolean unit propagation, the variable to take a given value.
     pub fn set_reason(&mut self, reason: Option<Reason>, state: &mut StateManager) {
@@ -155,7 +160,7 @@ impl Variable {
         }
         self.reason = reason;
     }
-    
+
     /// Returns the reason, if any, of the variable.
     pub fn reason(&self, state: &StateManager) -> Option<Reason> {
         if !state.get_bool(self.is_implied) {
@@ -164,17 +169,17 @@ impl Variable {
             self.reason
         }
     }
-    
+
     /// Returns the hash of the variable
     pub fn hash(&self) -> u64 {
         self.hash
     }
-    
+
     /// Sets the assignment position (in the assignment stack) of the variable to the given value
     pub fn set_assignment_position(&self, position: usize, state: &mut StateManager) {
         state.set_usize(self.assignment_position, position);
     }
-    
+
     /// Returns the assignment position (in the assignment stack) of the variable
     pub fn get_assignment_position(&self, state: &StateManager) -> usize {
         state.get_usize(self.assignment_position)
@@ -183,20 +188,30 @@ impl Variable {
     pub fn number_clauses(&self, state: &StateManager) -> usize {
         self.clauses_positive.len(state) + self.clauses_negative.len(state)
     }
-    
+
     // --- ITERATOR --- //
 
     /// Returns an iterator on the clauses in which the variable appears with a positive polarity
-    pub fn iter_clauses_positive_occurence(&self, state: &StateManager) -> impl Iterator<Item = ClauseIndex> + '_ {
+    pub fn iter_clauses_positive_occurence(
+        &self,
+        state: &StateManager,
+    ) -> impl Iterator<Item = ClauseIndex> + '_ {
         self.clauses_positive.iter(state)
     }
-    
+
     /// Returns an iterator on the clauses in which the variable appears with a negative polarity
-    pub fn iter_clauses_negative_occurence(&self, state: &StateManager) -> impl Iterator<Item = ClauseIndex> + '_ {
+    pub fn iter_clauses_negative_occurence(
+        &self,
+        state: &StateManager,
+    ) -> impl Iterator<Item = ClauseIndex> + '_ {
         self.clauses_negative.iter(state)
     }
 
-    pub fn clear_clauses(&mut self, map: &FxHashMap<ClauseIndex, ClauseIndex>, state: &mut StateManager) -> usize {
+    pub fn clear_clauses(
+        &mut self,
+        map: &FxHashMap<ClauseIndex, ClauseIndex>,
+        state: &mut StateManager,
+    ) -> usize {
         self.clauses_positive.clear(map, state);
         self.clauses_negative.clear(map, state);
         self.clauses_positive.len(state) + self.clauses_negative.len(state)

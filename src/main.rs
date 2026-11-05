@@ -1,5 +1,5 @@
-use schlandals::args::Args;
 use clap::Parser;
+use schlandals::args::Args;
 
 fn main() {
     let args = Args::parse();

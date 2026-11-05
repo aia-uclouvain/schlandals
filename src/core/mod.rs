@@ -1,8 +1,8 @@
-pub mod components;
-pub mod problem;
-pub mod sparse_set;
-pub mod literal;
-pub mod variable;
 mod clause;
+pub mod components;
 mod distribution;
 pub mod flags;
+pub mod literal;
+pub mod problem;
+pub mod sparse_set;
+pub mod variable;

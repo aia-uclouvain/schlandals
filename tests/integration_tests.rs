@@ -1,6 +1,6 @@
 #![allow(non_snake_case)]
-use schlandals::*;
 use schlandals::args::Args;
+use schlandals::*;
 
 use std::path::PathBuf;
 
@@ -16,7 +16,7 @@ macro_rules! test_input_with_branching {
                 let sol = solve(args);
                 assert!(($value - sol).abs() < 0.000001);
             }
-            
+
             #[test]
             fn [<compile_ $b _ $name>]() {
                 let mut args = Args::default();

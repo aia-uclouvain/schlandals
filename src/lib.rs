@@ -1,22 +1,22 @@
 // Re-export the modules
-mod solver;
-mod logger;
-pub mod args;
-pub mod common;
-mod branching;
-pub mod core;
-mod parsers;
-mod propagator;
-mod preprocess;
-pub mod learner;
 pub mod ac;
+pub mod args;
+mod branching;
 mod caching;
+pub mod common;
+pub mod core;
+pub mod learner;
+mod logger;
+mod parsers;
+mod preprocess;
+mod propagator;
+mod solver;
 
-use std::ffi::OsString;
-use std::path::PathBuf;
-use std::fs::File;
-use std::io::{Write, BufRead, BufReader};
 use malachite::rational::Rational;
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
 
 use learner::Learner;
 use search_trail::StateManager;
@@ -25,11 +25,11 @@ use core::components::ComponentExtractor;
 use core::problem::Problem;
 use parsers::*;
 
-use propagator::Propagator;
-pub use common::*;
+use args::*;
 use branching::*;
 use caching::*;
-use args::*;
+pub use common::*;
+use propagator::Propagator;
 
 pub use solver::Solver;
 use solver::SolverParameters;
@@ -79,7 +79,10 @@ pub fn solve(args: Args) -> f64 {
 pub fn pysearch(args: Args, distributions: &[Vec<f64>], clauses: &[Vec<isize>]) -> (f64, f64) {
     let mut state = StateManager::default();
     let propagator = Propagator::new(&mut state);
-    let distributions_rational = distributions.iter().map(|d| d.iter().map(|f| rational(*f)).collect::<Vec<Rational>>()).collect::<Vec<Vec<Rational>>>();
+    let distributions_rational = distributions
+        .iter()
+        .map(|d| d.iter().map(|f| rational(*f)).collect::<Vec<Rational>>())
+        .collect::<Vec<Vec<Rational>>>();
     let problem = create_problem(&distributions_rational, clauses, &mut state);
     let caching_scheme = CachingScheme::new(args.caching());
     let component_extractor = ComponentExtractor::new(&problem, caching_scheme, &mut state);
@@ -103,7 +106,10 @@ pub fn parse_csv(filename: PathBuf) -> Vec<(OsString, f64)> {
     for line in reader.lines().skip(1) {
         let l = line.unwrap();
         let split = l.split(',').collect::<Vec<&str>>();
-        ret.push((split[0].parse::<OsString>().unwrap(), split[1].parse::<f64>().unwrap()));
+        ret.push((
+            split[0].parse::<OsString>().unwrap(),
+            split[1].parse::<f64>().unwrap(),
+        ));
     }
     ret
 }
@@ -135,24 +141,34 @@ pub enum GenericSolver {
     LogCompiler(Solver<true, true>),
 }
 
-pub fn generic_solver(problem: Problem, state: StateManager, component_extractor: ComponentExtractor, propagator: Propagator, args: &Args) -> GenericSolver {
+pub fn generic_solver(
+    problem: Problem,
+    state: StateManager,
+    component_extractor: ComponentExtractor,
+    propagator: Propagator,
+    args: &Args,
+) -> GenericSolver {
     let branching: Box<dyn BranchingDecision> = match args.branching() {
         Branching::MinInDegree => Box::<MinInDegree>::default(),
         Branching::MinOutDegree => Box::<MinOutDegree>::default(),
-        Branching::DLCS => Box::<DLCS>::default(),
+        Branching::DLCS => Box::<Dlcs>::default(),
         Branching::DLCSVar => Box::<DLCSVar>::default(),
     };
     if !args.compile() && !args.statistics() {
-        let solver = Solver::<false, false>::new(problem, state, component_extractor, branching, propagator);
+        let solver =
+            Solver::<false, false>::new(problem, state, component_extractor, branching, propagator);
         GenericSolver::Search(solver)
     } else if !args.compile() && args.statistics() {
-        let solver = Solver::<true, false>::new(problem, state, component_extractor, branching, propagator);
+        let solver =
+            Solver::<true, false>::new(problem, state, component_extractor, branching, propagator);
         GenericSolver::LogSearch(solver)
     } else if args.compile() && !args.statistics() {
-        let solver = Solver::<false, true>::new(problem, state, component_extractor, branching, propagator);
+        let solver =
+            Solver::<false, true>::new(problem, state, component_extractor, branching, propagator);
         GenericSolver::Compiler(solver)
     } else {
-        let solver = Solver::<true, true>::new(problem, state, component_extractor, branching, propagator);
+        let solver =
+            Solver::<true, true>::new(problem, state, component_extractor, branching, propagator);
         GenericSolver::LogCompiler(solver)
     }
 }

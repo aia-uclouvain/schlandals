@@ -4,12 +4,15 @@
 //!     2. The sum of the variables' weight must sum to 1
 //!     3. In each model of the input formula, exactly one of the variables is set to true
 
-use super::{problem::{ClauseIndex, VariableIndex}, sparse_set::SparseSet};
-use search_trail::{F64Manager, ReversibleF64, ReversibleUsize, StateManager, UsizeManager};
-use rustc_hash::FxHashMap;
-use malachite::rational::Rational;
+use super::{
+    problem::{ClauseIndex, VariableIndex},
+    sparse_set::SparseSet,
+};
 use malachite::base::num::conversion::traits::RoundingFrom;
 use malachite::base::rounding_modes::RoundingMode::Nearest;
+use malachite::rational::Rational;
+use rustc_hash::FxHashMap;
+use search_trail::{F64Manager, ReversibleF64, ReversibleUsize, StateManager, UsizeManager};
 
 /// A distribution of the input problem
 #[derive(Debug)]
@@ -32,8 +35,13 @@ pub struct Distribution {
 }
 
 impl Distribution {
-    
-    pub fn new(id: usize, first: VariableIndex, size: usize, total_mass: f64, state: &mut StateManager) -> Self {
+    pub fn new(
+        id: usize,
+        first: VariableIndex,
+        size: usize,
+        total_mass: f64,
+        state: &mut StateManager,
+    ) -> Self {
         Self {
             id,
             first,
@@ -60,7 +68,7 @@ impl Distribution {
     pub fn set_unconstrained(&self, state: &mut StateManager) {
         self.clauses.remove_all(state);
     }
-    
+
     /// Returns the initial index of the distribution in the problem
     pub fn old_index(&self) -> usize {
         self.id
@@ -70,7 +78,7 @@ impl Distribution {
     pub fn old_first(&self) -> VariableIndex {
         self.old_first
     }
-    
+
     /// Returns the start of the distribution in the vector of variables in the problem.
     pub fn start(&self) -> VariableIndex {
         self.first
@@ -101,7 +109,11 @@ impl Distribution {
         state.get_usize(self.size)
     }
 
-    pub fn update_clauses(&mut self, map: &FxHashMap<ClauseIndex, ClauseIndex>, state: &mut StateManager) {
+    pub fn update_clauses(
+        &mut self,
+        map: &FxHashMap<ClauseIndex, ClauseIndex>,
+        state: &mut StateManager,
+    ) {
         self.clauses.clear(map, state);
     }
 

@@ -8,15 +8,15 @@
 //! hash of the components are also computing.
 //! This hash is a simple XOR between random bitstring that are assigned durnig the problem creation.
 //! For convenience the DFS extractor also sets the f-reachability and t-reachability once the component is extracted.
-//! 
+//!
 //! This module also exposes a special component extractor that do not detect any components.
 //! It should only be used for debugging purpose to isolate bugs
 
-use super::problem::{ClauseIndex, VariableIndex, Problem, DistributionIndex};
-use search_trail::{ReversibleUsize, StateManager, UsizeManager};
-use malachite::rational::Rational;
-use crate::common::rational;
+use super::problem::{ClauseIndex, DistributionIndex, Problem, VariableIndex};
 use crate::caching::*;
+use crate::common::rational;
+use malachite::rational::Rational;
+use search_trail::{ReversibleUsize, StateManager, UsizeManager};
 
 /// Abstraction used as a typesafe way of retrieving a `Component`
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
@@ -84,7 +84,6 @@ pub struct Component {
 }
 
 impl Component {
-
     pub fn max_probability(&self) -> Rational {
         self.max_probability.clone()
     }
@@ -103,7 +102,9 @@ impl ComponentExtractor {
     pub fn new(g: &Problem, caching_scheme: CachingScheme, state: &mut StateManager) -> Self {
         let nodes = (0..g.number_clauses()).map(ClauseIndex).collect();
         let clause_positions = (0..g.number_clauses()).collect();
-        let distributions = (0..g.number_distributions()).map(DistributionIndex).collect();
+        let distributions = (0..g.number_distributions())
+            .map(DistributionIndex)
+            .collect();
         let distribution_positions = (0..g.number_distributions()).collect();
         let components = vec![Component {
             start: 0,
@@ -148,17 +149,26 @@ impl ComponentExtractor {
         // if the clause has already been visited, then its position in the component must
         // be between [start..(start + size)].
         let clause_pos = self.clause_positions[clause.0];
-        g[clause].is_active(state) && !(comp_start <= clause_pos && clause_pos < (comp_start + *comp_size))
+        g[clause].is_active(state)
+            && !(comp_start <= clause_pos && clause_pos < (comp_start + *comp_size))
     }
-    
+
     /// Returns true if the distribution has not yet been visited during the component exploration
-    fn is_distribution_visitable(&self, distribution: DistributionIndex, distribution_start: usize, distribution_size: &usize) -> bool {
+    fn is_distribution_visitable(
+        &self,
+        distribution: DistributionIndex,
+        distribution_start: usize,
+        distribution_size: &usize,
+    ) -> bool {
         let distribution_pos = self.distribution_positions[distribution.0];
-        !(distribution_start <= distribution_pos && distribution_pos < (distribution_start + *distribution_size))
+        !(distribution_start <= distribution_pos
+            && distribution_pos < (distribution_start + *distribution_size))
     }
 
     /// Adds the clause to the component and recursively explores its children, parents and clauses sharing a distribution
     /// with it. If the clause is unconstrained or has already been visited, it is skipped.
+    // Too many arguments: reworked when the component state is separated from the problem.
+    #[allow(clippy::too_many_arguments)]
     fn explore_component(
         &mut self,
         g: &Problem,
@@ -188,7 +198,7 @@ impl ComponentExtractor {
                     self.clause_positions[moved_node.0] = current_pos;
                 }
                 *comp_size += 1;
-                
+
                 // Adds the variable to the hash if they have not yet been seen
                 for variable in g[clause].iter_variables() {
                     if !g[variable].is_fixed(state) && !self.seen_var[variable.0] {
@@ -197,12 +207,20 @@ impl ComponentExtractor {
                         self.variables_cache.push(variable);
                         if g[variable].is_probabilitic() {
                             let distribution = g[variable].distribution().unwrap();
-                            if g[distribution].is_constrained(state) && self.is_distribution_visitable(distribution, comp_distribution_start, comp_number_distribution) {
+                            if g[distribution].is_constrained(state)
+                                && self.is_distribution_visitable(
+                                    distribution,
+                                    comp_distribution_start,
+                                    comp_number_distribution,
+                                )
+                            {
                                 let current_d_pos = self.distribution_positions[distribution.0];
                                 let new_d_pos = comp_distribution_start + *comp_number_distribution;
                                 if current_d_pos != new_d_pos {
                                     let moved_d = self.distributions[new_d_pos];
-                                    self.distributions.as_mut_slice().swap(new_d_pos, current_d_pos);
+                                    self.distributions
+                                        .as_mut_slice()
+                                        .swap(new_d_pos, current_d_pos);
                                     self.distribution_positions[distribution.0] = new_d_pos;
                                     self.distribution_positions[moved_d.0] = current_d_pos;
                                 }
@@ -210,10 +228,16 @@ impl ComponentExtractor {
                                 *comp_number_distribution += 1;
                                 for v in g[distribution].iter_variables() {
                                     if !g[v].is_fixed(state) {
-                                        for c in g[v].iter_clauses_negative_occurence(state).filter(|c| !g[*c].is_learned()) {
+                                        for c in g[v]
+                                            .iter_clauses_negative_occurence(state)
+                                            .filter(|c| !g[*c].is_learned())
+                                        {
                                             self.exploration_stack.push(c);
                                         }
-                                        for c in g[v].iter_clauses_positive_occurence(state).filter(|c| !g[*c].is_learned()) {
+                                        for c in g[v]
+                                            .iter_clauses_positive_occurence(state)
+                                            .filter(|c| !g[*c].is_learned())
+                                        {
                                             self.exploration_stack.push(c);
                                         }
                                     }
@@ -235,7 +259,7 @@ impl ComponentExtractor {
     /// This function is responsible of updating the data structure with the new connected
     /// components in `g` given its current assignments.
     /// Returns true iff at least one component has been detected and it contains one distribution
-    pub fn detect_components (
+    pub fn detect_components(
         &mut self,
         g: &mut Problem,
         state: &mut StateManager,
@@ -280,8 +304,22 @@ impl ComponentExtractor {
                 if number_distribution > 0 {
                     self.clauses_cache.sort();
                     self.variables_cache.sort();
-                    let key = self.caching_scheme.get_key(g, &self.clauses_cache, &self.variables_cache, hash, state);
-                    self.components.push(Component { start, size, distribution_start, number_distribution, hash, max_probability, key});
+                    let key = self.caching_scheme.get_key(
+                        g,
+                        &self.clauses_cache,
+                        &self.variables_cache,
+                        hash,
+                        state,
+                    );
+                    self.components.push(Component {
+                        start,
+                        size,
+                        distribution_start,
+                        number_distribution,
+                        hash,
+                        max_probability,
+                        key,
+                    });
                 }
                 distribution_start += number_distribution;
                 start += size;
@@ -302,7 +340,7 @@ impl ComponentExtractor {
         let limit = state.get_usize(self.limit);
         ComponentIterator { limit, next: start }
     }
-    
+
     /// Returns an iterator on the clauses of the given component
     pub fn component_iter(
         &self,
@@ -317,19 +355,28 @@ impl ComponentExtractor {
     pub fn number_components(&self, state: &StateManager) -> usize {
         state.get_usize(self.limit) - state.get_usize(self.base)
     }
-    
+
     pub fn get_comp_hash(&self, component: ComponentIndex) -> u64 {
         self.components[component.0].hash
     }
-    
+
     /// Returns an iterator on the distribution of a component
-    pub fn component_distribution_iter(&self, component: ComponentIndex) -> impl Iterator<Item = DistributionIndex> + '_ {
+    pub fn component_distribution_iter(
+        &self,
+        component: ComponentIndex,
+    ) -> impl Iterator<Item = DistributionIndex> + '_ {
         let start = self.components[component.0].distribution_start;
         let end = start + self.components[component.0].number_distribution;
         self.distributions[start..end].iter().copied()
     }
 
-    pub fn shrink(&mut self, number_clause: usize, number_variables: usize, number_distribution: usize, max_probability: Rational) {
+    pub fn shrink(
+        &mut self,
+        number_clause: usize,
+        number_variables: usize,
+        number_distribution: usize,
+        max_probability: Rational,
+    ) {
         self.clauses.truncate(number_clause);
         self.clauses.shrink_to_fit();
         self.clause_positions.truncate(number_clause);
@@ -388,17 +435,17 @@ impl Iterator for ComponentIterator {
 /*
 #[cfg(test)]
 mod test_component_detection {
-    
+
     use crate::core::problem::{Problem, VariableIndex, ClauseIndex};
     use crate::core::components::*;
     use search_trail::{StateManager, SaveAndRestore};
     use crate::propagator::Propagator;
-    
+
     // Problem used for the tests:
     //
     //          C0 -> C1 ---> C2
     //                 \       |
-    //                  \      v 
+    //                  \      v
     //                   \--> C3 --> C4 --> C5
     fn get_problem(state: &mut StateManager) -> Problem {
         let mut g = Problem::new(state, 12, 6);
@@ -427,7 +474,7 @@ mod test_component_detection {
         g.set_variable(ds[5], false, 0, None, state);
         g
     }
-    
+
     fn check_component(extractor: &ComponentExtractor, start: usize, end: usize, expected_clauses: Vec<ClauseIndex>) {
         let mut actual = extractor.clauses[start..end].iter().copied().collect::<Vec<ClauseIndex>>();
         actual.sort();
@@ -444,7 +491,7 @@ mod test_component_detection {
         assert_eq!(0, state.get_usize(extractor.base));
         assert_eq!(1, state.get_usize(extractor.limit));
     }
-    
+
     #[test]
     fn test_detect_components() {
         let mut state = StateManager::default();
@@ -472,7 +519,7 @@ mod test_component_detection {
         let mut g = get_problem(&mut state);
         let mut extractor = ComponentExtractor::new(&g, &mut state);
         let mut propagator = Propagator::new();
-        
+
         state.save_state();
 
         g.set_clause_unconstrained(ClauseIndex(4), &mut state);
@@ -482,14 +529,14 @@ mod test_component_detection {
         assert_eq!(vec![0, 1, 2, 3, 4, 5], extractor.clause_positions);
         check_component(&extractor, 0, 4, (0..4).map(ClauseIndex).collect::<Vec<ClauseIndex>>());
         check_component(&extractor, 5, 6, vec![ClauseIndex(5)]);
-        
+
         state.save_state();
 
         g.set_clause_unconstrained(ClauseIndex(1), &mut state);
         extractor.detect_components(&mut g, &mut state, ComponentIndex(1), &mut propagator);
 
         assert_eq!(2, extractor.number_components(&state));
-        
+
         state.restore_state();
 
         assert_eq!(2, extractor.number_components(&state));
@@ -498,7 +545,7 @@ mod test_component_detection {
         check_component(&extractor, 5, 6, vec![ClauseIndex(5)]);
 
         state.restore_state();
-        
+
         assert_eq!(vec![0, 1, 2, 3, 4, 5], extractor.clause_positions);
         check_component(&extractor, 0, 6, (0..6).map(ClauseIndex).collect::<Vec<ClauseIndex>>());
     }

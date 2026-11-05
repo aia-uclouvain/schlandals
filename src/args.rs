@@ -1,17 +1,17 @@
 use clap::Parser;
 
-use std::path::PathBuf;
-use std::ffi::OsString;
 use crate::{Branching, Caching, Loss, Optimizer};
+use std::ffi::OsString;
+use std::path::PathBuf;
 
 #[derive(Parser)]
-#[clap(name="Schlandals", version, author, about)]
+#[clap(name = "Schlandals", version, author, about)]
 pub struct Args {
     /// The input file
     #[clap(short, long, value_parser)]
     input: PathBuf,
     /// The query, either a string or a file
-    #[clap(long, required=false)]
+    #[clap(long, required = false)]
     query: Option<OsString>,
     /// Stops the search/compilation after timeout seconds
     #[clap(short, long, default_value_t=u64::MAX)]
@@ -23,10 +23,10 @@ pub struct Args {
     #[clap(short, long, value_enum, default_value_t=Caching::Hybrid)]
     caching: Caching,
     /// If present, launch the solver in learning mode
-    #[clap(short, long, default_value_t=false)]
+    #[clap(short, long, default_value_t = false)]
     learning: bool,
     /// If present, launch the solver in compilation mode
-    #[clap(short, long, default_value_t=false)]
+    #[clap(short, long, default_value_t = false)]
     compile: bool,
     /// Collect stats during the search
     #[clap(long, action)]
@@ -35,28 +35,28 @@ pub struct Args {
     #[clap(short, long, default_value_t=u64::MAX)]
     memory: u64,
     /// Epsilon, the quality of the approximation (must be between greater or equal to 0). If 0 or absent, performs exact search
-    #[clap(short, long, default_value_t=0.0)]
+    #[clap(short, long, default_value_t = 0.0)]
     epsilon: f64,
     /// Should the solver run lds?
-    #[clap(long, default_value_t=false)]
+    #[clap(long, default_value_t = false)]
     lds: bool,
     /// Should the solver approximate sub-problems ?
-    #[clap(long, default_value_t=false)]
+    #[clap(long, default_value_t = false)]
     approx_subproblems: bool,
     /// If the problem is compiled, store a DOT graphical representation in this file
     #[clap(long)]
     dotfile: Option<PathBuf>,
     /// Optional input file for the test set when learning
-    #[clap(long, value_parser, value_delimiter=' ')]
+    #[clap(long, value_parser, value_delimiter = ' ')]
     testfile: Option<PathBuf>,
     /// If present, folder in which to store the output files of the learning
     #[clap(long)]
     outfolder: Option<PathBuf>,
     /// Learning rate
-    #[clap(short, long, default_value_t=0.3)]
+    #[clap(short, long, default_value_t = 0.3)]
     lr: f64,
     /// Number of epochs
-    #[clap(long, default_value_t=6000)]
+    #[clap(long, default_value_t = 6000)]
     nepochs: usize,
     /// If present, define the learning timeout
     #[clap(long, default_value_t=u64::MAX)]
@@ -64,31 +64,31 @@ pub struct Args {
     /// Loss to use for the training, default is the MAE
     /// Possible values: MAE, MSE
     #[clap(long, default_value_t=Loss::MAE, value_enum)]
-    loss: Loss, 
+    loss: Loss,
     /// Number of threads to use for the evaluation of the DACs
-    #[clap(long, default_value_t=1, short)]
+    #[clap(long, default_value_t = 1, short)]
     jobs: usize,
     /// The optimizer to use if `tensor` is selected as semiring
     #[clap(long, short, default_value_t=Optimizer::Adam, value_enum)]
     optimizer: Optimizer,
     /// The drop in the learning rate to apply at each step
-    #[clap(long, default_value_t=0.75)]
+    #[clap(long, default_value_t = 0.75)]
     lr_drop: f64,
     /// The number of epochs after which to drop the learning rate
     /// (i.e. the learning rate is multiplied by `lr_drop`)
-    #[clap(long, default_value_t=100)]
+    #[clap(long, default_value_t = 100)]
     epoch_drop: usize,
     /// The stopping criterion for the training
     /// (i.e. if the loss is below this value, stop the training)
-    #[clap(long, default_value_t=0.0001)]
+    #[clap(long, default_value_t = 0.0001)]
     early_stop_threshold: f64,
     /// The minimum of improvement in the loss to consider that the training is still improving
     /// (i.e. if the loss is below this value for a number of epochs, stop the training)
-    #[clap(long, default_value_t=0.00001)]
+    #[clap(long, default_value_t = 0.00001)]
     early_stop_delta: f64,
     /// The number of epochs to wait before stopping the training if the loss is not improving
     /// (i.e. if the loss is below this value for a number of epochs, stop the training)
-    #[clap(long, default_value_t=5)]
+    #[clap(long, default_value_t = 5)]
     patience: usize,
     /// If present, initialize the distribution weights as 1/|d|, |d| being the number of values for the distribution
     #[clap(long, action)]
@@ -123,7 +123,7 @@ impl Default for Args {
             jobs: 1,
             optimizer: Optimizer::Adam,
             lr_drop: 0.75,
-            epoch_drop:100,
+            epoch_drop: 100,
             early_stop_threshold: 0.0001,
             early_stop_delta: 0.00001,
             patience: 5,
@@ -134,7 +134,6 @@ impl Default for Args {
 }
 
 impl Args {
-
     pub fn input(&self) -> &PathBuf {
         &self.input
     }

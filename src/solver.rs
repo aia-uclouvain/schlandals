@@ -1,17 +1,17 @@
 use rustc_hash::FxHashMap;
 use search_trail::{SaveAndRestore, StateManager};
 
-use crate::logger::Logger;
+use crate::PEAK_ALLOC;
+use crate::ac::ac::{Dac, NodeIndex};
+use crate::args::Args;
 use crate::branching::BranchingDecision;
+use crate::caching::CacheKey;
 use crate::common::*;
 use crate::core::components::{ComponentExtractor, ComponentIndex};
 use crate::core::problem::{DistributionIndex, Problem, VariableIndex};
-use crate::ac::ac::{NodeIndex, Dac};
+use crate::logger::Logger;
 use crate::preprocess::Preprocessor;
 use crate::propagator::Propagator;
-use crate::PEAK_ALLOC;
-use crate::caching::CacheKey;
-use crate::args::Args;
 use malachite::rational::Rational;
 use std::time::Instant;
 
@@ -88,7 +88,11 @@ impl<const S: bool, const C: bool> Solver<S, C> {
 
     /// Solves the problem represented by this solver using a DPLL-search based method.
     pub fn search(&mut self, parameters: &SolverParameters) -> Solution {
-        let max = self.problem.distributions_iter().map(|d| rational(self.problem[d].remaining(&self.state))).product::<Rational>();
+        let max = self
+            .problem
+            .distributions_iter()
+            .map(|d| rational(self.problem[d].remaining(&self.state)))
+            .product::<Rational>();
         self.state.save_state();
         if let Some(sol) = self.preprocess(&max, parameters) {
             self.statistics.print();
@@ -118,14 +122,21 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                 } else {
                     discrepancy += 1;
                 }
-                if parameters.start.elapsed().as_secs() < parameters.timeout || complete_sol.as_ref().is_none() {
+                if parameters.start.elapsed().as_secs() < parameters.timeout
+                    || complete_sol.as_ref().is_none()
+                {
                     solution.print();
                     complete_sol = Some(solution);
                 }
-                if parameters.start.elapsed().as_secs() >= parameters.timeout || complete_sol.as_ref().unwrap().has_converged(parameters.epsilon) {
+                if parameters.start.elapsed().as_secs() >= parameters.timeout
+                    || complete_sol
+                        .as_ref()
+                        .unwrap()
+                        .has_converged(parameters.epsilon)
+                {
                     self.statistics.peak_memory(PEAK_ALLOC.peak_usage_as_mb());
                     self.statistics.print();
-                    return complete_sol.unwrap()
+                    return complete_sol.unwrap();
                 }
             }
         }
@@ -150,18 +161,22 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             ));
         }
         self.preproc_in = Some(preproc.unwrap());
-        let max_after_preproc= self.problem.distributions_iter().map(|d| {
-            rational(self.problem[d].remaining(&self.state))
-        }).product::<Rational>();
+        let max_after_preproc = self
+            .problem
+            .distributions_iter()
+            .map(|d| rational(self.problem[d].remaining(&self.state)))
+            .product::<Rational>();
         self.preproc_out = Some(max - max_after_preproc);
         None
     }
 
     fn restructure_after_preprocess(&mut self) {
         self.problem.clear_after_preprocess(&mut self.state);
-        let distribution_max = self.problem.distributions_iter().map(|d| {
-            rational(self.problem[d].remaining(&self.state))
-        }).collect::<Vec<Rational>>();
+        let distribution_max = self
+            .problem
+            .distributions_iter()
+            .map(|d| rational(self.problem[d].remaining(&self.state)))
+            .collect::<Vec<Rational>>();
         self.state.restore_state();
         for (id, distribution) in self.problem.distributions_iter().enumerate() {
             self.problem[distribution].set_remaining(distribution_max[id].clone(), &mut self.state);
@@ -182,26 +197,54 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         self.branching_heuristic.init(&self.problem, &self.state);
 
         for clause in self.problem.clauses_iter() {
-            if self.problem[clause].iter().filter(|l| l.is_positive()).count() == 0 {
+            if self.problem[clause]
+                .iter()
+                .filter(|l| l.is_positive())
+                .count()
+                == 0
+            {
                 self.problem[clause].set_head_f_reachable(&mut self.state);
             }
-            let number_deterministic_in_body = self.problem[clause].iter().filter(|l| !l.is_positive() && !self.problem[l.to_variable()].is_probabilitic()).count();
-            self.problem[clause].refresh_number_deterministic_in_body(number_deterministic_in_body, &mut self.state);
+            let number_deterministic_in_body = self.problem[clause]
+                .iter()
+                .filter(|l| !l.is_positive() && !self.problem[l.to_variable()].is_probabilitic())
+                .count();
+            self.problem[clause].refresh_number_deterministic_in_body(
+                number_deterministic_in_body,
+                &mut self.state,
+            );
         }
     }
 
-    pub fn do_discrepancy_iteration(&mut self, discrepancy: usize, eps: f64, parameters: &SolverParameters) -> Solution {
-        let max = self.problem.distributions_iter().map(|d| self.problem[d].remaining(&self.state)).product::<f64>();
+    pub fn do_discrepancy_iteration(
+        &mut self,
+        discrepancy: usize,
+        eps: f64,
+        parameters: &SolverParameters,
+    ) -> Solution {
+        let max = self
+            .problem
+            .distributions_iter()
+            .map(|d| self.problem[d].remaining(&self.state))
+            .product::<f64>();
         let result = self.pwmc(ComponentIndex(0), 1, discrepancy, eps, parameters);
         let p_in = result.bounds.0.clone();
         let p_out = result.bounds.1.clone();
         let lb = p_in * self.preproc_in.clone().unwrap();
-        let ub: Rational = rational(max) - (self.preproc_out.clone().unwrap() + p_out * self.preproc_in.clone().unwrap());
+        let ub: Rational = rational(max)
+            - (self.preproc_out.clone().unwrap() + p_out * self.preproc_in.clone().unwrap());
         //let ub: Rational = max - (self.preproc_out.clone().unwrap() + p_out * self.preproc_in.clone().unwrap());
         Solution::new(lb, ub, parameters.start.elapsed().as_secs())
     }
 
-    fn pwmc(&mut self, component: ComponentIndex, level: isize, discrepancy: usize, eps: f64, parameters: &SolverParameters) -> SearchResult {
+    fn pwmc(
+        &mut self,
+        component: ComponentIndex,
+        level: isize,
+        discrepancy: usize,
+        eps: f64,
+        parameters: &SolverParameters,
+    ) -> SearchResult {
         if PEAK_ALLOC.current_usage_as_mb() as u64 >= parameters.memory_limit {
             self.cache.clear();
         }
@@ -213,74 +256,123 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             if C {
                 self.cache_keys.push(cache_key.clone());
             }
-            CacheEntry::new((rational(0.0), rational(0.0)), 0, None, FxHashMap::default(), cache_key_index)
+            CacheEntry::new(
+                (rational(0.0), rational(0.0)),
+                0,
+                None,
+                FxHashMap::default(),
+                cache_key_index,
+            )
         });
         if cache_entry.distribution.is_none() {
             self.statistics.or_node();
-            cache_entry.distribution = self.branching_heuristic.branch_on(&self.problem, &mut self.state, &self.component_extractor, component);
+            cache_entry.distribution = self.branching_heuristic.branch_on(
+                &self.problem,
+                &mut self.state,
+                &self.component_extractor,
+                component,
+            );
         }
         let mut complete = cache_entry.discrepancy < discrepancy;
         if cache_entry.discrepancy < discrepancy && !cache_entry.is_complete() {
             let mut new_p_in = rational(0.0);
             let mut new_p_out = rational(0.0);
             let distribution = cache_entry.distribution.unwrap();
-            let unsat_factor = self.component_extractor.component_distribution_iter(component).filter(|d| *d != distribution).map(|d| {
-                rational(self.problem[d].remaining(&self.state))
-            }).product::<Rational>();
-            let max_probability = self.component_extractor.component_distribution_iter(component).map(|d| {
-                rational(self.problem[d].remaining(&self.state))
-            }).product::<Rational>();
+            let unsat_factor = self
+                .component_extractor
+                .component_distribution_iter(component)
+                .filter(|d| *d != distribution)
+                .map(|d| rational(self.problem[d].remaining(&self.state)))
+                .product::<Rational>();
+            let max_probability = self
+                .component_extractor
+                .component_distribution_iter(component)
+                .map(|d| rational(self.problem[d].remaining(&self.state)))
+                .product::<Rational>();
             let mut child_id = 0;
             for variable in self.problem[distribution].iter_variables() {
                 if self.problem[variable].is_fixed(&self.state) {
                     continue;
                 }
-                if parameters.start.elapsed().as_secs() >= parameters.timeout || child_id == discrepancy {
+                if parameters.start.elapsed().as_secs() >= parameters.timeout
+                    || child_id == discrepancy
+                {
                     complete = false;
                     break;
                 }
                 if parameters.approx_subproblems {
                     let ub = max_probability.clone() - new_p_out.clone();
                     let lb = new_p_in.clone();
-                    if ub <= lb*rational((1.0 + eps)*(1.0 + eps)) {
+                    if ub <= lb * rational((1.0 + eps) * (1.0 + eps)) {
                         complete = false;
                         break;
                     }
                 }
                 let v_weight = self.problem[variable].weight().unwrap();
                 self.state.save_state();
-                match self.propagator.propagate_variable(variable, true, &mut self.problem, &mut self.state, component, &mut self.component_extractor, level) {
+                match self.propagator.propagate_variable(
+                    variable,
+                    true,
+                    &mut self.problem,
+                    &mut self.state,
+                    component,
+                    &mut self.component_extractor,
+                    level,
+                ) {
                     Err(_) => {
                         self.statistics.unsat();
                         new_p_out += v_weight * unsat_factor.clone();
-                    },
+                    }
                     Ok(_) => {
                         let p = self.propagator.get_propagation_prob();
-                        let removed = unsat_factor.clone() - self.component_extractor
-                            .component_distribution_iter(component)
-                            .filter(|d| *d != distribution)
-                            .map(|d| rational(self.problem[d].remaining(&self.state)))
-                            .product::<Rational>();
+                        let removed = unsat_factor.clone()
+                            - self
+                                .component_extractor
+                                .component_distribution_iter(component)
+                                .filter(|d| *d != distribution)
+                                .map(|d| rational(self.problem[d].remaining(&self.state)))
+                                .product::<Rational>();
                         new_p_out += removed * v_weight;
 
                         // Decomposing into independent components
                         let mut prod_p_in = rational(1.0);
                         let mut prod_p_out = rational(1.0);
-                        let prod_maximum_probability = self.component_extractor
+                        let prod_maximum_probability = self
+                            .component_extractor
                             .component_distribution_iter(component)
                             .filter(|d| self.problem[*d].is_constrained(&self.state))
                             .map(|d| rational(self.problem[d].remaining(&self.state)))
                             .product::<Rational>();
-                        let (forced_distribution_var, unconstrained_distribution_var) = self.forced_from_propagation();
-                        let mut child_entry = CacheChildren::new(forced_distribution_var, unconstrained_distribution_var);
+                        let (forced_distribution_var, unconstrained_distribution_var) =
+                            self.forced_from_propagation();
+                        let mut child_entry = CacheChildren::new(
+                            forced_distribution_var,
+                            unconstrained_distribution_var,
+                        );
                         self.state.save_state();
-                        if self.component_extractor.detect_components(&mut self.problem, &mut self.state, component) {
-                            self.statistics.decomposition(self.component_extractor.number_components(&self.state));
-                            let number_components = self.component_extractor.number_components(&self.state);
+                        if self.component_extractor.detect_components(
+                            &mut self.problem,
+                            &mut self.state,
+                            component,
+                        ) {
+                            self.statistics.decomposition(
+                                self.component_extractor.number_components(&self.state),
+                            );
+                            let number_components =
+                                self.component_extractor.number_components(&self.state);
                             let new_eps = eps.powf(1.0 / number_components as f64);
-                            for sub_component in self.component_extractor.components_iter(&self.state) {
-                                let sub_maximum_probability = self.component_extractor[sub_component].max_probability();
-                                let sub_solution = self.pwmc(sub_component, level + 1, discrepancy - child_id, new_eps, parameters);
+                            for sub_component in
+                                self.component_extractor.components_iter(&self.state)
+                            {
+                                let sub_maximum_probability =
+                                    self.component_extractor[sub_component].max_probability();
+                                let sub_solution = self.pwmc(
+                                    sub_component,
+                                    level + 1,
+                                    discrepancy - child_id,
+                                    new_eps,
+                                    parameters,
+                                );
                                 if !sub_solution.complete {
                                     complete = false;
                                 }
@@ -301,7 +393,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                         new_p_in += prod_p_in * &p;
                         new_p_out += prod_p_out * &p;
                         self.restore();
-                    },
+                    }
                 }
                 self.restore();
                 child_id += 1;
@@ -323,10 +415,13 @@ impl<const S: bool, const C: bool> Solver<S, C> {
 }
 
 impl<const S: bool, const C: bool> Solver<S, C> {
-
     pub fn compile(&mut self, parameters: &SolverParameters) -> Dac {
         let start = Instant::now();
-        let max = self.problem.distributions_iter().map(|d| rational(self.problem[d].remaining(&self.state))).product::<Rational>();
+        let max = self
+            .problem
+            .distributions_iter()
+            .map(|d| rational(self.problem[d].remaining(&self.state)))
+            .product::<Rational>();
         self.state.save_state();
         let preproc_result = self.preprocess(&max, parameters);
         // Create the DAC and add elements from the preprocessing
@@ -339,7 +434,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         if self.problem.number_clauses() == 0 {
             let mut ac = self.build_ac(true, &forced_by_propagation);
             ac.set_compile_time(start.elapsed().as_secs());
-            return ac
+            return ac;
         }
         if !parameters.lds {
             let sol = self.do_discrepancy_iteration(usize::MAX, parameters.epsilon, parameters);
@@ -353,23 +448,38 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             let mut complete_ac = None;
             loop {
                 let solution = self.do_discrepancy_iteration(discrepancy, 0.0, parameters);
-                if parameters.start.elapsed().as_secs() < parameters.timeout || complete_sol.as_ref().is_none() {
-                    complete_ac = Some(self.build_ac(solution.has_converged(0.0), &forced_by_propagation));
-                    complete_ac.as_mut().unwrap().set_compile_time(start.elapsed().as_secs());
+                if parameters.start.elapsed().as_secs() < parameters.timeout
+                    || complete_sol.as_ref().is_none()
+                {
+                    complete_ac =
+                        Some(self.build_ac(solution.has_converged(0.0), &forced_by_propagation));
+                    complete_ac
+                        .as_mut()
+                        .unwrap()
+                        .set_compile_time(start.elapsed().as_secs());
                     //solution.print();
                     complete_sol = Some(solution);
                 }
-                if parameters.start.elapsed().as_secs() >= parameters.timeout || complete_sol.as_ref().unwrap().has_converged(parameters.epsilon) {
+                if parameters.start.elapsed().as_secs() >= parameters.timeout
+                    || complete_sol
+                        .as_ref()
+                        .unwrap()
+                        .has_converged(parameters.epsilon)
+                {
                     self.statistics.print();
                     complete_sol.unwrap().print();
                     return complete_ac.unwrap();
                 }
                 discrepancy += 1;
             }
-        }        
+        }
     }
 
-    pub fn build_ac(&self, complete: bool, forced_by_propagation:&(Vec<DistributionChoice>, Vec<UnconstrainedDistribution>)) -> Dac {
+    pub fn build_ac(
+        &self,
+        complete: bool,
+        forced_by_propagation: &(Vec<DistributionChoice>, Vec<UnconstrainedDistribution>),
+    ) -> Dac {
         let mut dac = Dac::new(complete);
         // Adds the distributions in the circuit
         for distribution in self.problem.distributions_iter() {
@@ -379,7 +489,15 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         }
 
         let mut has_node_search = false;
-        let mut root_number_children = if self.cache.contains_key(&self.component_extractor[ComponentIndex(0)].get_cache_key()) { has_node_search = true; 1 } else { 0 };
+        let mut root_number_children = if self
+            .cache
+            .contains_key(&self.component_extractor[ComponentIndex(0)].get_cache_key())
+        {
+            has_node_search = true;
+            1
+        } else {
+            0
+        };
         root_number_children += forced_by_propagation.0.len() + forced_by_propagation.1.len();
         let root = dac.prod_node(root_number_children);
         let mut child_id = root.input_start();
@@ -412,7 +530,12 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         dac
     }
 
-    pub fn explore_cache(&self, dac: &mut Dac, cache_key_index: usize, c: &mut FxHashMap<usize, NodeIndex>) -> NodeIndex {
+    pub fn explore_cache(
+        &self,
+        dac: &mut Dac,
+        cache_key_index: usize,
+        c: &mut FxHashMap<usize, NodeIndex>,
+    ) -> NodeIndex {
         if let Some(child_i) = c.get(&cache_key_index) {
             return *child_i;
         }
@@ -435,15 +558,18 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                 let distribution_prop = dac.distribution_value_node(&self.problem, d, v);
                 dac.add_input(child_id, distribution_prop);
                 child_id += 1;
-
             }
 
             // Adding to the new product node sum nodes for all the unconstrained distribution not summing to 1
             for (d, values) in current.unconstrained_distribution_variables_of(variable) {
                 let sum_node_unconstrained = dac.sum_node(values.len());
                 for (i, v) in values.iter().copied().enumerate() {
-                    let distribution_unconstrained = dac.distribution_value_node( &self.problem, *d, v);
-                    dac.add_input(sum_node_unconstrained.input_start() + i, distribution_unconstrained);
+                    let distribution_unconstrained =
+                        dac.distribution_value_node(&self.problem, *d, v);
+                    dac.add_input(
+                        sum_node_unconstrained.input_start() + i,
+                        distribution_unconstrained,
+                    );
                 }
                 let id = dac.add_node(sum_node_unconstrained);
                 dac.add_input(child_id, id);
@@ -471,16 +597,23 @@ impl<const S: bool, const C: bool> Solver<S, C> {
     /// An unconstrained distribution is a pair (d, v) = (DistributionIndex, Vec<usize>) that
     /// indicates that distribution d does not appear in any clauses and its values in v are not
     /// set yet.
-    fn forced_from_propagation(&mut self) -> (Vec<DistributionChoice>, Vec<UnconstrainedDistribution>) {
+    fn forced_from_propagation(
+        &mut self,
+    ) -> (Vec<DistributionChoice>, Vec<UnconstrainedDistribution>) {
         let mut forced_distribution_variables: Vec<DistributionChoice> = vec![];
         let mut unconstrained_distribution_variables: Vec<UnconstrainedDistribution> = vec![];
 
-        if self.propagator.has_assignments(&self.state) || self.propagator.has_unconstrained_distribution() {
+        if self.propagator.has_assignments(&self.state)
+            || self.propagator.has_unconstrained_distribution()
+        {
             // First, we look at the assignments
             for literal in self.propagator.assignments_iter(&self.state) {
                 let variable = literal.to_variable();
                 // Only take probabilistic variables set to true
-                if self.problem[variable].is_probabilitic() && literal.is_positive() && self.problem[variable].weight().unwrap() != 1.0 {
+                if self.problem[variable].is_probabilitic()
+                    && literal.is_positive()
+                    && self.problem[variable].weight().unwrap() != 1.0
+                {
                     let distribution = self.problem[variable].distribution().unwrap();
                     // This represent which "probability index" is send to the node
                     forced_distribution_variables.push((distribution, variable));
@@ -492,13 +625,18 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             // Otherwise it would always send 1.0 to the product node.
             for distribution in self.propagator.unconstrained_distributions_iter() {
                 if self.problem[distribution].remaining(&self.state) != 1.0 {
-                    let values = self.problem[distribution].iter_variables().filter(|v| !self.problem[*v].is_fixed(&self.state)).collect::<Vec<VariableIndex>>();
+                    let values = self.problem[distribution]
+                        .iter_variables()
+                        .filter(|v| !self.problem[*v].is_fixed(&self.state))
+                        .collect::<Vec<VariableIndex>>();
                     unconstrained_distribution_variables.push((distribution, values));
                 }
             }
-            
         }
-        (forced_distribution_variables, unconstrained_distribution_variables)
+        (
+            forced_distribution_variables,
+            unconstrained_distribution_variables,
+        )
     }
 }
 
@@ -518,9 +656,14 @@ pub struct CacheEntry {
 }
 
 impl CacheEntry {
-
     /// Returns a new cache entry
-    pub fn new(bounds: Bounds, discrepancy: usize, distribution: Option<DistributionIndex>, children: FxHashMap<VariableIndex, CacheChildren>, cache_key_index: usize) -> Self {
+    pub fn new(
+        bounds: Bounds,
+        discrepancy: usize,
+        distribution: Option<DistributionIndex>,
+        children: FxHashMap<VariableIndex, CacheChildren>,
+        cache_key_index: usize,
+    ) -> Self {
         Self {
             bounds,
             discrepancy,
@@ -535,8 +678,15 @@ impl CacheEntry {
         &self.children.get(&variable).unwrap().forced_choices
     }
 
-    pub fn unconstrained_distribution_variables_of(&self, variable: VariableIndex) -> &Vec<UnconstrainedDistribution> {
-        &self.children.get(&variable).unwrap().unconstrained_distributions
+    pub fn unconstrained_distribution_variables_of(
+        &self,
+        variable: VariableIndex,
+    ) -> &Vec<UnconstrainedDistribution> {
+        &self
+            .children
+            .get(&variable)
+            .unwrap()
+            .unconstrained_distributions
     }
 
     pub fn number_children(&self) -> usize {
@@ -545,7 +695,9 @@ impl CacheEntry {
 
     pub fn variable_number_children(&self, variable: VariableIndex) -> usize {
         let entry = self.children.get(&variable).unwrap();
-        entry.children_keys.len() + entry.forced_choices.len() + entry.unconstrained_distributions.len()
+        entry.children_keys.len()
+            + entry.forced_choices.len()
+            + entry.unconstrained_distributions.len()
     }
 
     pub fn children_variables(&self) -> Vec<VariableIndex> {
@@ -573,7 +725,10 @@ pub struct CacheChildren {
 }
 
 impl CacheChildren {
-    pub fn new(forced_choices: Vec<DistributionChoice>, unconstrained_distributions: Vec<UnconstrainedDistribution>) -> Self {
+    pub fn new(
+        forced_choices: Vec<DistributionChoice>,
+        unconstrained_distributions: Vec<UnconstrainedDistribution>,
+    ) -> Self {
         Self {
             children_keys: vec![],
             forced_choices,
@@ -609,7 +764,6 @@ pub struct SolverParameters {
 }
 
 impl SolverParameters {
-
     pub fn new(args: &Args) -> Self {
         Self {
             memory_limit: args.memory(),
