@@ -1,23 +1,56 @@
 name: Rust
-
+ 
 on:
   push:
-    branches: [ "main" ]
+    branches: ["**"]
   pull_request:
-    branches: [ "main" ]
-
+ 
 env:
   CARGO_TERM_COLOR: always
-
+  # Pinned so that the lint results do not change under our feet. Bump it on purpose.
+  RUST_TOOLCHAIN: "1.97.0"
+ 
 jobs:
-  build:
-
+  lint:
     runs-on: ubuntu-latest
-
     steps:
-    - uses: actions/checkout@v3
-    - run: rustup toolchain update nightly && rustup default nightly
-    - name: Build
-      run: cargo build --verbose
-    - name: Run tests
-      run: cargo test --verbose
+      - uses: actions/checkout@v4
+      - name: Install the toolchain
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt,clippy && rustup default "$RUST_TOOLCHAIN"
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Documentation
+        run: cargo doc --no-deps --locked
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+      - name: Module layering
+        run: python3 scripts/check_layering.py
+ 
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the toolchain
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
+      - uses: Swatinem/rust-cache@v2
+      - name: Tests
+        run: cargo test --release --locked
+      # Behaviour must not change during the clean-up: same bounds and same number of search nodes.
+      - name: Behaviour baseline
+        run: |
+          cargo build --release --locked
+          python3 scripts/baseline.py check --nodes target/release/schlandals tests/baseline/behaviour.json
+ 
+  # Each mutation breaks one mechanism of the solver; the specification tests must fail for it.
+  safety-net:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the toolchain
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
+      - uses: Swatinem/rust-cache@v2
+      - name: The tests catch deliberate bugs
+        run: python3 scripts/check_safety_net.py
