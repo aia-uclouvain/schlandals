@@ -259,6 +259,185 @@ fn the_oracle_matches_a_hand_computed_instance() {
     assert!((instance.brute_force() - 0.38).abs() < 1e-12);
 }
 
+// Bounds and epsilon-approximation.
+//
+// The solver returns an interval [lb, ub] that contains the probability p. With a requested
+// epsilon it stops as soon as ub <= lb * (1 + epsilon)^2, so that the estimate sqrt(lb * ub) is
+// within a factor 1 + epsilon of p: p / (1 + epsilon) <= estimate <= p * (1 + epsilon). These
+// tests state that contract; they do not depend on how the search reaches it.
+
+/// Slack for floating point arithmetic on the bounds.
+const TOLERANCE: f64 = 1e-9;
+
+#[derive(Clone, Copy, Debug)]
+struct Mode {
+    epsilon: f64,
+    lds: bool,
+    approx_subproblems: bool,
+}
+
+/// The bounds found by the solver, or `None` if it panicked.
+fn solve_bounds(instance: &Instance, branching: Branching, mode: Mode) -> Option<(f64, f64)> {
+    let mut args = Args::default();
+    args.set_branching(branching);
+    args.set_epsilon(mode.epsilon);
+    args.set_lds(mode.lds);
+    args.set_approx_subproblems(mode.approx_subproblems);
+    args.set_statistics(true);
+    catch_unwind(AssertUnwindSafe(|| {
+        schlandals::pysearch(args, &instance.distributions, &instance.clauses)
+    }))
+    .ok()
+}
+
+fn assert_bounds(instance: &Instance, branching: Branching, mode: Mode, context: &str) {
+    let p = instance.brute_force();
+    let bounds = solve_bounds(instance, branching, mode);
+    let ok = bounds.is_some_and(|(lb, ub)| {
+        let factor = (1.0 + mode.epsilon).powi(2);
+        lb <= p + TOLERANCE && p <= ub + TOLERANCE && ub <= lb * factor + TOLERANCE
+    });
+    assert!(
+        ok,
+        "{context}, branching {branching:?}, {mode:?}: bounds {bounds:?}, probability {p}\n{}",
+        instance.to_dimacs()
+    );
+}
+
+fn check_bounds(branching: Branching, mode: Mode) {
+    for seed in 0..300 {
+        let (instance, _) = Instance::random_query(seed);
+        assert_bounds(&instance, branching, mode, &format!("seed {seed}"));
+    }
+}
+
+macro_rules! bounds_tests {
+    ($($name:ident: $epsilon:expr, $lds:expr, $approx:expr $(, $ignore:literal)?;)*) => {
+        $(
+            #[test]
+            $(#[ignore = $ignore])?
+            fn $name() {
+                let mode = Mode { epsilon: $epsilon, lds: $lds, approx_subproblems: $approx };
+                check_bounds(Branching::MinInDegree, mode);
+            }
+        )*
+    };
+}
+
+bounds_tests! {
+    bounds_are_exact_without_epsilon: 0.0, false, false;
+    bounds_contain_the_probability_with_small_epsilon: 0.1, false, false;
+    bounds_contain_the_probability_with_large_epsilon: 1.0, false, false;
+    lds_bounds_contain_the_probability: 0.1, true, false, "parked: LDS panics in the propagator on 18 of the 300 instances";
+    approximated_subproblems_keep_the_guarantee: 0.1, false, true;
+}
+
+#[test]
+fn the_estimate_is_within_a_factor_of_the_probability() {
+    // The statement of the guarantee, as the paper writes it.
+    for seed in 0..300 {
+        let (instance, p) = Instance::random_query(seed);
+        for epsilon in [0.05, 0.3, 1.0] {
+            let mode = Mode {
+                epsilon,
+                lds: false,
+                approx_subproblems: false,
+            };
+            let (lb, ub) = solve_bounds(&instance, Branching::MinInDegree, mode).unwrap();
+            let estimate = (lb * ub).sqrt();
+            assert!(
+                p / (1.0 + epsilon) - TOLERANCE <= estimate
+                    && estimate <= p * (1.0 + epsilon) + TOLERANCE,
+                "seed {seed}, epsilon {epsilon}: estimate {estimate}, probability {p}"
+            );
+        }
+    }
+}
+
+/// Several independent query-style instances side by side, so that the search splits the problem
+/// in components. The probability is the product of the probabilities of the blocks.
+fn independent_blocks(seed: u64, blocks: usize) -> Instance {
+    let parts: Vec<Instance> = (0..blocks)
+        .map(|b| Instance::random_query(seed * 7 + b as u64).0)
+        .collect();
+    let total_prob: usize = parts
+        .iter()
+        .map(|p| p.distributions.iter().map(|d| d.len()).sum::<usize>())
+        .sum();
+    let mut distributions = vec![];
+    let mut clauses = vec![];
+    let (mut prob_offset, mut det_offset) = (0, 0);
+    for part in parts.iter() {
+        let n_prob = part.n_vars() - part.n_deterministic;
+        for clause in part.clauses.iter() {
+            clauses.push(
+                clause
+                    .iter()
+                    .map(|&l| {
+                        let v = l.unsigned_abs();
+                        let new = if v <= n_prob {
+                            v + prob_offset
+                        } else {
+                            total_prob + det_offset + (v - n_prob)
+                        };
+                        if l > 0 { new as isize } else { -(new as isize) }
+                    })
+                    .collect(),
+            );
+        }
+        distributions.extend(part.distributions.iter().cloned());
+        prob_offset += n_prob;
+        det_offset += part.n_deterministic;
+    }
+    Instance {
+        distributions,
+        n_deterministic: det_offset,
+        clauses,
+    }
+}
+
+/// Instances of `independent_blocks(seed, 3)` on which the solver panics even without epsilon (see
+/// `independent_components_do_not_panic`); they are skipped until that defect is fixed.
+const PARKED_PANIC_SEEDS: [u64; 2] = [102, 149];
+
+fn check_independent_blocks(mode: Mode) {
+    for seed in (0..200).filter(|s| !PARKED_PANIC_SEEDS.contains(s)) {
+        let instance = independent_blocks(seed, 3);
+        assert_bounds(
+            &instance,
+            Branching::MinInDegree,
+            mode,
+            &format!("blocks {seed}"),
+        );
+    }
+}
+
+#[test]
+fn bounds_hold_when_the_problem_splits_in_components() {
+    let mode = Mode {
+        epsilon: 0.3,
+        lds: false,
+        approx_subproblems: false,
+    };
+    check_independent_blocks(mode);
+}
+
+#[test]
+#[ignore = "parked: Theorem 8 epsilon split, 31 of 200 instances give bounds wider than the guarantee"]
+fn approximated_subproblems_keep_the_guarantee_across_components() {
+    // The sub-problems of k components must each be solved with an epsilon such that the product
+    // of the bounds is within (1 + epsilon)^2 at the root, i.e. ((1 + epsilon)^2)^(1/k) - 1.
+    // The solver uses epsilon^(1/k), which is looser.
+    for epsilon in [0.3, 1.0] {
+        let mode = Mode {
+            epsilon,
+            lds: false,
+            approx_subproblems: true,
+        };
+        check_independent_blocks(mode);
+    }
+}
+
 // Reproducers. Each one is the smallest instance found for a defect of the solver that is parked
 // (see the task notes of the Schlandals v1 release plan). They state what the solver must do, so
 // they are ignored until the defect is fixed; run them with `cargo test -- --ignored`.
@@ -372,4 +551,68 @@ fn compilation_does_not_panic() {
     );
     assert_exact(&i, Branching::MinInDegree, false, "reproducer");
     assert_exact(&i, Branching::MinInDegree, true, "reproducer");
+}
+
+#[test]
+#[ignore = "parked: LDS panics in the propagator"]
+fn lds_does_not_panic() {
+    // Seed 28 of the random instances. Panics with an index out of bounds in `Propagator::propagate`
+    // when the search is limited by discrepancies; the plain search gives 0.4.
+    let i = instance(
+        vec![vec![0.4, 0.6], vec![0.6, 0.4]],
+        3,
+        vec![
+            vec![6, -5, -7],
+            vec![7, -1, -3],
+            vec![6, -2, -3, -4],
+            vec![6, -2, -3],
+            vec![5, -7],
+            vec![5, -6, -2],
+            vec![-6],
+        ],
+    );
+    let mode = Mode {
+        epsilon: 0.1,
+        lds: true,
+        approx_subproblems: false,
+    };
+    assert_bounds(&i, Branching::MinInDegree, mode, "reproducer");
+}
+
+#[test]
+#[ignore = "parked: panic in clause.rs when the problem splits in components"]
+fn independent_components_do_not_panic() {
+    // Two independent query instances (the answer is the product of their probabilities).
+    // Panics with an index out of bounds in `core/clause.rs`, whatever the epsilon.
+    let i = instance(
+        vec![
+            vec![0.2, 0.8],
+            vec![0.9, 0.1],
+            vec![0.3, 0.7],
+            vec![0.8, 0.2],
+            vec![0.1, 0.9],
+            vec![0.1, 0.9],
+        ],
+        8,
+        vec![
+            vec![14, -5],
+            vec![13, -7, -15, -3],
+            vec![14, -1, -15],
+            vec![14, -8, -13],
+            vec![15, -4, -8],
+            vec![15, -8, -6],
+            vec![14, -2, -15],
+            vec![-14],
+            vec![20, -12, -11],
+            vec![17, -18],
+            vec![18, -12],
+            vec![17, -9, -19],
+            vec![20, -11],
+            vec![17, -16, -10, -18],
+            vec![17, -11],
+            vec![18, -10, -16],
+            vec![-20],
+        ],
+    );
+    assert_exact(&i, Branching::MinInDegree, false, "reproducer");
 }
