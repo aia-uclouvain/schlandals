@@ -2,6 +2,7 @@
 name = "schlandals"
 version = "0.1.3"
 edition = "2024"
+rust-version = "1.88"
 
 authors = ["Alexandre Dubray <alexandre.dubray@uclouvain.be>", "Lucile Dierckx <lucile.dierckx@uclouvain.be>"]
 readme = "README.md"
