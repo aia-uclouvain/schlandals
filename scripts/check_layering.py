@@ -38,9 +38,7 @@ KNOWN_UPWARD = {
 }
 
 # Import cycles between files of one module, as sets of file module paths. Remove entries as they are fixed.
-KNOWN_CYCLES = {
-    frozenset({"core/problem", "core/clause", "core/distribution", "core/literal", "core/variable"}),
-}
+KNOWN_CYCLES = set()
 
 SRC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
 LAYER = {m: i for i, group in enumerate(LAYERS) for m in group}

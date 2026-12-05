@@ -1,8 +1,8 @@
 //! An implementation of a variable in Schlandals. A variable is the core unit
 //! for reasoning in schlandals as they define the distributions.
 
+use super::index::{ClauseIndex, DistributionIndex};
 use super::sparse_set::SparseSet;
-use crate::core::problem::{ClauseIndex, DistributionIndex};
 use malachite::rational::Rational;
 use rustc_hash::FxHashMap;
 use search_trail::*;

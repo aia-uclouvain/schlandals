@@ -6,7 +6,7 @@
 //! This is done so that each literal can query on its own the state of its associated variable
 //! (bypassing problems with the borrow checker).
 
-use super::problem::VariableIndex;
+use super::index::VariableIndex;
 use search_trail::{OptionBoolManager, ReversibleOptionBool, StateManager};
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]

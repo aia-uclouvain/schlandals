@@ -5,7 +5,7 @@
 //!     3. In each model of the input formula, exactly one of the variables is set to true
 
 use super::{
-    problem::{ClauseIndex, VariableIndex},
+    index::{ClauseIndex, VariableIndex},
     sparse_set::SparseSet,
 };
 use malachite::base::num::conversion::traits::RoundingFrom;

@@ -1,5 +1,6 @@
 use crate::core::components::{ComponentExtractor, ComponentIndex};
-use crate::core::problem::{DistributionIndex, Problem};
+use crate::core::index::DistributionIndex;
+use crate::core::problem::Problem;
 use search_trail::StateManager;
 
 pub trait BranchingDecision {
@@ -32,7 +33,7 @@ impl BranchingDecision for MinInDegree {
             if g[clause].is_active(state) {
                 let score = g[clause].number_constrained_parents(state);
                 if score < best_score
-                    && let Some(d) = g[clause].get_constrained_distribution(state, g)
+                    && let Some(d) = g.constrained_distribution(clause, state)
                 {
                     selected = Some(d);
                     best_score = score;
@@ -62,7 +63,7 @@ impl BranchingDecision for MinOutDegree {
             if g[clause].is_active(state) {
                 let score = g[clause].number_constrained_children(state);
                 if score < best_score
-                    && let Some(d) = g[clause].get_constrained_distribution(state, g)
+                    && let Some(d) = g.constrained_distribution(clause, state)
                 {
                     selected = Some(d);
                     best_score = score;

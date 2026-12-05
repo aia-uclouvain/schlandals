@@ -1,5 +1,6 @@
 use super::clause::*;
 use super::distribution::*;
+use super::index::*;
 use super::literal::*;
 use super::variable::*;
 use crate::common::rational_to_f64;
@@ -7,18 +8,6 @@ use malachite::rational::Rational;
 use search_trail::*;
 
 use rustc_hash::FxHashMap;
-
-/// Abstraction used as a typesafe way of retrieving a `Variable` in the `Problem` structure
-#[derive(Debug, Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
-pub struct VariableIndex(pub usize);
-
-/// Abstraction used as a typesafe way of retrieving a `Clause` in the `Problem` structure
-#[derive(Debug, Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
-pub struct ClauseIndex(pub usize);
-
-/// Abstraction used as a typesafe way of retrieving a `Distribution` in the `Problem` structure
-#[derive(Debug, Copy, Clone, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub struct DistributionIndex(pub usize);
 
 /// Data structure representing the Problem.
 #[derive(Debug)]
@@ -299,6 +288,23 @@ impl Problem {
 
     // --- GETTERS --- //
 
+    /// If the clause still has unfixed probabilistic variables, returns the distribution of the
+    /// first of them, in the order of the clause's literals. Else, returns None.
+    pub fn constrained_distribution(
+        &self,
+        clause: ClauseIndex,
+        state: &StateManager,
+    ) -> Option<DistributionIndex> {
+        self[clause]
+            .iter()
+            .filter(|l| {
+                let v = l.to_variable();
+                !self[v].is_fixed(state) && self[v].is_probabilitic()
+            })
+            .map(|l| self[l.to_variable()].distribution().unwrap())
+            .next()
+    }
+
     /// Returns the number of clause in the problem
     pub fn number_clauses(&self) -> usize {
         self.clauses.len()
@@ -381,35 +387,5 @@ impl std::ops::Index<DistributionIndex> for Problem {
 impl std::ops::IndexMut<DistributionIndex> for Problem {
     fn index_mut(&mut self, index: DistributionIndex) -> &mut Self::Output {
         &mut self.distributions[index.0]
-    }
-}
-
-// --- Operator on the indexes for the vectors --- //
-
-impl std::ops::Add<usize> for VariableIndex {
-    type Output = VariableIndex;
-
-    fn add(self, rhs: usize) -> Self::Output {
-        VariableIndex(self.0 + rhs)
-    }
-}
-
-impl std::ops::AddAssign<usize> for VariableIndex {
-    fn add_assign(&mut self, rhs: usize) {
-        self.0 += rhs;
-    }
-}
-
-impl std::ops::Sub<usize> for VariableIndex {
-    type Output = VariableIndex;
-
-    fn sub(self, rhs: usize) -> Self::Output {
-        VariableIndex(self.0 - rhs)
-    }
-}
-
-impl std::ops::SubAssign<usize> for VariableIndex {
-    fn sub_assign(&mut self, rhs: usize) {
-        self.0 -= rhs;
     }
 }

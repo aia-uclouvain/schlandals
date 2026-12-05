@@ -12,7 +12,8 @@
 //! This module also exposes a special component extractor that do not detect any components.
 //! It should only be used for debugging purpose to isolate bugs
 
-use super::problem::{ClauseIndex, DistributionIndex, Problem, VariableIndex};
+use super::index::{ClauseIndex, DistributionIndex, VariableIndex};
+use super::problem::Problem;
 use crate::caching::*;
 use crate::common::rational;
 use malachite::rational::Rational;
@@ -427,7 +428,8 @@ impl Iterator for ComponentIterator {
 #[cfg(test)]
 mod test_component_detection {
 
-    use crate::core::problem::{Problem, VariableIndex, ClauseIndex};
+    use crate::core::index::{ClauseIndex, VariableIndex};
+    use crate::core::problem::Problem;
     use crate::core::components::*;
     use search_trail::{StateManager, SaveAndRestore};
     use crate::propagator::Propagator;

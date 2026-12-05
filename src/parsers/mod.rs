@@ -2,8 +2,9 @@ pub mod cnf;
 pub mod pg;
 pub mod uai;
 
+use crate::core::index::VariableIndex;
 use crate::core::literal::Literal;
-use crate::core::problem::{Problem, VariableIndex};
+use crate::core::problem::Problem;
 use malachite::rational::Rational;
 use search_trail::StateManager;
 use std::ffi::OsString;

@@ -8,13 +8,11 @@
 //! In this way the propagator can, at any time, query a boud on the number of unfixed deterministic/probabilistic
 //! variables in the clause.
 
+use super::index::{ClauseIndex, VariableIndex};
 use super::literal::Literal;
-use super::problem::ClauseIndex;
 use super::sparse_set::SparseSet;
 use rustc_hash::FxHashMap;
 use search_trail::{BoolManager, ReversibleBool, ReversibleUsize, StateManager, UsizeManager};
-
-use super::problem::{DistributionIndex, Problem, VariableIndex};
 
 #[derive(Debug)]
 pub struct Clause {
@@ -96,23 +94,6 @@ impl Clause {
     /// Returns the hash of the clause
     pub fn hash(&self) -> u64 {
         self.hash
-    }
-
-    /// If the clause still has unfixed probabilisitc variables, return the distribution of the first watcher.
-    /// Else, return None.
-    pub fn get_constrained_distribution(
-        &self,
-        state: &StateManager,
-        p: &Problem,
-    ) -> Option<DistributionIndex> {
-        self.literals
-            .iter()
-            .filter(|l| {
-                let v = l.to_variable();
-                !p[v].is_fixed(state) && p[v].is_probabilitic()
-            })
-            .map(|l| p[l.to_variable()].distribution().unwrap())
-            .next()
     }
 
     /// Returns the number of parents of the clause in the initial problem

@@ -1,5 +1,6 @@
 use crate::common::Caching;
-use crate::core::problem::{ClauseIndex, Problem, VariableIndex};
+use crate::core::index::{ClauseIndex, VariableIndex};
+use crate::core::problem::Problem;
 use search_trail::StateManager;
 use std::hash::Hash;
 
