@@ -188,10 +188,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             self.problem.number_distributions(),
             max_probability,
         );
-        self.propagator.reduce(
-            self.problem.number_clauses(),
-            self.problem.number_variables(),
-        );
+        self.propagator.reduce(self.problem.number_clauses());
 
         // Init the various structures
         self.branching_heuristic.init(&self.problem, &self.state);
@@ -227,7 +224,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             .distributions_iter()
             .map(|d| self.problem[d].remaining(&self.state))
             .product::<f64>();
-        let result = self.pwmc(ComponentIndex(0), 1, discrepancy, eps, parameters);
+        let result = self.pwmc(ComponentIndex(0), discrepancy, eps, parameters);
         let p_in = result.bounds.0.clone();
         let p_out = result.bounds.1.clone();
         let lb = p_in * self.preproc_in.clone().unwrap();
@@ -240,7 +237,6 @@ impl<const S: bool, const C: bool> Solver<S, C> {
     fn pwmc(
         &mut self,
         component: ComponentIndex,
-        level: isize,
         discrepancy: usize,
         eps: f64,
         parameters: &SolverParameters,
@@ -317,7 +313,6 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                     &mut self.state,
                     component,
                     &mut self.component_extractor,
-                    level,
                 ) {
                     Err(_) => {
                         self.statistics.unsat();
@@ -368,7 +363,6 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                                     self.component_extractor[sub_component].max_probability();
                                 let sub_solution = self.pwmc(
                                     sub_component,
-                                    level + 1,
                                     discrepancy - child_id,
                                     new_eps,
                                     parameters,

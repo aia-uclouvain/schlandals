@@ -93,7 +93,7 @@ pub fn create_problem(
             let literal = Literal::from_variable(var, lit > 0, trail_value_index);
             literals.push(literal);
         }
-        problem.add_clause(literals, state, false);
+        problem.add_clause(literals, state);
     }
     problem
 }

@@ -328,7 +328,7 @@ bounds_tests! {
     bounds_are_exact_without_epsilon: 0.0, false, false;
     bounds_contain_the_probability_with_small_epsilon: 0.1, false, false;
     bounds_contain_the_probability_with_large_epsilon: 1.0, false, false;
-    lds_bounds_contain_the_probability: 0.1, true, false, "parked: LDS panics in the propagator on 18 of the 300 instances";
+    lds_bounds_contain_the_probability: 0.1, true, false;
     approximated_subproblems_keep_the_guarantee: 0.1, false, true;
 }
 
@@ -396,12 +396,8 @@ fn independent_blocks(seed: u64, blocks: usize) -> Instance {
     }
 }
 
-/// Instances of `independent_blocks(seed, 3)` on which the solver panics even without epsilon (see
-/// `independent_components_do_not_panic`); they are skipped until that defect is fixed.
-const PARKED_PANIC_SEEDS: [u64; 2] = [102, 149];
-
 fn check_independent_blocks(mode: Mode) {
-    for seed in (0..200).filter(|s| !PARKED_PANIC_SEEDS.contains(s)) {
+    for seed in 0..200 {
         let instance = independent_blocks(seed, 3);
         assert_bounds(
             &instance,
@@ -504,10 +500,9 @@ fn a_negative_unit_clause_on_a_probabilistic_variable() {
 }
 
 #[test]
-#[ignore = "parked: panic in notify_variable_value"]
 fn a_chain_of_implications_does_not_panic() {
-    // Panics with an index out of bounds in `core/clause.rs`, probably when a learned clause is
-    // added. The answer is 0.6 * 0.4 = 0.24.
+    // Panicked with an index out of bounds in `core/clause.rs` while clause learning was in the
+    // solver. The answer is 0.6 * 0.4 = 0.24.
     let i = instance(
         vec![vec![0.6, 0.4], vec![0.4, 0.6]],
         3,
@@ -554,10 +549,9 @@ fn compilation_does_not_panic() {
 }
 
 #[test]
-#[ignore = "parked: LDS panics in the propagator"]
 fn lds_does_not_panic() {
-    // Seed 28 of the random instances. Panics with an index out of bounds in `Propagator::propagate`
-    // when the search is limited by discrepancies; the plain search gives 0.4.
+    // Seed 28 of the random instances. Panicked with an index out of bounds in
+    // `Propagator::propagate` under LDS while clause learning was in the solver. The answer is 0.4.
     let i = instance(
         vec![vec![0.4, 0.6], vec![0.6, 0.4]],
         3,
@@ -580,10 +574,10 @@ fn lds_does_not_panic() {
 }
 
 #[test]
-#[ignore = "parked: panic in clause.rs when the problem splits in components"]
 fn independent_components_do_not_panic() {
     // Two independent query instances (the answer is the product of their probabilities).
-    // Panics with an index out of bounds in `core/clause.rs`, whatever the epsilon.
+    // Panicked with an index out of bounds in `core/clause.rs` while clause learning was in the
+    // solver, whatever the epsilon.
     let i = instance(
         vec![
             vec![0.2, 0.8],

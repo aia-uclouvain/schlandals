@@ -29,7 +29,7 @@ impl BranchingDecision for MinInDegree {
         let mut selected: Option<DistributionIndex> = None;
         let mut best_score = usize::MAX;
         for clause in component_extractor.component_iter(component) {
-            if g[clause].is_active(state) && !g[clause].is_learned() {
+            if g[clause].is_active(state) {
                 let score = g[clause].number_constrained_parents(state);
                 if score < best_score
                     && let Some(d) = g[clause].get_constrained_distribution(state, g)
@@ -59,7 +59,7 @@ impl BranchingDecision for MinOutDegree {
         let mut selected: Option<DistributionIndex> = None;
         let mut best_score = usize::MAX;
         for clause in component_extractor.component_iter(component) {
-            if g[clause].is_active(state) && !g[clause].is_learned() {
+            if g[clause].is_active(state) {
                 let score = g[clause].number_constrained_children(state);
                 if score < best_score
                     && let Some(d) = g[clause].get_constrained_distribution(state, g)

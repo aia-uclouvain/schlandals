@@ -143,9 +143,6 @@ impl ComponentExtractor {
         comp_size: &usize,
         state: &StateManager,
     ) -> bool {
-        if g[clause].is_learned() {
-            return false;
-        }
         // if the clause has already been visited, then its position in the component must
         // be between [start..(start + size)].
         let clause_pos = self.clause_positions[clause.0];
@@ -228,16 +225,10 @@ impl ComponentExtractor {
                                 *comp_number_distribution += 1;
                                 for v in g[distribution].iter_variables() {
                                     if !g[v].is_fixed(state) {
-                                        for c in g[v]
-                                            .iter_clauses_negative_occurence(state)
-                                            .filter(|c| !g[*c].is_learned())
-                                        {
+                                        for c in g[v].iter_clauses_negative_occurence(state) {
                                             self.exploration_stack.push(c);
                                         }
-                                        for c in g[v]
-                                            .iter_clauses_positive_occurence(state)
-                                            .filter(|c| !g[*c].is_learned())
-                                        {
+                                        for c in g[v].iter_clauses_positive_occurence(state) {
                                             self.exploration_stack.push(c);
                                         }
                                     }

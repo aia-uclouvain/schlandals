@@ -38,15 +38,17 @@ use malachite::rational::Rational;
 
 use super::core::flags::*;
 use super::core::literal::Literal;
-use super::core::variable::Reason;
 
-pub type PropagationResult = Result<(), isize>;
+/// The propagation found a conflict: the current partial assignment has no model.
+#[derive(Debug)]
+pub struct Conflict;
+
+pub type PropagationResult = Result<(), Conflict>;
 
 pub struct Propagator {
-    propagation_stack: Vec<(VariableIndex, bool, isize, Option<Reason>)>,
+    propagation_stack: Vec<(VariableIndex, bool)>,
     unconstrained_clauses: Vec<ClauseIndex>,
     clause_flags: Vec<ClauseFlags>,
-    lit_flags: Vec<LitFlags>,
     assignments: Vec<Literal>,
     base_assignments: ReversibleUsize,
     unconstrained_distributions: Vec<DistributionIndex>,
@@ -59,7 +61,6 @@ impl Propagator {
             propagation_stack: vec![],
             unconstrained_clauses: vec![],
             clause_flags: vec![],
-            lit_flags: vec![],
             assignments: vec![],
             base_assignments: state.manage_usize(0),
             unconstrained_distributions: vec![],
@@ -73,20 +74,11 @@ impl Propagator {
     }
 
     /// Adds a variable to be propagated with the given value
-    pub fn add_to_propagation_stack(
-        &mut self,
-        variable: VariableIndex,
-        value: bool,
-        level: isize,
-        reason: Option<Reason>,
-    ) {
-        self.propagation_stack
-            .push((variable, value, level, reason));
+    pub fn add_to_propagation_stack(&mut self, variable: VariableIndex, value: bool) {
+        self.propagation_stack.push((variable, value));
     }
 
     /// Propagates a variable to the given value. The component of the variable is also given to be able to use the {f-t}-reachability.
-    // Too many arguments: reworked when the propagation state is separated from the problem.
-    #[allow(clippy::too_many_arguments)]
     pub fn propagate_variable(
         &mut self,
         variable: VariableIndex,
@@ -95,11 +87,9 @@ impl Propagator {
         state: &mut StateManager,
         component: ComponentIndex,
         extractor: &mut ComponentExtractor,
-        level: isize,
     ) -> PropagationResult {
-        g[variable].set_reason(None, state);
-        self.add_to_propagation_stack(variable, value, level, None);
-        self.propagate(g, state, component, extractor, level)
+        self.add_to_propagation_stack(variable, value);
+        self.propagate(g, state, component, extractor)
     }
 
     /// Adds a clause to be processed as unconstrained
@@ -191,10 +181,6 @@ impl Propagator {
     pub fn restore(&mut self, state: &StateManager) {
         let limit = state.get_usize(self.base_assignments);
         self.assignments.truncate(limit);
-        self.lit_flags.truncate(limit);
-        for i in 0..limit {
-            self.lit_flags[i].clear();
-        }
     }
 
     /// Propagates all variables in the propagation stack. The component of being currently solved is also passed as parameter to allow the computation of
@@ -205,35 +191,27 @@ impl Propagator {
         state: &mut StateManager,
         component: ComponentIndex,
         extractor: &mut ComponentExtractor,
-        level: isize,
     ) -> PropagationResult {
         debug_assert!(self.unconstrained_clauses.is_empty());
         state.set_usize(self.base_assignments, self.assignments.len());
         self.unconstrained_distributions.clear();
         self.propagation_prob = rational(1.0);
-        while let Some((variable, value, l, reason)) = self.propagation_stack.pop() {
+        while let Some((variable, value)) = self.propagation_stack.pop() {
             if let Some(v) = g[variable].value(state) {
                 if v == value {
                     continue;
                 }
                 self.clear();
-                if reason.is_none() {
-                    return PropagationResult::Err(level);
-                }
-                let (learned_clause, backjump) =
-                    self.learn_clause_from_conflict(g, state, reason.unwrap());
-                let _ = g.add_clause(learned_clause, state, true);
-                //extractor.add_clause_to_component(component, clause);
-                return PropagationResult::Err(backjump);
+                // TODO: clause learning was removed to keep the problem immutable during the
+                // search; re-add it in the search state, with a test, once the split is done.
+                return PropagationResult::Err(Conflict);
             }
-            g[variable].set_assignment_position(self.assignments.len(), state);
             self.assignments.push(Literal::from_variable(
                 variable,
                 value,
                 g[variable].get_value_index(),
             ));
-            self.lit_flags.push(LitFlags::new());
-            g.set_variable(variable, value, l, reason, state);
+            g.set_variable(variable, value, state);
 
             if value {
                 for clause in g[variable].iter_clauses_positive_occurence(state) {
@@ -259,12 +237,7 @@ impl Propagator {
                     }
                     if g[clause].is_unit(state) {
                         let l = g[clause].get_unit_assigment(state);
-                        self.add_to_propagation_stack(
-                            l.to_variable(),
-                            l.is_positive(),
-                            level,
-                            Some(Reason::Clause(clause)),
-                        );
+                        self.add_to_propagation_stack(l.to_variable(), l.is_positive());
                     }
                 }
             }
@@ -286,24 +259,14 @@ impl Propagator {
                         .iter_variables()
                         .filter(|va| !g[*va].is_fixed(state) && *va != variable)
                     {
-                        self.add_to_propagation_stack(
-                            v,
-                            false,
-                            level,
-                            Some(Reason::Distribution(distribution)),
-                        );
+                        self.add_to_propagation_stack(v, false);
                     }
                 } else if g[distribution].size(state) == 1
                     && let Some(v) = g[distribution]
                         .iter_variables()
                         .find(|v| !g[*v].is_fixed(state))
                 {
-                    self.add_to_propagation_stack(
-                        v,
-                        true,
-                        level,
-                        Some(Reason::Distribution(distribution)),
-                    );
+                    self.add_to_propagation_stack(v, true);
                 }
             } else if value {
                 for clause in g[variable].iter_clauses_negative_occurence(state) {
@@ -313,14 +276,11 @@ impl Propagator {
         }
         self.set_reachability(g, state, component, extractor);
         for clause in extractor.component_iter(component) {
-            if !g[clause].is_learned() && !self.clause_flags[clause.0].is_reachable() {
+            if !self.clause_flags[clause.0].is_reachable() {
                 self.add_unconstrained_clause(clause, g, state);
             }
         }
         self.propagate_unconstrained_clauses(g, state);
-        // Possibly the bug: we detect too many unconstrained distribution, some may be constrained
-        // by learned clause and have an impact on the problem but we do not detect them because we
-        // do not use the learned clause in the branching.
         for distribution in extractor.component_distribution_iter(component) {
             if !g[distribution].is_constrained(state) {
                 self.propagate_unconstrained_distribution(g, distribution, state);
@@ -338,7 +298,7 @@ impl Propagator {
         if !self.clause_flags[clause.0].is_set(ClauseFlag::TrueReachable) {
             self.clause_flags[clause.0].set(ClauseFlag::TrueReachable);
             for child in g[clause].iter_children(state) {
-                if !g[child].is_learned() && g[child].is_active(state) {
+                if g[child].is_active(state) {
                     self.set_t_reachability(g, state, child);
                 }
             }
@@ -354,7 +314,7 @@ impl Propagator {
         if !self.clause_flags[clause.0].is_set(ClauseFlag::FalseReachable) {
             self.clause_flags[clause.0].set(ClauseFlag::FalseReachable);
             for parent in g[clause].iter_parents(state) {
-                if !g[parent].is_learned() && g[parent].is_active(state) {
+                if g[parent].is_active(state) {
                     self.set_f_reachability(g, state, parent);
                 }
             }
@@ -371,9 +331,6 @@ impl Propagator {
     ) {
         // First we update the parents/child in the problem and clear the flags
         for clause in extractor.component_iter(component) {
-            if g[clause].is_learned() {
-                continue;
-            }
             self.clause_flags[clause.0].clear();
             for parent in g[clause].iter_parents(state).collect::<Vec<ClauseIndex>>() {
                 if !g[parent].is_active(state) {
@@ -391,7 +348,7 @@ impl Propagator {
         }
 
         for clause in extractor.component_iter(component) {
-            if !g[clause].is_learned() && g[clause].is_active(state) {
+            if g[clause].is_active(state) {
                 if g[clause].is_head_f_reachable(state) {
                     self.set_f_reachability(g, state, clause);
                 }
@@ -402,217 +359,13 @@ impl Propagator {
         }
     }
 
-    fn is_uip(&self, cursor: usize, g: &Problem, state: &StateManager) -> bool {
-        let variable = self.assignments[cursor].to_variable();
-        let assignment_pos = g[variable].get_assignment_position(state);
-        if g[variable].reason(state).is_none() {
-            return true;
-        }
-        if !self.lit_flags[assignment_pos].is_set(LitFlag::IsMarked) {
-            return false;
-        }
-        for i in (0..cursor).rev() {
-            let lit = self.assignments[i];
-            if self.lit_flags[i].is_set(LitFlag::IsMarked) {
-                return false;
-            }
-            if g[lit.to_variable()].reason(state).is_none() {
-                return true;
-            }
-        }
-        false
-    }
-
-    fn is_implied(&mut self, lit: Literal, g: &Problem, state: &StateManager) -> bool {
-        let pos = g[lit.to_variable()].get_assignment_position(state);
-        if self.lit_flags[pos].is_set(LitFlag::IsImplied) {
-            return true;
-        }
-        if self.lit_flags[pos].is_set(LitFlag::IsNotImplied) {
-            return false;
-        }
-
-        match g[lit.to_variable()].reason(state) {
-            None => false,
-            Some(r) => match r {
-                Reason::Clause(c) => {
-                    for p in g[c]
-                        .iter_variables()
-                        .map(|v| g[v].get_assignment_position(state))
-                        .filter(|p| *p != pos)
-                    {
-                        let l = self.assignments[p];
-                        if !self.lit_flags[p].is_set(LitFlag::IsMarked)
-                            && !self.is_implied(l, g, state)
-                        {
-                            self.lit_flags[pos].set(LitFlag::IsNotImplied);
-                            return false;
-                        }
-                    }
-                    self.lit_flags[pos].set(LitFlag::IsImplied);
-                    true
-                }
-                Reason::Distribution(d) => {
-                    if lit.is_positive() {
-                        for p in g[d]
-                            .iter_variables()
-                            .map(|v| g[v].get_assignment_position(state))
-                            .filter(|p| *p != pos)
-                        {
-                            let l = self.assignments[p];
-                            if !self.lit_flags[p].is_set(LitFlag::IsMarked)
-                                && !self.is_implied(l, g, state)
-                            {
-                                self.lit_flags[pos].set(LitFlag::IsNotImplied);
-                                return false;
-                            }
-                        }
-                        self.lit_flags[pos].set(LitFlag::IsImplied);
-                        true
-                    } else {
-                        let assigned = g[d]
-                            .iter_variables()
-                            .find(|v| g[*v].value(state).is_some() && g[*v].value(state).unwrap())
-                            .unwrap();
-                        let p = g[assigned].get_assignment_position(state);
-                        let l = self.assignments[p];
-                        if !self.lit_flags[p].is_set(LitFlag::IsMarked)
-                            && !self.is_implied(l, g, state)
-                        {
-                            self.lit_flags[pos].set(LitFlag::IsNotImplied);
-                            return false;
-                        }
-                        self.lit_flags[pos].set(LitFlag::IsImplied);
-                        true
-                    }
-                }
-            },
-        }
-    }
-
-    fn learn_clause_from_conflict(
-        &mut self,
-        g: &mut Problem,
-        state: &mut StateManager,
-        conflict_clause: Reason,
-    ) -> (Vec<Literal>, isize) {
-        match conflict_clause {
-            Reason::Clause(c) => {
-                for variable in g[c].iter_variables() {
-                    self.lit_flags[g[variable].get_assignment_position(state)]
-                        .set(LitFlag::IsMarked);
-                }
-            }
-            Reason::Distribution(d) => {
-                let number_true = g[d]
-                    .iter_variables()
-                    .filter(|v| g[*v].is_fixed(state) && g[*v].value(state).unwrap())
-                    .count();
-                if number_true > 1 {
-                    for variable in g[d]
-                        .iter_variables()
-                        .filter(|v| g[*v].is_fixed(state) && g[*v].value(state).unwrap())
-                    {
-                        self.lit_flags[g[variable].get_assignment_position(state)]
-                            .set(LitFlag::IsMarked);
-                    }
-                } else {
-                    debug_assert!(number_true == 0);
-                    for variable in g[d].iter_variables() {
-                        self.lit_flags[g[variable].get_assignment_position(state)]
-                            .set(LitFlag::IsMarked);
-                    }
-                }
-            }
-        };
-        let mut cursor = self.assignments.len();
-        loop {
-            if cursor == 0 {
-                return (vec![], -1);
-            }
-            cursor -= 1;
-
-            // Check if the current assignment is an UIP
-            let lit = self.assignments[cursor];
-            let variable = lit.to_variable();
-            let v_pos = g[variable].get_assignment_position(state);
-
-            if self.is_uip(cursor, g, state) {
-                break;
-            }
-
-            if !self.lit_flags[v_pos].is_set(LitFlag::IsMarked) {
-                continue;
-            }
-
-            match g[variable].reason(state).unwrap() {
-                Reason::Clause(clause) => {
-                    for pos in g[clause]
-                        .iter_variables()
-                        .map(|v| g[v].get_assignment_position(state))
-                    {
-                        self.lit_flags[pos].set(LitFlag::IsMarked);
-                    }
-                }
-                Reason::Distribution(distribution) => {
-                    let number_true = g[distribution]
-                        .iter_variables()
-                        .filter(|v| g[*v].is_fixed(state) && g[*v].value(state).unwrap())
-                        .count();
-                    if number_true > 1 {
-                        for variable in g[distribution]
-                            .iter_variables()
-                            .filter(|v| g[*v].is_fixed(state) && g[*v].value(state).unwrap())
-                        {
-                            self.lit_flags[g[variable].get_assignment_position(state)]
-                                .set(LitFlag::IsMarked);
-                        }
-                    } else {
-                        for variable in g[distribution].iter_variables() {
-                            self.lit_flags[g[variable].get_assignment_position(state)]
-                                .set(LitFlag::IsMarked);
-                        }
-                    }
-                }
-            };
-        }
-
-        let mut learned: Vec<Literal> = vec![];
-        // We build the clause from based on the UIP
-        for i in (0..cursor + 1).rev() {
-            let lit = self.assignments[i];
-            if self.lit_flags[i].is_set(LitFlag::IsMarked) && !self.is_implied(lit, g, state) {
-                learned.push(lit.opposite());
-            }
-        }
-
-        let mut count_used = 0;
-        let mut backjump = cursor;
-        for i in (0..cursor + 1).rev() {
-            let lit = self.assignments[i];
-            if self.lit_flags[i].is_set(LitFlag::IsInConflictClause) {
-                count_used += 1;
-            }
-            if count_used == 1 && g[lit.to_variable()].reason(state).is_none() {
-                backjump = i;
-            }
-        }
-
-        (
-            learned,
-            g[self.assignments[backjump].to_variable()].decision_level(),
-        )
-    }
-
     pub fn iter_propagated_assignments(&self) -> impl Iterator<Item = Literal> + '_ {
         self.assignments.iter().copied()
     }
 
-    pub fn reduce(&mut self, number_clauses: usize, number_variables: usize) {
+    pub fn reduce(&mut self, number_clauses: usize) {
         self.clause_flags.truncate(number_clauses);
         self.clause_flags.shrink_to_fit();
-        self.lit_flags.truncate(number_variables);
-        self.lit_flags.shrink_to_fit();
         self.assignments.clear();
     }
 }

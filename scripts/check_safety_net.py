@@ -33,16 +33,10 @@ MUTATIONS = {
     ),
     "components: clauses that share a distribution are not put in the same component": (
         "src/core/components.rs",
-        """                                        for c in g[v]
-                                            .iter_clauses_negative_occurence(state)
-                                            .filter(|c| !g[*c].is_learned())
-                                        {
+        """                                        for c in g[v].iter_clauses_negative_occurence(state) {
                                             self.exploration_stack.push(c);
                                         }
-                                        for c in g[v]
-                                            .iter_clauses_positive_occurence(state)
-                                            .filter(|c| !g[*c].is_learned())
-                                        {
+                                        for c in g[v].iter_clauses_positive_occurence(state) {
                                             self.exploration_stack.push(c);
                                         }""",
         "",

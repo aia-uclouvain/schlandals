@@ -7,12 +7,6 @@ use malachite::rational::Rational;
 use rustc_hash::FxHashMap;
 use search_trail::*;
 
-#[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
-pub enum Reason {
-    Clause(ClauseIndex),
-    Distribution(DistributionIndex),
-}
-
 /// Data structure that actually holds the data of a  variable of the input problem
 #[derive(Debug)]
 pub struct Variable {
@@ -31,14 +25,6 @@ pub struct Variable {
     clauses_negative: SparseSet<ClauseIndex>,
     /// The value assigned to the variable
     value: ReversibleOptionBool,
-    /// Level at which the decision was made for this variable
-    decision: isize,
-    /// Index in the assignment stack at which the decision has been made for the variable
-    assignment_position: ReversibleUsize,
-    /// The clause that set the variable, if any
-    reason: Option<Reason>,
-    /// True if the variable has been implied during BUP
-    is_implied: ReversibleBool,
     /// Random u64 associated to the variable, used for hash computation
     hash: u64,
 }
@@ -59,10 +45,6 @@ impl Variable {
             clauses_positive: SparseSet::new(state),
             clauses_negative: SparseSet::new(state),
             value: state.manage_option_bool(None),
-            decision: -1,
-            assignment_position: state.manage_usize(0),
-            reason: None,
-            is_implied: state.manage_bool(false),
             hash: rand::random(),
         }
     }
@@ -138,51 +120,9 @@ impl Variable {
         self.clauses_negative.add(clause, state);
     }
 
-    /// Sets the decision level for the variable to the given level
-    pub fn set_decision_level(&mut self, level: isize) {
-        self.decision = level
-    }
-
-    /// Returns the decision level for the variable. This function assume that the query is done
-    /// only on fixed variable since the level is not reversible. Since this function is used in
-    /// clause learning, it should always be the case
-    pub fn decision_level(&self) -> isize {
-        self.decision
-    }
-
-    /// Sets the reason of the variable. The reason is either a clause or a distribution which forced,
-    /// during boolean unit propagation, the variable to take a given value.
-    pub fn set_reason(&mut self, reason: Option<Reason>, state: &mut StateManager) {
-        if reason.is_some() {
-            state.set_bool(self.is_implied, true);
-        } else {
-            state.set_bool(self.is_implied, false);
-        }
-        self.reason = reason;
-    }
-
-    /// Returns the reason, if any, of the variable.
-    pub fn reason(&self, state: &StateManager) -> Option<Reason> {
-        if !state.get_bool(self.is_implied) {
-            None
-        } else {
-            self.reason
-        }
-    }
-
     /// Returns the hash of the variable
     pub fn hash(&self) -> u64 {
         self.hash
-    }
-
-    /// Sets the assignment position (in the assignment stack) of the variable to the given value
-    pub fn set_assignment_position(&self, position: usize, state: &mut StateManager) {
-        state.set_usize(self.assignment_position, position);
-    }
-
-    /// Returns the assignment position (in the assignment stack) of the variable
-    pub fn get_assignment_position(&self, state: &StateManager) -> usize {
-        state.get_usize(self.assignment_position)
     }
 
     pub fn number_clauses(&self, state: &StateManager) -> usize {

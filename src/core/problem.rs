@@ -105,12 +105,7 @@ impl Problem {
         mapping
     }
 
-    pub fn add_clause(
-        &mut self,
-        literals: Vec<Literal>,
-        state: &mut StateManager,
-        is_learned: bool,
-    ) -> ClauseIndex {
+    pub fn add_clause(&mut self, literals: Vec<Literal>, state: &mut StateManager) -> ClauseIndex {
         let cid = ClauseIndex(self.clauses.len());
         for variable in literals.iter().take(2).map(|l| l.to_variable()) {
             self.watchers[variable.0].push(cid);
@@ -121,13 +116,7 @@ impl Problem {
             .copied()
             .filter(|l| !l.is_positive() && !self[l.to_variable()].is_probabilitic())
             .count();
-        let mut clause = Clause::new(
-            cid.0,
-            literals,
-            number_deterministic_in_body,
-            is_learned,
-            state,
-        );
+        let mut clause = Clause::new(cid.0, literals, number_deterministic_in_body, state);
         for literal in clause.iter().collect::<Vec<Literal>>() {
             let variable = literal.to_variable();
             if literal.is_positive() {
@@ -142,28 +131,26 @@ impl Problem {
                 self[distribution].add_clause(cid, state);
             }
         }
-        // If the clause is not learned, we need to link it to the other clauses for FT-reachable propagation.
-        if !is_learned {
-            for literal in clause.iter().collect::<Vec<Literal>>() {
-                let variable = literal.to_variable();
-                if literal.is_positive() {
-                    for child in self[variable]
-                        .iter_clauses_negative_occurence(state)
-                        .filter(|c| c.0 != self.clauses.len())
-                        .collect::<Vec<ClauseIndex>>()
-                    {
-                        clause.add_child(child, state);
-                        self[child].add_parent(cid, state);
-                    }
-                } else {
-                    for parent in self[variable]
-                        .iter_clauses_positive_occurence(state)
-                        .filter(|c| c.0 != self.clauses.len())
-                        .collect::<Vec<ClauseIndex>>()
-                    {
-                        clause.add_parent(parent, state);
-                        self[parent].add_child(cid, state);
-                    }
+        // Link the clause to the others for the {f,t}-reachability propagation.
+        for literal in clause.iter().collect::<Vec<Literal>>() {
+            let variable = literal.to_variable();
+            if literal.is_positive() {
+                for child in self[variable]
+                    .iter_clauses_negative_occurence(state)
+                    .filter(|c| c.0 != self.clauses.len())
+                    .collect::<Vec<ClauseIndex>>()
+                {
+                    clause.add_child(child, state);
+                    self[child].add_parent(cid, state);
+                }
+            } else {
+                for parent in self[variable]
+                    .iter_clauses_positive_occurence(state)
+                    .filter(|c| c.0 != self.clauses.len())
+                    .collect::<Vec<ClauseIndex>>()
+                {
+                    clause.add_parent(parent, state);
+                    self[parent].add_child(cid, state);
                 }
             }
         }
@@ -275,17 +262,8 @@ impl Problem {
     ///     - If true, Removes the variable from the body of the constrained clauses
     ///     - If false, and probabilistic, increase the counter of false variable in the distribution
     /// If the variable is the min or max variable not fixed, update the boundaries accordingly.
-    pub fn set_variable(
-        &mut self,
-        variable: VariableIndex,
-        value: bool,
-        level: isize,
-        reason: Option<Reason>,
-        state: &mut StateManager,
-    ) {
+    pub fn set_variable(&mut self, variable: VariableIndex, value: bool, state: &mut StateManager) {
         self[variable].set_value(value, state);
-        self[variable].set_decision_level(level);
-        self[variable].set_reason(reason, state);
 
         // If probabilistic and false, update the counter
         if !value && self[variable].is_probabilitic() {

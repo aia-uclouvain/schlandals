@@ -28,8 +28,6 @@ pub struct Clause {
     pub parents: SparseSet<ClauseIndex>,
     /// Random bitstring used for hash computation
     hash: u64,
-    /// Has the clause been learned during the search
-    is_learned: bool,
     /// Is the clause active (i.e., not yet satisfied)
     active: ReversibleBool,
     /// Number of deterministic variables in the body of the clause
@@ -44,7 +42,6 @@ impl Clause {
         id: usize,
         literals: Vec<Literal>,
         number_deterministic_in_body: usize,
-        is_learned: bool,
         state: &mut StateManager,
     ) -> Self {
         let is_binary = literals.len() == 2;
@@ -54,7 +51,6 @@ impl Clause {
             children: SparseSet::new(state),
             parents: SparseSet::new(state),
             hash: rand::random(),
-            is_learned,
             active: state.manage_bool(true),
             number_deterministic_in_body: state.manage_usize(number_deterministic_in_body),
             is_head_f_reachable: state.manage_bool(false),
@@ -193,11 +189,6 @@ impl Clause {
 
     pub fn is_head_f_reachable(&self, state: &StateManager) -> bool {
         state.get_bool(self.is_head_f_reachable)
-    }
-
-    /// Returns true iff the clause is learned
-    pub fn is_learned(&self) -> bool {
-        self.is_learned
     }
 
     // --- ITERATORRS --- //
