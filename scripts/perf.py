@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Performance reference: time, search size and memory on a few instances.
+
+    scripts/perf.py run     <binary> <out.json> [--repeat N] [--instructions]
+    scripts/perf.py compare <before.json> <after.json>
+
+`run` solves each instance of `INSTANCES` N times (default 5) and records the median wall-clock
+time, the bounds, the number of OR and AND nodes, the solver's peak allocation and the peak
+resident memory of the process. With `--instructions` it also counts the instructions executed,
+once per instance, under valgrind (about 40 times slower). On a shared or virtual machine the
+wall-clock time varies by 20% or more from run to run; the instruction count does not, so it is
+the number to compare there. `compare` prints the change between two runs and fails if a
+probability changed. Node counts may change on purpose (for example when the propagation order
+changes); the probabilities may not. Only compare runs made on the same machine.
+"""
+import json
+import os
+import re
+import statistics
+import subprocess
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+INSTANCES = {
+    "insurance_14": ["tests/instances/bayesian_networks/insurance_14.cnf"],
+    "pathfinder_19": ["tests/instances/bayesian_networks/pathfinder_19.cnf"],
+    "hungary_58_61": ["tests/perf/Hungary.graph", "--query", "58 61"],
+    "serbia_58_61": ["tests/perf/Serbia.graph", "--query", "58 61"],
+}
+STATS = re.compile(
+    r"lower bound ([0-9.eE+-]+) \| upper bound ([0-9.eE+-]+) \|.*?OR nodes (\d+) \| AND nodes (\d+)"
+    r".*?Peak memory usage ([0-9.eE+-]+) Mb"
+)
+TIME_LIMIT = 5  # percent, slowdown above which `compare` flags an instance
+VALUE_TOLERANCE = 1e-9
+
+
+def run_once(binary, args):
+    command = [binary, "-i", os.path.join(ROOT, args[0]), *args[1:], "--statistics"]
+    start = time.perf_counter()
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    _, status, usage = os.wait4(process.pid, 0)
+    elapsed = time.perf_counter() - start
+    out = process.stdout.read()
+    process.stdout.close()
+    process.stderr.close()
+    match = STATS.search(out)
+    if status != 0 or not match:
+        raise SystemExit(f"{' '.join(command)} failed (status {status})\n{out}")
+    lb, ub, or_nodes, and_nodes, peak = match.groups()
+    return elapsed, {
+        "lb": float(lb),
+        "ub": float(ub),
+        "or_nodes": int(or_nodes),
+        "and_nodes": int(and_nodes),
+        "peak_alloc_mb": float(peak),
+        "max_rss_mb": usage.ru_maxrss / 1024,  # kilobytes on Linux
+    }
+
+
+def count_instructions(binary, args):
+    command = ["valgrind", "--tool=callgrind", "--callgrind-out-file=/dev/null",
+               binary, "-i", os.path.join(ROOT, args[0]), *args[1:]]
+    err = subprocess.run(command, capture_output=True, text=True, check=True).stderr
+    return int(re.search(r"refs:\s+([0-9,]+)", err).group(1).replace(",", ""))
+
+
+def run(binary, out, repeat, instructions):
+    results = {}
+    for name, args in INSTANCES.items():
+        times, record = [], None
+        for _ in range(repeat):
+            elapsed, record = run_once(binary, args)
+            times.append(elapsed)
+        record["time_s"] = statistics.median(times)
+        record["time_spread_s"] = max(times) - min(times)
+        if instructions:
+            record["instructions"] = count_instructions(binary, args)
+        results[name] = record
+        print(f"{name:15} {record['time_s']:7.3f}s  OR {record['or_nodes']:>8}  "
+              f"AND {record['and_nodes']:>6}  alloc {record['peak_alloc_mb']:8.1f} MB  "
+              f"rss {record['max_rss_mb']:8.1f} MB"
+              + (f"  instr {record['instructions']:.3e}" if instructions else ""), flush=True)
+    with open(out, "w") as f:
+        json.dump(results, f, indent=1, sort_keys=True)
+
+
+def change(before, after):
+    return 100.0 * (after - before) / before if before else 0.0
+
+
+def compare(before_path, after_path):
+    before, after = json.load(open(before_path)), json.load(open(after_path))
+    failed = False
+    print(f"{'instance':15} {'time':>16} {'OR nodes':>18} {'AND nodes':>16} {'peak alloc':>14} "
+          f"{'max rss':>12} {'instructions':>14}")
+    for name in sorted(set(before) & set(after)):
+        b, a = before[name], after[name]
+        for key in ("lb", "ub"):
+            if abs(a[key] - b[key]) > VALUE_TOLERANCE * max(1.0, abs(b[key])):
+                print(f"{name}: {key} changed from {b[key]} to {a[key]}")
+                failed = True
+        slow = time_change = change(b["time_s"], a["time_s"])
+        instr = ""
+        if "instructions" in a and "instructions" in b:
+            more = change(b["instructions"], a["instructions"])
+            instr = f"{more:+13.1f}%"
+            slow = more  # the instruction count is the reliable measure when both runs have it
+        flag = "  <- slower" if slow > TIME_LIMIT else ""
+        print(f"{name:15} {a['time_s']:7.3f}s ({time_change:+5.1f}%) "
+              f"{a['or_nodes']:>9} ({change(b['or_nodes'], a['or_nodes']):+5.1f}%) "
+              f"{a['and_nodes']:>7} ({change(b['and_nodes'], a['and_nodes']):+5.1f}%) "
+              f"{change(b['peak_alloc_mb'], a['peak_alloc_mb']):+12.1f}% "
+              f"{change(b['max_rss_mb'], a['max_rss_mb']):+10.1f}% {instr}{flag}")
+    sys.exit(1 if failed else 0)
+
+
+def main():
+    if len(sys.argv) >= 4 and sys.argv[1] == "run":
+        repeat = int(sys.argv[sys.argv.index("--repeat") + 1]) if "--repeat" in sys.argv else 5
+        run(sys.argv[2], sys.argv[3], repeat, "--instructions" in sys.argv)
+    elif len(sys.argv) == 4 and sys.argv[1] == "compare":
+        compare(sys.argv[2], sys.argv[3])
+    else:
+        raise SystemExit(__doc__)
+
+
+main()
