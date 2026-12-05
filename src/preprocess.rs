@@ -1,7 +1,7 @@
 use search_trail::StateManager;
 
 use crate::common::rational;
-use crate::core::components::{ComponentExtractor, ComponentIndex};
+use crate::components::{ComponentExtractor, ComponentIndex};
 use crate::core::problem::*;
 use crate::propagator::Propagator;
 use malachite::rational::Rational;

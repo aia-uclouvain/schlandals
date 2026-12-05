@@ -1,4 +1,4 @@
-use crate::core::components::{ComponentExtractor, ComponentIndex};
+use crate::components::{ComponentExtractor, ComponentIndex};
 use crate::core::index::DistributionIndex;
 use crate::core::problem::Problem;
 use search_trail::StateManager;

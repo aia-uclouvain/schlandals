@@ -4,6 +4,7 @@ pub mod args;
 mod branching;
 mod caching;
 pub mod common;
+pub mod components;
 pub mod core;
 pub mod learner;
 mod logger;
@@ -21,7 +22,7 @@ use std::path::PathBuf;
 use learner::Learner;
 use search_trail::StateManager;
 
-use core::components::ComponentExtractor;
+use components::ComponentExtractor;
 use core::problem::Problem;
 use parsers::*;
 

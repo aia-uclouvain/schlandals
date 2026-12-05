@@ -32,7 +32,7 @@
 use search_trail::{ReversibleUsize, StateManager, UsizeManager};
 
 use crate::common::rational;
-use crate::core::components::{ComponentExtractor, ComponentIndex};
+use crate::components::{ComponentExtractor, ComponentIndex};
 use crate::core::index::{ClauseIndex, DistributionIndex, VariableIndex};
 use crate::core::problem::Problem;
 use malachite::rational::Rational;

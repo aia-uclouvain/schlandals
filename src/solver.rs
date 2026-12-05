@@ -7,7 +7,7 @@ use crate::args::Args;
 use crate::branching::BranchingDecision;
 use crate::caching::CacheKey;
 use crate::common::*;
-use crate::core::components::{ComponentExtractor, ComponentIndex};
+use crate::components::{ComponentExtractor, ComponentIndex};
 use crate::core::index::{DistributionIndex, VariableIndex};
 use crate::core::problem::Problem;
 use crate::logger::Logger;

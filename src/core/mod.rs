@@ -1,5 +1,4 @@
 mod clause;
-pub mod components;
 mod distribution;
 pub mod flags;
 pub mod index;
