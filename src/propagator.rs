@@ -345,9 +345,12 @@ impl Propagator {
         self.assignments.iter().copied()
     }
 
-    pub fn reduce(&mut self, number_clauses: usize) {
-        self.clause_flags.truncate(number_clauses);
-        self.clause_flags.shrink_to_fit();
+    /// Starts again on a new search state (after preprocessing reduced the problem), for a
+    /// problem with the given number of clauses.
+    pub fn reset(&mut self, state: &mut SearchState, number_clauses: usize) {
+        self.base_assignments = state.trail_mut().manage_usize(0);
+        self.clause_flags = vec![ClauseFlags::new(); number_clauses];
         self.assignments.clear();
+        self.clear();
     }
 }

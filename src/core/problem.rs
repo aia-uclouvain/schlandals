@@ -30,20 +30,6 @@ pub struct Problem {
     link_marks: Vec<(usize, usize)>,
 }
 
-/// Moves the elements of `v` for which `keep` holds (given their index) to the front, in their
-/// order, and drops the others.
-pub(crate) fn compact<T>(v: &mut Vec<T>, keep: impl Fn(usize) -> bool) {
-    let mut new_index = 0;
-    for i in 0..v.len() {
-        if keep(i) {
-            v.swap(i, new_index);
-            new_index += 1;
-        }
-    }
-    v.truncate(new_index);
-    v.shrink_to_fit();
-}
-
 impl Problem {
     // --- PROBLEM CREATION --- //
 
@@ -193,83 +179,59 @@ impl Problem {
         self.link_marks = vec![];
     }
 
-    // --- COMPACTION AFTER PREPROCESSING --- //
-    // These are the steps of `SearchState::clear_after_preprocess`, which decides what is kept.
+    // --- REDUCTION AFTER PREPROCESSING --- //
 
-    /// Keeps the clauses in the map, in their order. Returns false if no clause is left.
-    pub(crate) fn compact_clauses(
-        &mut self,
-        clauses_map: &FxHashMap<ClauseIndex, ClauseIndex>,
-    ) -> bool {
-        compact(&mut self.clauses, |i| {
-            clauses_map.contains_key(&ClauseIndex(i))
-        });
-        if self.clauses.is_empty() {
-            return false;
-        }
-        self.number_clauses_problem = self.clauses.len();
-        for clause in self.clauses.iter_mut() {
-            clause.rename_clauses(clauses_map);
-        }
-        true
-    }
-
-    /// Keeps the distributions in the map, in their order.
-    pub(crate) fn compact_distributions(
-        &mut self,
-        distributions_map: &FxHashMap<DistributionIndex, DistributionIndex>,
-    ) {
-        compact(&mut self.distributions, |i| {
-            distributions_map.contains_key(&DistributionIndex(i))
-        });
-    }
-
-    /// Keeps the variables in the map, in their order, and renames their distribution and
-    /// clauses.
-    pub(crate) fn compact_variables(
-        &mut self,
+    /// Returns the problem restricted to the variables, distributions and clauses of the maps,
+    /// renamed by them (`crate::preprocess::reduce` decides what is kept). The kept variables of
+    /// a distribution must stay contiguous; they become its values. The entities keep their ids
+    /// in the input.
+    pub fn reduced(
+        &self,
         variables_map: &FxHashMap<VariableIndex, VariableIndex>,
         distributions_map: &FxHashMap<DistributionIndex, DistributionIndex>,
         clauses_map: &FxHashMap<ClauseIndex, ClauseIndex>,
-    ) {
-        for (i, variable) in self.variables.iter_mut().enumerate() {
-            if !variables_map.contains_key(&VariableIndex(i)) {
-                continue;
-            }
-            if let Some(old_distribution) = variable.distribution() {
-                variable.set_distribution(distributions_map[&old_distribution]);
-            }
-            variable.rename_clauses(clauses_map);
+    ) -> Problem {
+        fn kept<I: Copy + Eq + std::hash::Hash>(
+            all: impl Iterator<Item = I>,
+            map: &FxHashMap<I, I>,
+        ) -> Vec<I> {
+            all.filter(|i| map.contains_key(i)).collect()
         }
-        compact(&mut self.variables, |i| {
-            variables_map.contains_key(&VariableIndex(i))
-        });
-    }
-
-    /// After the compaction, recomputes the first variable of each distribution and renames the
-    /// literals of the clauses.
-    pub(crate) fn rebuild_after_compaction(
-        &mut self,
-        variables_map: &FxHashMap<VariableIndex, VariableIndex>,
-        clauses_map: &FxHashMap<ClauseIndex, ClauseIndex>,
-    ) {
-        let mut current_distribution = self.variables[0].distribution().unwrap();
-        self[current_distribution].set_start(VariableIndex(0));
-        for variable in self.variables_iter() {
-            if let Some(distribution) = self[variable].distribution()
-                && distribution != current_distribution
-            {
-                self[distribution].set_start(variable);
-                current_distribution = distribution;
+        let variables: Vec<Variable> = kept(self.variables_iter(), variables_map)
+            .into_iter()
+            .map(|v| self[v].reduced(distributions_map, clauses_map))
+            .collect();
+        let mut distributions: Vec<Distribution> =
+            kept(self.distributions_iter(), distributions_map)
+                .into_iter()
+                .map(|d| self[d].reduced(clauses_map))
+                .collect();
+        for distribution in distributions.iter_mut() {
+            distribution.set_domain_size(0);
+        }
+        for (i, variable) in variables.iter().enumerate() {
+            if let Some(d) = variable.distribution() {
+                let distribution = &mut distributions[d.0];
+                if distribution.domain_size == 0 {
+                    distribution.set_start(VariableIndex(i));
+                }
+                distribution.domain_size += 1;
             }
         }
-
-        for clause in self.clauses_iter() {
-            self[clause].clear_literals(variables_map);
-        }
-
-        for distribution in self.distributions.iter_mut() {
-            distribution.rename_clauses(clauses_map);
+        let clauses: Vec<Clause> = kept(self.clauses_iter(), clauses_map)
+            .into_iter()
+            .map(|c| {
+                self[c].reduced(variables_map, clauses_map, |v| {
+                    variables[v.0].is_probabilitic()
+                })
+            })
+            .collect();
+        Problem {
+            number_clauses_problem: clauses.len(),
+            variables,
+            clauses,
+            distributions,
+            link_marks: vec![],
         }
     }
 
@@ -480,14 +442,5 @@ mod tests {
         let mut with_probabilistic_head = two_paths();
         let c = with_probabilistic_head.add_clause(vec![lit(1), lit(-5)]);
         assert!(with_probabilistic_head[c].has_probabilistic_head());
-    }
-
-    #[test]
-    fn compact_keeps_the_selected_elements_in_order() {
-        let mut v = vec!['a', 'b', 'c', 'd', 'e'];
-        compact(&mut v, |i| i % 2 == 0);
-        assert_eq!(vec!['a', 'c', 'e'], v);
-        compact(&mut v, |_| false);
-        assert!(v.is_empty());
     }
 }

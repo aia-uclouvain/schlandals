@@ -81,6 +81,21 @@ impl Distribution {
         self.domain_size = domain_size;
     }
 
+    /// Returns this distribution in a reduced problem, with its clauses renamed. Its first
+    /// variable and number of values are set by the problem, which knows the kept variables.
+    pub fn reduced(&self, clauses_map: &FxHashMap<ClauseIndex, ClauseIndex>) -> Distribution {
+        let mut distribution = Distribution {
+            id: self.id,
+            first: self.first,
+            domain_size: self.domain_size,
+            clauses: self.clauses.clone(),
+            total_mass: self.total_mass,
+            old_first: self.old_first,
+        };
+        distribution.rename_clauses(clauses_map);
+        distribution
+    }
+
     /// Renames the clauses of the distribution, dropping the ones not in the map
     pub fn rename_clauses(&mut self, map: &FxHashMap<ClauseIndex, ClauseIndex>) {
         rename_clauses(&mut self.clauses, map);

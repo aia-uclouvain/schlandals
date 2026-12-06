@@ -102,35 +102,55 @@ impl Component {
 impl ComponentExtractor {
     /// Creates a new component extractor for the implication problem `g`
     pub fn new(g: &Problem, caching_scheme: CachingScheme, state: &mut SearchState) -> Self {
-        let nodes = (0..g.number_clauses()).map(ClauseIndex).collect();
-        let clause_positions = (0..g.number_clauses()).collect();
-        let distributions = (0..g.number_distributions())
+        let mut extractor = Self {
+            clauses: vec![],
+            clause_positions: vec![],
+            components: vec![],
+            base: state.trail_mut().manage_usize(0),
+            limit: state.trail_mut().manage_usize(1),
+            seen_var: vec![],
+            distributions: vec![],
+            distribution_positions: vec![],
+            exploration_stack: vec![],
+            caching_scheme,
+            clauses_cache: vec![],
+            variables_cache: vec![],
+        };
+        extractor.reset_layout(g, rational(1.0));
+        extractor
+    }
+
+    /// Starts again on a new problem and search state (after preprocessing reduced the problem),
+    /// with the given maximum probability for the root component.
+    pub fn reset(&mut self, g: &Problem, state: &mut SearchState, max_probability: Rational) {
+        self.base = state.trail_mut().manage_usize(0);
+        self.limit = state.trail_mut().manage_usize(1);
+        self.exploration_stack.clear();
+        self.clauses_cache.clear();
+        self.variables_cache.clear();
+        self.reset_layout(g, max_probability);
+        self.caching_scheme
+            .init(g.number_clauses(), g.number_variables());
+    }
+
+    /// A single root component holding every clause and distribution of `g`
+    fn reset_layout(&mut self, g: &Problem, max_probability: Rational) {
+        self.clauses = (0..g.number_clauses()).map(ClauseIndex).collect();
+        self.clause_positions = (0..g.number_clauses()).collect();
+        self.distributions = (0..g.number_distributions())
             .map(DistributionIndex)
             .collect();
-        let distribution_positions = (0..g.number_distributions()).collect();
-        let components = vec![Component {
+        self.distribution_positions = (0..g.number_distributions()).collect();
+        self.seen_var = vec![false; g.number_variables()];
+        self.components = vec![Component {
             start: 0,
             size: g.number_clauses(),
             distribution_start: 0,
             number_distribution: g.number_distributions(),
             hash: 0,
-            max_probability: rational(1.0),
+            max_probability,
             key: CacheKey::default(),
         }];
-        Self {
-            clauses: nodes,
-            clause_positions,
-            components,
-            base: state.trail_mut().manage_usize(0),
-            limit: state.trail_mut().manage_usize(1),
-            seen_var: vec![false; g.number_variables()],
-            distributions,
-            distribution_positions,
-            exploration_stack: vec![],
-            caching_scheme,
-            clauses_cache: vec![],
-            variables_cache: vec![],
-        }
     }
 
     /// Returns true if and only if:
@@ -362,35 +382,6 @@ impl ComponentExtractor {
         let start = self.components[component.0].distribution_start;
         let end = start + self.components[component.0].number_distribution;
         self.distributions[start..end].iter().copied()
-    }
-
-    pub fn shrink(
-        &mut self,
-        number_clause: usize,
-        number_variables: usize,
-        number_distribution: usize,
-        max_probability: Rational,
-    ) {
-        self.clauses.truncate(number_clause);
-        self.clauses.shrink_to_fit();
-        self.clause_positions.truncate(number_clause);
-        self.clause_positions.shrink_to_fit();
-        self.seen_var.truncate(number_variables);
-        self.seen_var.shrink_to_fit();
-        self.distributions.truncate(number_distribution);
-        self.distributions.shrink_to_fit();
-        self.distribution_positions.truncate(number_distribution);
-        self.distribution_positions.shrink_to_fit();
-        self.components[0] = Component {
-            start: 0,
-            size: self.clauses.len(),
-            distribution_start: 0,
-            number_distribution: self.distributions.len(),
-            hash: 0,
-            max_probability,
-            key: CacheKey::default(),
-        };
-        self.caching_scheme.init(number_clause, number_variables);
     }
 }
 

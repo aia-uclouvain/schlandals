@@ -1,9 +1,11 @@
 use crate::common::rational;
 use crate::components::{ComponentExtractor, ComponentIndex};
+use crate::core::index::{ClauseIndex, DistributionIndex, VariableIndex};
 use crate::core::problem::*;
 use crate::propagator::Propagator;
 use crate::search_state::SearchState;
 use malachite::rational::Rational;
+use rustc_hash::FxHashMap;
 
 pub struct Preprocessor<'b> {
     /// Implication problem of the input CNF formula
@@ -73,5 +75,169 @@ impl<'b> Preprocessor<'b> {
             }
         };
         Some(p)
+    }
+}
+
+/// The problem left after preprocessing, and which distribution of the old problem each of its
+/// distributions is.
+pub struct Reduction {
+    pub problem: Problem,
+    /// For each distribution of the reduced problem, its index in the old problem
+    pub old_distributions: Vec<DistributionIndex>,
+}
+
+/// Returns the problem without what preprocessing made useless: the clauses no longer active, the
+/// distributions no longer constrained, and the variables that are fixed or appear neither in a
+/// kept clause nor in a kept distribution. If no clause is left, the variables and distributions
+/// are all kept, unchanged.
+pub fn reduce(problem: &Problem, state: &SearchState) -> Reduction {
+    fn numbered<I: Copy + Eq + std::hash::Hash>(
+        kept: impl Iterator<Item = I>,
+        new: fn(usize) -> I,
+    ) -> FxHashMap<I, I> {
+        kept.enumerate().map(|(i, old)| (old, new(i))).collect()
+    }
+    let clauses: FxHashMap<ClauseIndex, ClauseIndex> = numbered(
+        problem.clauses_iter().filter(|c| state.is_active(*c)),
+        ClauseIndex,
+    );
+    let (variables, distributions) = if clauses.is_empty() {
+        (
+            numbered(problem.variables_iter(), VariableIndex),
+            numbered(problem.distributions_iter(), DistributionIndex),
+        )
+    } else {
+        let distributions: FxHashMap<DistributionIndex, DistributionIndex> = numbered(
+            problem
+                .distributions_iter()
+                .filter(|d| state.is_constrained(*d)),
+            DistributionIndex,
+        );
+        let variables = numbered(
+            problem.variables_iter().filter(|v| {
+                let in_kept_clause = problem[*v]
+                    .clauses_positive()
+                    .iter()
+                    .chain(problem[*v].clauses_negative())
+                    .any(|c| clauses.contains_key(c));
+                let in_kept_distribution = problem[*v]
+                    .distribution()
+                    .is_some_and(|d| distributions.contains_key(&d));
+                !state.is_fixed(*v) && (in_kept_clause || in_kept_distribution)
+            }),
+            VariableIndex,
+        );
+        (variables, distributions)
+    };
+    let mut old_distributions = vec![DistributionIndex(0); distributions.len()];
+    for (old, new) in distributions.iter() {
+        old_distributions[new.0] = *old;
+    }
+    Reduction {
+        problem: problem.reduced(&variables, &distributions, &clauses),
+        old_distributions,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::problem::examples::{lit, two_paths};
+
+    fn c(i: usize) -> ClauseIndex {
+        ClauseIndex(i)
+    }
+
+    #[test]
+    fn inactive_clauses_are_removed_and_the_others_renamed() {
+        let problem = two_paths();
+        let mut state = SearchState::new(&problem);
+        state.deactivate(c(0));
+        let reduction = reduce(&problem, &state);
+        let reduced = &reduction.problem;
+        // C1, C2 and C3 become 0, 1 and 2; no variable or distribution is removed.
+        assert_eq!(3, reduced.number_clauses());
+        assert_eq!(6, reduced.number_variables());
+        assert_eq!(
+            vec![DistributionIndex(0), DistributionIndex(1)],
+            reduction.old_distributions
+        );
+        assert_eq!(
+            vec![lit(6), lit(-5), lit(-3)],
+            reduced[c(0)].literals().to_vec()
+        );
+        assert_eq!(&[c(1)][..], reduced[c(0)].parents());
+        assert_eq!(&[c(1)][..], reduced[VariableIndex(4)].clauses_positive());
+        // Variable 1 now appears in no clause, but its distribution is still constrained by C2.
+        assert!(reduced[VariableIndex(0)].clauses_negative().is_empty());
+        assert_eq!(2, reduced[DistributionIndex(0)].domain_size);
+    }
+
+    #[test]
+    fn fixed_variables_are_removed_and_the_counters_recomputed() {
+        let problem = two_paths();
+        let mut state = SearchState::new(&problem);
+        // 6 is false: the query C3 is satisfied, C1 = 6 <- 5, 3 loses its head.
+        state.deactivate(c(3));
+        state.set_variable(&problem, VariableIndex(5), false);
+        let reduction = reduce(&problem, &state);
+        let reduced = &reduction.problem;
+        assert_eq!(3, reduced.number_clauses());
+        assert_eq!(5, reduced.number_variables());
+        assert_eq!(vec![lit(-5), lit(-3)], reduced[c(1)].literals().to_vec());
+        assert_eq!(1, reduced[c(1)].initial_number_deterministic_in_body());
+        assert!(reduced[c(1)].children().is_empty());
+    }
+
+    #[test]
+    fn a_distribution_keeps_only_its_unfixed_values() {
+        let problem = two_paths();
+        let mut state = SearchState::new(&problem);
+        // Value 1 of the first distribution is false, so C0 = 5 <- 1 is satisfied.
+        state.set_variable(&problem, VariableIndex(0), false);
+        state.deactivate(c(0));
+        let reduction = reduce(&problem, &state);
+        let reduced = &reduction.problem;
+        assert_eq!(5, reduced.number_variables());
+        let first = &reduced[DistributionIndex(0)];
+        assert_eq!(1, first.domain_size);
+        assert_eq!(VariableIndex(0), first.start());
+        // The kept value is input variable 2, which keeps its id and index in the distribution.
+        assert_eq!(1, reduced[VariableIndex(0)].old_index());
+        assert_eq!(Some(1), reduced[VariableIndex(0)].index_in_distribution());
+        assert_eq!(VariableIndex(1), reduced[DistributionIndex(1)].start());
+    }
+
+    #[test]
+    fn unconstrained_distributions_are_removed() {
+        let problem = two_paths();
+        let mut state = SearchState::new(&problem);
+        state.set_unconstrained(DistributionIndex(0));
+        state.set_variable(&problem, VariableIndex(0), true);
+        state.set_variable(&problem, VariableIndex(1), false);
+        state.deactivate(c(0));
+        state.deactivate(c(2));
+        let reduction = reduce(&problem, &state);
+        assert_eq!(vec![DistributionIndex(1)], reduction.old_distributions);
+        assert_eq!(1, reduction.problem.number_distributions());
+        assert_eq!(
+            VariableIndex(0),
+            reduction.problem[DistributionIndex(0)].start()
+        );
+    }
+
+    #[test]
+    fn without_clause_left_variables_and_distributions_are_kept() {
+        let problem = two_paths();
+        let mut state = SearchState::new(&problem);
+        for clause in problem.clauses_iter() {
+            state.deactivate(clause);
+        }
+        state.set_variable(&problem, VariableIndex(0), true);
+        let reduction = reduce(&problem, &state);
+        assert_eq!(0, reduction.problem.number_clauses());
+        assert_eq!(6, reduction.problem.number_variables());
+        assert_eq!(2, reduction.problem.number_distributions());
+        assert_eq!(2, reduction.problem[DistributionIndex(0)].domain_size);
     }
 }

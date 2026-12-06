@@ -12,7 +12,7 @@ use crate::components::{ComponentExtractor, ComponentIndex};
 use crate::core::index::{DistributionIndex, VariableIndex};
 use crate::core::problem::Problem;
 use crate::logger::Logger;
-use crate::preprocess::Preprocessor;
+use crate::preprocess::{Preprocessor, reduce};
 use crate::propagator::Propagator;
 use malachite::rational::Rational;
 use std::time::Instant;
@@ -172,45 +172,35 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         None
     }
 
+    /// Replaces the problem by what preprocessing left of it, and starts a new search state on
+    /// it. The distributions keep the mass that preprocessing left them.
     fn restructure_after_preprocess(&mut self) {
-        self.state.clear_after_preprocess(&mut self.problem);
-        let distribution_max = self
-            .problem
-            .distributions_iter()
-            .map(|d| rational(self.state.remaining(d)))
+        let reduction = reduce(&self.problem, &self.state);
+        let distribution_max = reduction
+            .old_distributions
+            .iter()
+            .map(|d| rational(self.state.remaining(*d)))
             .collect::<Vec<Rational>>();
-        self.state.restore_state();
+        self.problem = reduction.problem;
+        self.state = SearchState::new(&self.problem);
         for (id, distribution) in self.problem.distributions_iter().enumerate() {
             self.state
                 .set_remaining(distribution, distribution_max[id].clone());
         }
         let max_probability = distribution_max.iter().product::<Rational>();
-        self.component_extractor.shrink(
-            self.problem.number_clauses(),
-            self.problem.number_variables(),
-            self.problem.number_distributions(),
-            max_probability,
-        );
-        self.propagator.reduce(self.problem.number_clauses());
+        self.component_extractor
+            .reset(&self.problem, &mut self.state, max_probability);
+        self.propagator
+            .reset(&mut self.state, self.problem.number_clauses());
 
         // Init the various structures
         self.branching_heuristic.init(&self.problem, &self.state);
 
+        // A clause without head is f-reachable: its head is false
         for clause in self.problem.clauses_iter() {
-            if self.problem[clause]
-                .iter()
-                .filter(|l| l.is_positive())
-                .count()
-                == 0
-            {
+            if !self.problem[clause].iter().any(|l| l.is_positive()) {
                 self.state.set_head_f_reachable(clause);
             }
-            let number_deterministic_in_body = self.problem[clause]
-                .iter()
-                .filter(|l| !l.is_positive() && !self.problem[l.to_variable()].is_probabilitic())
-                .count();
-            self.state
-                .refresh_number_deterministic_in_body(clause, number_deterministic_in_body);
         }
     }
 

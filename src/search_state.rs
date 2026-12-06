@@ -21,12 +21,11 @@
 
 use crate::core::index::{ClauseIndex, DistributionIndex, VariableIndex};
 use crate::core::literal::Literal;
-use crate::core::problem::{Problem, compact};
+use crate::core::problem::Problem;
 use crate::core::sparse_set::SparseSet;
 use malachite::base::num::conversion::traits::RoundingFrom;
 use malachite::base::rounding_modes::RoundingMode::Nearest;
 use malachite::rational::Rational;
-use rustc_hash::FxHashMap;
 use search_trail::{
     BoolManager, F64Manager, OptionBoolManager, ReversibleBool, ReversibleF64,
     ReversibleOptionBool, ReversibleUsize, SaveAndRestore, StateManager, UsizeManager,
@@ -230,11 +229,6 @@ impl SearchState {
         self.trail
             .get_usize(self.clauses[clause.0].number_deterministic_in_body)
             > 0
-    }
-
-    pub fn refresh_number_deterministic_in_body(&mut self, clause: ClauseIndex, number: usize) {
-        self.trail
-            .set_usize(self.clauses[clause.0].number_deterministic_in_body, number);
     }
 
     pub fn set_head_f_reachable(&mut self, clause: ClauseIndex) {
@@ -455,78 +449,6 @@ impl SearchState {
                 .decrement_usize(self.clauses[clause.0].number_deterministic_in_body);
         }
     }
-
-    // --- COMPACTION AFTER PREPROCESSING --- //
-
-    /// Removes from the problem and from the state the clauses, distributions and variables that
-    /// preprocessing made useless, and renames the others so that their indexes are contiguous.
-    pub fn clear_after_preprocess(&mut self, problem: &mut Problem) {
-        // First, we delete the clauses
-        let mut clauses_map: FxHashMap<ClauseIndex, ClauseIndex> = FxHashMap::default();
-        for clause in problem.clauses_iter() {
-            if self.is_active(clause) {
-                clauses_map.insert(clause, ClauseIndex(clauses_map.len()));
-            }
-        }
-        let any_clause_left = problem.compact_clauses(&clauses_map);
-        compact(&mut self.clauses, |i| {
-            clauses_map.contains_key(&ClauseIndex(i))
-        });
-        if !any_clause_left {
-            return;
-        }
-        for state in self.clauses.iter_mut() {
-            state.children.clear(&clauses_map, &mut self.trail);
-            state.parents.clear(&clauses_map, &mut self.trail);
-        }
-
-        let mut distributions_map: FxHashMap<DistributionIndex, DistributionIndex> =
-            FxHashMap::default();
-        for distribution in problem.distributions_iter() {
-            if self.is_constrained(distribution) {
-                let new_size = problem[distribution]
-                    .iter_variables()
-                    .filter(|v| !self.is_fixed(*v))
-                    .count();
-                problem[distribution].set_domain_size(new_size);
-                distributions_map.insert(distribution, DistributionIndex(distributions_map.len()));
-            }
-        }
-        problem.compact_distributions(&distributions_map);
-        compact(&mut self.distributions, |i| {
-            distributions_map.contains_key(&DistributionIndex(i))
-        });
-
-        let mut variables_map: FxHashMap<VariableIndex, VariableIndex> = FxHashMap::default();
-        for variable in problem.variables_iter() {
-            let state = &mut self.variables[variable.0];
-            state.clauses_positive.clear(&clauses_map, &mut self.trail);
-            state.clauses_negative.clear(&clauses_map, &mut self.trail);
-            let number_remaining_clauses =
-                state.clauses_positive.len(&self.trail) + state.clauses_negative.len(&self.trail);
-            let is_fixed = self.trail.get_option_bool(state.value).is_some();
-            let is_unconstrained = if problem[variable].is_probabilitic() {
-                let distribution = problem[variable].distribution().unwrap();
-                (number_remaining_clauses == 0 && !distributions_map.contains_key(&distribution))
-                    || is_fixed
-            } else {
-                number_remaining_clauses == 0 || is_fixed
-            };
-            if !is_unconstrained {
-                variables_map.insert(variable, VariableIndex(variables_map.len()));
-            }
-        }
-        problem.compact_variables(&variables_map, &distributions_map, &clauses_map);
-        compact(&mut self.variables, |i| {
-            variables_map.contains_key(&VariableIndex(i))
-        });
-
-        problem.rebuild_after_compaction(&variables_map, &clauses_map);
-        for state in self.distributions.iter_mut() {
-            state.clauses.clear(&clauses_map, &mut self.trail);
-        }
-        self.reset_watches(problem);
-    }
 }
 
 impl SaveAndRestore for SearchState {
@@ -627,7 +549,7 @@ mod tests {
         state.set_head_f_reachable(c(1));
         state.remove_parent(c(1), c(0));
         state.remove_child(c(0), c(1));
-        state.refresh_number_deterministic_in_body(c(1), 0);
+        state.decrement_deterministic_in_body_of_negative_occurrences(V5);
         assert!(!state.is_active(c(0)));
         assert!(state.is_modified(c(0)));
         assert!(state.is_head_f_reachable(c(1)));
@@ -765,59 +687,5 @@ mod tests {
         state.decrement_deterministic_in_body_of_negative_occurrences(V5);
         assert!(!state.has_deterministic_in_body(c(1)));
         assert!(state.has_deterministic_in_body(c(3)));
-    }
-
-    #[test]
-    fn compaction_renames_the_clauses_left_in_problem_and_state() {
-        let mut problem = two_paths();
-        let mut state = SearchState::new(&problem);
-        state.deactivate(c(0));
-        state.clear_after_preprocess(&mut problem);
-        // C1, C2 and C3 become 0, 1 and 2; no variable or distribution is removed.
-        assert_eq!(3, problem.number_clauses());
-        assert_eq!(6, problem.number_variables());
-        assert_eq!(2, problem.number_distributions());
-        assert_eq!(
-            vec![lit(6), lit(-5), lit(-3)],
-            problem[c(0)].literals().to_vec()
-        );
-        assert!(problem.clauses_iter().all(|c| state.is_active(c)));
-        assert_eq!(vec![1], clauses(state.parents(c(0))));
-        assert_eq!(&[c(1)][..], problem[c(0)].parents());
-        assert_eq!(vec![1], clauses(state.positive_occurrences(V5)));
-        assert_eq!(vec![0], clauses(state.negative_occurrences(V5)));
-        // Variable 1 now appears in no clause, but its distribution is still constrained by C2.
-        assert_eq!(0, state.number_clauses(V1));
-    }
-
-    #[test]
-    fn compaction_removes_the_fixed_variables_from_problem_and_state() {
-        let mut problem = two_paths();
-        let mut state = SearchState::new(&problem);
-        state.deactivate(c(3));
-        state.set_variable(&problem, V6, false);
-        state.clear_after_preprocess(&mut problem);
-        assert_eq!(3, problem.number_clauses());
-        assert_eq!(5, problem.number_variables());
-        assert!(problem.variables_iter().all(|v| !state.is_fixed(v)));
-        // C1 = 6 <- 5, 3 loses its literal on 6.
-        let remaining: Vec<VariableIndex> = problem[c(1)].iter_variables().collect();
-        assert_eq!(2, remaining.len());
-        assert!(remaining.contains(&V5) && remaining.contains(&V3));
-        assert_eq!(vec![0, 1, 2], watched(&state, V5));
-    }
-
-    #[test]
-    fn compaction_stops_when_no_clause_is_left() {
-        let mut problem = two_paths();
-        let mut state = SearchState::new(&problem);
-        for clause in problem.clauses_iter() {
-            state.deactivate(clause);
-        }
-        state.clear_after_preprocess(&mut problem);
-        assert_eq!(0, problem.number_clauses());
-        // Variables and distributions are left as they were.
-        assert_eq!(6, problem.number_variables());
-        assert_eq!(2, problem.number_distributions());
     }
 }

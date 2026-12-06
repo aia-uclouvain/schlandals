@@ -117,6 +117,25 @@ impl Variable {
         self.hash
     }
 
+    /// Returns this variable in a reduced problem, with its distribution and clauses renamed
+    pub fn reduced(
+        &self,
+        distributions_map: &FxHashMap<DistributionIndex, DistributionIndex>,
+        clauses_map: &FxHashMap<ClauseIndex, ClauseIndex>,
+    ) -> Variable {
+        let mut variable = Variable {
+            id: self.id,
+            weight: self.weight.clone(),
+            index_in_distribution: self.index_in_distribution,
+            distribution: self.distribution.map(|d| distributions_map[&d]),
+            clauses_positive: self.clauses_positive.clone(),
+            clauses_negative: self.clauses_negative.clone(),
+            hash: self.hash,
+        };
+        variable.rename_clauses(clauses_map);
+        variable
+    }
+
     /// Renames the clauses in which the variable appears, dropping the ones not in the map
     pub fn rename_clauses(&mut self, map: &FxHashMap<ClauseIndex, ClauseIndex>) {
         rename_clauses(&mut self.clauses_positive, map);
