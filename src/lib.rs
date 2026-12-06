@@ -11,6 +11,7 @@ mod logger;
 mod parsers;
 mod preprocess;
 mod propagator;
+pub mod search_state;
 mod solver;
 
 use malachite::rational::Rational;
@@ -20,7 +21,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 
 use learner::Learner;
-use search_trail::StateManager;
+use search_state::SearchState;
 
 use components::ComponentExtractor;
 use core::problem::Problem;
@@ -40,10 +41,10 @@ use peak_alloc::PeakAlloc;
 pub static PEAK_ALLOC: PeakAlloc = PeakAlloc;
 
 pub fn solve(args: Args) -> f64 {
-    let mut state = StateManager::default();
-    let propagator = Propagator::new(&mut state);
     let parser = parser_from_input(args.input().clone(), args.query().clone());
-    let problem = parser.problem_from_file(&mut state);
+    let problem = parser.problem_from_file();
+    let mut state = SearchState::new(&problem);
+    let propagator = Propagator::new(&mut state);
     let caching_scheme = CachingScheme::new(args.caching());
     let component_extractor = ComponentExtractor::new(&problem, caching_scheme, &mut state);
     let solver = generic_solver(problem, state, component_extractor, propagator, &args);
@@ -78,13 +79,13 @@ pub fn solve(args: Args) -> f64 {
 }
 
 pub fn pysearch(args: Args, distributions: &[Vec<f64>], clauses: &[Vec<isize>]) -> (f64, f64) {
-    let mut state = StateManager::default();
-    let propagator = Propagator::new(&mut state);
     let distributions_rational = distributions
         .iter()
         .map(|d| d.iter().map(|f| rational(*f)).collect::<Vec<Rational>>())
         .collect::<Vec<Vec<Rational>>>();
-    let problem = create_problem(&distributions_rational, clauses, &mut state);
+    let problem = create_problem(&distributions_rational, clauses);
+    let mut state = SearchState::new(&problem);
+    let propagator = Propagator::new(&mut state);
     let caching_scheme = CachingScheme::new(args.caching());
     let component_extractor = ComponentExtractor::new(&problem, caching_scheme, &mut state);
     let solver = generic_solver(problem, state, component_extractor, propagator, &args);
@@ -144,7 +145,7 @@ pub enum GenericSolver {
 
 pub fn generic_solver(
     problem: Problem,
-    state: StateManager,
+    state: SearchState,
     component_extractor: ComponentExtractor,
     propagator: Propagator,
     args: &Args,

@@ -6,7 +6,6 @@ use crate::core::index::VariableIndex;
 use crate::core::literal::Literal;
 use crate::core::problem::Problem;
 use malachite::rational::Rational;
-use search_trail::StateManager;
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -17,7 +16,7 @@ use pg::*;
 use uai::*;
 
 pub trait Parser {
-    fn problem_from_file(&self, state: &mut StateManager) -> Problem;
+    fn problem_from_file(&self) -> Problem;
     fn distributions_from_file(&self) -> Vec<Vec<Rational>>;
     fn clauses_from_file(&self) -> Vec<Vec<isize>>;
 }
@@ -68,17 +67,13 @@ pub fn evidence_from_os_string(evidence: &OsString) -> String {
     }
 }
 
-pub fn create_problem(
-    distributions: &[Vec<Rational>],
-    clauses: &[Vec<isize>],
-    state: &mut StateManager,
-) -> Problem {
+pub fn create_problem(distributions: &[Vec<Rational>], clauses: &[Vec<isize>]) -> Problem {
     let mut number_var = 0;
     for clause in clauses.iter() {
         number_var = number_var.max(clause.iter().map(|l| l.unsigned_abs()).max().unwrap());
     }
-    let mut problem = Problem::new(state, number_var, clauses.len());
-    let variable_mapping = problem.add_distributions(distributions, state);
+    let mut problem = Problem::new(number_var, clauses.len());
+    let variable_mapping = problem.add_distributions(distributions);
     for clause in clauses.iter() {
         let mut literals: Vec<Literal> = vec![];
         for lit in clause.iter().copied() {
@@ -90,11 +85,11 @@ pub fn create_problem(
                 variable = *new_variable;
             }
             let var = VariableIndex(variable - 1);
-            let trail_value_index = problem[var].get_value_index();
-            let literal = Literal::from_variable(var, lit > 0, trail_value_index);
+            let literal = Literal::from_variable(var, lit > 0);
             literals.push(literal);
         }
-        problem.add_clause(literals, state);
+        problem.add_clause(literals);
     }
+    problem.shrink_to_fit();
     problem
 }

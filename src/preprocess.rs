@@ -1,16 +1,15 @@
-use search_trail::StateManager;
-
 use crate::common::rational;
 use crate::components::{ComponentExtractor, ComponentIndex};
 use crate::core::problem::*;
 use crate::propagator::Propagator;
+use crate::search_state::SearchState;
 use malachite::rational::Rational;
 
 pub struct Preprocessor<'b> {
     /// Implication problem of the input CNF formula
     problem: &'b mut Problem,
     /// State manager that allows to retrieve previous values when backtracking in the search tree
-    state: &'b mut StateManager,
+    state: &'b mut SearchState,
     /// The propagator
     propagator: &'b mut Propagator,
     /// component extractor
@@ -20,7 +19,7 @@ pub struct Preprocessor<'b> {
 impl<'b> Preprocessor<'b> {
     pub fn new(
         problem: &'b mut Problem,
-        state: &'b mut StateManager,
+        state: &'b mut SearchState,
         propagator: &'b mut Propagator,
         component_extractor: &'b mut ComponentExtractor,
     ) -> Self {
@@ -45,8 +44,8 @@ impl<'b> Preprocessor<'b> {
 
         // Find unit clauses
         for clause in self.problem.clauses_iter() {
-            if self.problem[clause].is_unit(self.state) {
-                let l = self.problem[clause].get_unit_assigment(self.state);
+            if self.state.is_unit(self.problem, clause) {
+                let l = self.state.unit_literal(self.problem, clause);
                 self.propagator
                     .add_to_propagation_stack(l.to_variable(), l.is_positive());
             }
@@ -55,8 +54,8 @@ impl<'b> Preprocessor<'b> {
         for l in self
             .problem
             .clauses_iter()
-            .filter(|c| self.problem[*c].is_unit(self.state))
-            .map(|c| self.problem[c].get_unit_assigment(self.state))
+            .filter(|c| self.state.is_unit(self.problem, *c))
+            .map(|c| self.state.unit_literal(self.problem, c))
         {
             self.propagator
                 .add_to_propagation_stack(l.to_variable(), l.is_positive());

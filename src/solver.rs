@@ -1,5 +1,6 @@
+use crate::search_state::SearchState;
 use rustc_hash::FxHashMap;
-use search_trail::{SaveAndRestore, StateManager};
+use search_trail::SaveAndRestore;
 
 use crate::PEAK_ALLOC;
 use crate::ac::ac::{Dac, NodeIndex};
@@ -40,7 +41,7 @@ pub struct Solver<const S: bool, const C: bool> {
     /// Implication problem of the (Horn) clauses in the input
     problem: Problem,
     /// Manages (save/restore) the states (e.g., reversible primitive types)
-    state: StateManager,
+    state: SearchState,
     /// Extracts the connected components in the problem
     component_extractor: ComponentExtractor,
     /// Heuristics that decide on which distribution to branch next
@@ -62,7 +63,7 @@ pub struct Solver<const S: bool, const C: bool> {
 impl<const S: bool, const C: bool> Solver<S, C> {
     pub fn new(
         problem: Problem,
-        state: StateManager,
+        state: SearchState,
         component_extractor: ComponentExtractor,
         branching_heuristic: Box<dyn BranchingDecision>,
         propagator: Propagator,
@@ -92,7 +93,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         let max = self
             .problem
             .distributions_iter()
-            .map(|d| rational(self.problem[d].remaining(&self.state)))
+            .map(|d| rational(self.state.remaining(d)))
             .product::<Rational>();
         self.state.save_state();
         if let Some(sol) = self.preprocess(&max, parameters) {
@@ -165,22 +166,23 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         let max_after_preproc = self
             .problem
             .distributions_iter()
-            .map(|d| rational(self.problem[d].remaining(&self.state)))
+            .map(|d| rational(self.state.remaining(d)))
             .product::<Rational>();
         self.preproc_out = Some(max - max_after_preproc);
         None
     }
 
     fn restructure_after_preprocess(&mut self) {
-        self.problem.clear_after_preprocess(&mut self.state);
+        self.state.clear_after_preprocess(&mut self.problem);
         let distribution_max = self
             .problem
             .distributions_iter()
-            .map(|d| rational(self.problem[d].remaining(&self.state)))
+            .map(|d| rational(self.state.remaining(d)))
             .collect::<Vec<Rational>>();
         self.state.restore_state();
         for (id, distribution) in self.problem.distributions_iter().enumerate() {
-            self.problem[distribution].set_remaining(distribution_max[id].clone(), &mut self.state);
+            self.state
+                .set_remaining(distribution, distribution_max[id].clone());
         }
         let max_probability = distribution_max.iter().product::<Rational>();
         self.component_extractor.shrink(
@@ -201,16 +203,14 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                 .count()
                 == 0
             {
-                self.problem[clause].set_head_f_reachable(&mut self.state);
+                self.state.set_head_f_reachable(clause);
             }
             let number_deterministic_in_body = self.problem[clause]
                 .iter()
                 .filter(|l| !l.is_positive() && !self.problem[l.to_variable()].is_probabilitic())
                 .count();
-            self.problem[clause].refresh_number_deterministic_in_body(
-                number_deterministic_in_body,
-                &mut self.state,
-            );
+            self.state
+                .refresh_number_deterministic_in_body(clause, number_deterministic_in_body);
         }
     }
 
@@ -223,7 +223,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         let max = self
             .problem
             .distributions_iter()
-            .map(|d| self.problem[d].remaining(&self.state))
+            .map(|d| self.state.remaining(d))
             .product::<f64>();
         let result = self.pwmc(ComponentIndex(0), discrepancy, eps, parameters);
         let p_in = result.bounds.0.clone();
@@ -279,16 +279,16 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                 .component_extractor
                 .component_distribution_iter(component)
                 .filter(|d| *d != distribution)
-                .map(|d| rational(self.problem[d].remaining(&self.state)))
+                .map(|d| rational(self.state.remaining(d)))
                 .product::<Rational>();
             let max_probability = self
                 .component_extractor
                 .component_distribution_iter(component)
-                .map(|d| rational(self.problem[d].remaining(&self.state)))
+                .map(|d| rational(self.state.remaining(d)))
                 .product::<Rational>();
             let mut child_id = 0;
             for variable in self.problem[distribution].iter_variables() {
-                if self.problem[variable].is_fixed(&self.state) {
+                if self.state.is_fixed(variable) {
                     continue;
                 }
                 if parameters.start.elapsed().as_secs() >= parameters.timeout
@@ -326,7 +326,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                                 .component_extractor
                                 .component_distribution_iter(component)
                                 .filter(|d| *d != distribution)
-                                .map(|d| rational(self.problem[d].remaining(&self.state)))
+                                .map(|d| rational(self.state.remaining(d)))
                                 .product::<Rational>();
                         new_p_out += removed * v_weight;
 
@@ -336,8 +336,8 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                         let prod_maximum_probability = self
                             .component_extractor
                             .component_distribution_iter(component)
-                            .filter(|d| self.problem[*d].is_constrained(&self.state))
-                            .map(|d| rational(self.problem[d].remaining(&self.state)))
+                            .filter(|d| self.state.is_constrained(*d))
+                            .map(|d| rational(self.state.remaining(d)))
                             .product::<Rational>();
                         let (forced_distribution_var, unconstrained_distribution_var) =
                             self.forced_from_propagation();
@@ -347,7 +347,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                         );
                         self.state.save_state();
                         if self.component_extractor.detect_components(
-                            &mut self.problem,
+                            &self.problem,
                             &mut self.state,
                             component,
                         ) {
@@ -415,7 +415,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         let max = self
             .problem
             .distributions_iter()
-            .map(|d| rational(self.problem[d].remaining(&self.state)))
+            .map(|d| rational(self.state.remaining(d)))
             .product::<Rational>();
         self.state.save_state();
         let preproc_result = self.preprocess(&max, parameters);
@@ -619,10 +619,10 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             // distribution has at least one value set to false.
             // Otherwise it would always send 1.0 to the product node.
             for distribution in self.propagator.unconstrained_distributions_iter() {
-                if self.problem[distribution].remaining(&self.state) != 1.0 {
+                if self.state.remaining(distribution) != 1.0 {
                     let values = self.problem[distribution]
                         .iter_variables()
-                        .filter(|v| !self.problem[*v].is_fixed(&self.state))
+                        .filter(|v| !self.state.is_fixed(*v))
                         .collect::<Vec<VariableIndex>>();
                     unconstrained_distribution_variables.push((distribution, values));
                 }

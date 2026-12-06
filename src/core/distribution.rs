@@ -3,16 +3,13 @@
 //!     1. Every variable must have a weight
 //!     2. The sum of the variables' weight must sum to 1
 //!     3. In each model of the input formula, exactly one of the variables is set to true
+//!
+//! This holds what does not change during the search. The number of unfixed variables, the
+//! remaining probability mass and the clauses still constraining the distribution are in the
+//! search state (`crate::search_state`).
 
-use super::{
-    index::{ClauseIndex, VariableIndex},
-    sparse_set::SparseSet,
-};
-use malachite::base::num::conversion::traits::RoundingFrom;
-use malachite::base::rounding_modes::RoundingMode::Nearest;
-use malachite::rational::Rational;
+use super::index::{ClauseIndex, VariableIndex, push_if_not_last, rename_clauses};
 use rustc_hash::FxHashMap;
-use search_trail::{F64Manager, ReversibleF64, ReversibleUsize, StateManager, UsizeManager};
 
 /// A distribution of the input problem
 #[derive(Debug)]
@@ -22,51 +19,43 @@ pub struct Distribution {
     /// First variable in the distribution
     first: VariableIndex,
     pub domain_size: usize,
-    /// Number of variable in the distribution
-    size: ReversibleUsize,
-    /// Reversible sparse set containing the clauses constraining the distribution. We assume
-    /// that the distribution do not appear twice in the same clause. At the time of the writing of
-    /// these line this is a reasonnable constraint, but time will tell if I must update this code.
-    clauses: SparseSet<ClauseIndex>,
-    /// Sum of the weight of the unfixed variables in the distribution
-    remaining: ReversibleF64,
+    /// The clauses in which a variable of the distribution appears, in the order in which they
+    /// were added. We assume that the distribution do not appear twice in the same clause.
+    clauses: Vec<ClauseIndex>,
+    /// Sum of the weights of the variables of the distribution
+    total_mass: f64,
     /// Initial first variable of the distribution in the problem
     old_first: VariableIndex,
 }
 
 impl Distribution {
-    pub fn new(
-        id: usize,
-        first: VariableIndex,
-        size: usize,
-        total_mass: f64,
-        state: &mut StateManager,
-    ) -> Self {
+    pub fn new(id: usize, first: VariableIndex, size: usize, total_mass: f64) -> Self {
         Self {
             id,
             first,
             domain_size: size,
-            size: state.manage_usize(size),
-            clauses: SparseSet::new(state),
-            remaining: state.manage_f64(total_mass),
+            clauses: vec![],
+            total_mass,
             old_first: first,
         }
     }
 
-    pub fn add_clause(&mut self, clause: ClauseIndex, state: &mut StateManager) {
-        self.clauses.add(clause, state);
+    pub fn add_clause(&mut self, clause: ClauseIndex) {
+        push_if_not_last(&mut self.clauses, clause);
     }
 
-    pub fn remove_clause(&mut self, clause: ClauseIndex, state: &mut StateManager) {
-        self.clauses.remove(clause, state);
+    pub fn shrink_to_fit(&mut self) {
+        self.clauses.shrink_to_fit();
     }
 
-    pub fn is_constrained(&self, state: &StateManager) -> bool {
-        self.clauses.len(state) != 0
+    /// Returns the clauses in which a variable of the distribution appears
+    pub fn clauses(&self) -> &[ClauseIndex] {
+        &self.clauses
     }
 
-    pub fn set_unconstrained(&self, state: &mut StateManager) {
-        self.clauses.remove_all(state);
+    /// Returns the sum of the weights of the variables of the distribution
+    pub fn total_mass(&self) -> f64 {
+        self.total_mass
     }
 
     /// Returns the initial index of the distribution in the problem
@@ -88,37 +77,13 @@ impl Distribution {
         self.first = start;
     }
 
-    pub fn remaining(&self, state: &StateManager) -> f64 {
-        state.get_f64(self.remaining)
-    }
-
-    pub fn set_remaining(&self, value: Rational, state: &mut StateManager) {
-        let remaining = f64::rounding_from(value, Nearest).0;
-        state.set_f64(self.remaining, remaining);
-    }
-
-    pub fn remove_probability_mass(&self, removed: Rational, state: &mut StateManager) {
-        let old_value = state.get_f64(self.remaining);
-        let new_value = old_value - f64::rounding_from(removed, Nearest).0;
-        state.set_f64(self.remaining, new_value);
-        let old_size = state.get_usize(self.size);
-        state.set_usize(self.size, old_size - 1);
-    }
-
-    pub fn size(&self, state: &StateManager) -> usize {
-        state.get_usize(self.size)
-    }
-
-    pub fn update_clauses(
-        &mut self,
-        map: &FxHashMap<ClauseIndex, ClauseIndex>,
-        state: &mut StateManager,
-    ) {
-        self.clauses.clear(map, state);
-    }
-
     pub fn set_domain_size(&mut self, domain_size: usize) {
         self.domain_size = domain_size;
+    }
+
+    /// Renames the clauses of the distribution, dropping the ones not in the map
+    pub fn rename_clauses(&mut self, map: &FxHashMap<ClauseIndex, ClauseIndex>) {
+        rename_clauses(&mut self.clauses, map);
     }
 
     // --- ITERATOR --- //
@@ -127,14 +92,52 @@ impl Distribution {
     pub fn iter_variables(&self) -> impl Iterator<Item = VariableIndex> + use<> {
         (self.first.0..(self.first.0 + self.domain_size)).map(VariableIndex)
     }
-
-    pub fn iter_clauses(&self, state: &StateManager) -> impl Iterator<Item = ClauseIndex> + '_ {
-        self.clauses.iter(state)
-    }
 }
 
 impl std::fmt::Display for Distribution {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "D{}", self.id + 1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_variables_of_a_distribution_are_contiguous() {
+        let mut d = Distribution::new(0, VariableIndex(3), 3, 1.0);
+        assert_eq!(
+            vec![VariableIndex(3), VariableIndex(4), VariableIndex(5)],
+            d.iter_variables().collect::<Vec<VariableIndex>>()
+        );
+        // After compaction, the distribution may start elsewhere and have fewer values.
+        d.set_start(VariableIndex(0));
+        d.set_domain_size(2);
+        assert_eq!(
+            vec![VariableIndex(0), VariableIndex(1)],
+            d.iter_variables().collect::<Vec<VariableIndex>>()
+        );
+        assert_eq!(VariableIndex(3), d.old_first());
+    }
+
+    #[test]
+    fn clauses_keep_their_order_without_duplicates_and_can_be_renamed() {
+        let mut d = Distribution::new(0, VariableIndex(0), 2, 1.0);
+        for c in [1, 1, 4, 6] {
+            d.add_clause(ClauseIndex(c));
+        }
+        assert_eq!(
+            &[ClauseIndex(1), ClauseIndex(4), ClauseIndex(6)],
+            d.clauses()
+        );
+        let map: FxHashMap<ClauseIndex, ClauseIndex> = [
+            (ClauseIndex(6), ClauseIndex(0)),
+            (ClauseIndex(1), ClauseIndex(1)),
+        ]
+        .into_iter()
+        .collect();
+        d.rename_clauses(&map);
+        assert_eq!(&[ClauseIndex(1), ClauseIndex(0)], d.clauses());
     }
 }

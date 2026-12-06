@@ -21,11 +21,11 @@ use crate::ac::node::NodeType;
 use crate::common::rational;
 use crate::logger::Logger;
 use crate::parse_csv;
+use crate::search_state::SearchState;
 use crate::*;
 use malachite::base::num::arithmetic::traits::{Abs, Pow};
 use malachite::rational::Rational;
 use rayon::prelude::*;
-use search_trail::StateManager;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -404,8 +404,8 @@ pub fn generate_dacs(
         .map(|clauses| {
             // We compile the input. This can either be a .cnf file or a fdac file.
             // If the file is a fdac file, then we read directly from it
-            let mut state = StateManager::default();
-            let problem = create_problem(distributions, clauses, &mut state); //parser.problem_from_file(&mut state);
+            let problem = create_problem(distributions, clauses);
+            let mut state = SearchState::new(&problem);
             let propagator = Propagator::new(&mut state);
             let caching_scheme = CachingScheme::new(args.caching());
             let component_extractor = ComponentExtractor::new(&problem, caching_scheme, &mut state);

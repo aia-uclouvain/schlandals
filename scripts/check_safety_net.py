@@ -18,11 +18,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 MUTATIONS = {
     "unit propagation: never count the deterministic variables of a body that became true": (
-        "src/propagator.rs",
-        """                for clause in g[variable].iter_clauses_negative_occurence(state) {
-                    g[clause].decrement_deterministic_in_body(state);
-                }""",
-        """                for _clause in g[variable].iter_clauses_negative_occurence(state) {}""",
+        "src/search_state.rs",
+        """        for clause in state.clauses_negative.iter(&self.trail) {
+            self.trail
+                .decrement_usize(self.clauses[clause.0].number_deterministic_in_body);
+        }""",
+        """        for _clause in state.clauses_negative.iter(&self.trail) {}""",
     ),
     "reachability: no clause is ever false-reachable (everything looks unconstrained)": (
         "src/propagator.rs",
@@ -32,11 +33,11 @@ MUTATIONS = {
             self.clause_flags[clause.0].set(ClauseFlag::FalseReachable);""",
     ),
     "components: clauses that share a distribution are not put in the same component": (
-        "src/core/components.rs",
-        """                                        for c in g[v].iter_clauses_negative_occurence(state) {
+        "src/components.rs",
+        """                                        for c in state.negative_occurrences(v) {
                                             self.exploration_stack.push(c);
                                         }
-                                        for c in g[v].iter_clauses_positive_occurence(state) {
+                                        for c in state.positive_occurrences(v) {
                                             self.exploration_stack.push(c);
                                         }""",
         "",

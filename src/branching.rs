@@ -1,17 +1,17 @@
 use crate::components::{ComponentExtractor, ComponentIndex};
 use crate::core::index::DistributionIndex;
 use crate::core::problem::Problem;
-use search_trail::StateManager;
+use crate::search_state::SearchState;
 
 pub trait BranchingDecision {
     fn branch_on(
         &mut self,
         g: &Problem,
-        state: &mut StateManager,
+        state: &mut SearchState,
         component_extractor: &ComponentExtractor,
         component: ComponentIndex,
     ) -> Option<DistributionIndex>;
-    fn init(&mut self, g: &Problem, state: &StateManager);
+    fn init(&mut self, g: &Problem, state: &SearchState);
 }
 
 /// This heuristic selects the clause with the minimum in degree.
@@ -23,17 +23,17 @@ impl BranchingDecision for MinInDegree {
     fn branch_on(
         &mut self,
         g: &Problem,
-        state: &mut StateManager,
+        state: &mut SearchState,
         component_extractor: &ComponentExtractor,
         component: ComponentIndex,
     ) -> Option<DistributionIndex> {
         let mut selected: Option<DistributionIndex> = None;
         let mut best_score = usize::MAX;
         for clause in component_extractor.component_iter(component) {
-            if g[clause].is_active(state) {
-                let score = g[clause].number_constrained_parents(state);
+            if state.is_active(clause) {
+                let score = state.number_constrained_parents(clause);
                 if score < best_score
-                    && let Some(d) = g.constrained_distribution(clause, state)
+                    && let Some(d) = state.constrained_distribution(g, clause)
                 {
                     selected = Some(d);
                     best_score = score;
@@ -43,7 +43,7 @@ impl BranchingDecision for MinInDegree {
         selected
     }
 
-    fn init(&mut self, _g: &Problem, _state: &StateManager) {}
+    fn init(&mut self, _g: &Problem, _state: &SearchState) {}
 }
 
 #[derive(Default)]
@@ -53,17 +53,17 @@ impl BranchingDecision for MinOutDegree {
     fn branch_on(
         &mut self,
         g: &Problem,
-        state: &mut StateManager,
+        state: &mut SearchState,
         component_extractor: &ComponentExtractor,
         component: ComponentIndex,
     ) -> Option<DistributionIndex> {
         let mut selected: Option<DistributionIndex> = None;
         let mut best_score = usize::MAX;
         for clause in component_extractor.component_iter(component) {
-            if g[clause].is_active(state) {
-                let score = g[clause].number_constrained_children(state);
+            if state.is_active(clause) {
+                let score = state.number_constrained_children(clause);
                 if score < best_score
-                    && let Some(d) = g.constrained_distribution(clause, state)
+                    && let Some(d) = state.constrained_distribution(g, clause)
                 {
                     selected = Some(d);
                     best_score = score;
@@ -73,7 +73,7 @@ impl BranchingDecision for MinOutDegree {
         selected
     }
 
-    fn init(&mut self, _g: &Problem, _state: &StateManager) {}
+    fn init(&mut self, _g: &Problem, _state: &SearchState) {}
 }
 
 #[derive(Default)]
@@ -83,14 +83,14 @@ impl BranchingDecision for Dlcs {
     fn branch_on(
         &mut self,
         g: &Problem,
-        state: &mut StateManager,
+        state: &mut SearchState,
         component_extractor: &ComponentExtractor,
         component: ComponentIndex,
     ) -> Option<DistributionIndex> {
         let mut distribution: Option<DistributionIndex> = None;
         let mut best_score = g.number_clauses();
         for d in component_extractor.component_distribution_iter(component) {
-            let score = g[d].size(state);
+            let score = state.size(d);
             if score < best_score {
                 best_score = score;
                 distribution = Some(d);
@@ -99,7 +99,7 @@ impl BranchingDecision for Dlcs {
         distribution
     }
 
-    fn init(&mut self, _g: &Problem, _state: &StateManager) {}
+    fn init(&mut self, _g: &Problem, _state: &SearchState) {}
 }
 
 #[derive(Default)]
@@ -109,7 +109,7 @@ impl BranchingDecision for DLCSVar {
     fn branch_on(
         &mut self,
         g: &Problem,
-        state: &mut StateManager,
+        state: &mut SearchState,
         component_extractor: &ComponentExtractor,
         component: ComponentIndex,
     ) -> Option<DistributionIndex> {
@@ -118,8 +118,8 @@ impl BranchingDecision for DLCSVar {
         for d in component_extractor.component_distribution_iter(component) {
             let score = g[d]
                 .iter_variables()
-                .filter(|v| !g[*v].is_fixed(state))
-                .map(|v| g[v].number_clauses(state))
+                .filter(|v| !state.is_fixed(*v))
+                .map(|v| state.number_clauses(v))
                 .max()
                 .unwrap();
             if score < best_score {
@@ -130,5 +130,5 @@ impl BranchingDecision for DLCSVar {
         distribution
     }
 
-    fn init(&mut self, _g: &Problem, _state: &StateManager) {}
+    fn init(&mut self, _g: &Problem, _state: &SearchState) {}
 }

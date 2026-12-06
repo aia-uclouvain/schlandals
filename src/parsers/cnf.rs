@@ -30,7 +30,6 @@ use super::*;
 use crate::common::rational;
 use crate::core::problem::Problem;
 use malachite::rational::Rational;
-use search_trail::StateManager;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
@@ -47,7 +46,7 @@ impl CnfParser {
 }
 
 impl Parser for CnfParser {
-    fn problem_from_file(&self, state: &mut StateManager) -> Problem {
+    fn problem_from_file(&self) -> Problem {
         // First pass to get the distributions
         let distributions = self.distributions_from_file();
         // Second pass to parse the clauses
@@ -86,7 +85,7 @@ impl Parser for CnfParser {
                 clause.push(literal);
             }
         }
-        create_problem(&distributions, &clauses, state)
+        create_problem(&distributions, &clauses)
     }
 
     fn clauses_from_file(&self) -> Vec<Vec<isize>> {

@@ -20,7 +20,9 @@ import sys
 LAYERS = [
     ["common"],
     ["core", "args", "parameters"],
+    ["search_state"],
     ["caching"],
+    ["components"],
     ["parsers", "propagator", "ac", "logger"],
     ["branching", "preprocess"],
     ["solver"],
@@ -30,7 +32,6 @@ LAYERS = [
 
 # (importer, imported) pairs that violate the order today. Remove entries as they are fixed.
 KNOWN_UPWARD = {
-    ("core", "caching"),     # core/components.rs uses the cache key builders
     ("args", "lib"),         # reaches common types through the root re-exports
     ("parameters", "lib"),
     ("solver", "lib"),

@@ -1,11 +1,12 @@
 //! An implementation of a variable in Schlandals. A variable is the core unit
 //! for reasoning in schlandals as they define the distributions.
+//!
+//! This holds what does not change during the search. The value of the variable and the clauses
+//! in which it is still constrained are in the search state (`crate::search_state`).
 
-use super::index::{ClauseIndex, DistributionIndex};
-use super::sparse_set::SparseSet;
+use super::index::{ClauseIndex, DistributionIndex, push_if_not_last, rename_clauses};
 use malachite::rational::Rational;
 use rustc_hash::FxHashMap;
-use search_trail::*;
 
 /// Data structure that actually holds the data of a  variable of the input problem
 #[derive(Debug)]
@@ -19,12 +20,12 @@ pub struct Variable {
     index_in_distribution: Option<usize>,
     /// The distribution in which the variable is.  None if the variable is deterministic
     distribution: Option<DistributionIndex>,
-    /// The clauses in which the variable appears with positive polarity
-    clauses_positive: SparseSet<ClauseIndex>,
-    /// The clauses in which the variable appears with negative polarity
-    clauses_negative: SparseSet<ClauseIndex>,
-    /// The value assigned to the variable
-    value: ReversibleOptionBool,
+    /// The clauses in which the variable appears with positive polarity, in the order in which
+    /// they were added
+    clauses_positive: Vec<ClauseIndex>,
+    /// The clauses in which the variable appears with negative polarity, in the order in which
+    /// they were added
+    clauses_negative: Vec<ClauseIndex>,
     /// Random u64 associated to the variable, used for hash computation
     hash: u64,
 }
@@ -35,16 +36,14 @@ impl Variable {
         weight: Option<Rational>,
         index_in_distribution: Option<usize>,
         distribution: Option<DistributionIndex>,
-        state: &mut StateManager,
     ) -> Self {
         Self {
             id,
             weight,
             index_in_distribution,
             distribution,
-            clauses_positive: SparseSet::new(state),
-            clauses_negative: SparseSet::new(state),
-            value: state.manage_option_bool(None),
+            clauses_positive: vec![],
+            clauses_negative: vec![],
             hash: rand::random(),
         }
     }
@@ -88,36 +87,29 @@ impl Variable {
         self.id
     }
 
-    /// Sets the variable to the given value. This operation is reverted when
-    /// the trail is restored
-    pub fn set_value(&self, value: bool, state: &mut StateManager) {
-        state.set_option_bool(self.value, value);
-    }
-
-    /// Returns the value of the variable
-    pub fn value(&self, state: &StateManager) -> Option<bool> {
-        state.get_option_bool(self.value)
-    }
-
-    /// Returns the reversible boolean representing the value assignment
-    /// of the variable
-    pub fn get_value_index(&self) -> ReversibleOptionBool {
-        self.value
-    }
-
-    /// Returns true iff the variable is fixed
-    pub fn is_fixed(&self, state: &StateManager) -> bool {
-        state.get_option_bool(self.value).is_some()
-    }
-
     /// Adds the clause in the positive occurence list
-    pub fn add_clause_positive_occurence(&mut self, clause: ClauseIndex, state: &mut StateManager) {
-        self.clauses_positive.add(clause, state);
+    pub fn add_clause_positive_occurence(&mut self, clause: ClauseIndex) {
+        push_if_not_last(&mut self.clauses_positive, clause);
     }
 
     /// Adds the clause in the negative occurence list
-    pub fn add_clause_negative_occurence(&mut self, clause: ClauseIndex, state: &mut StateManager) {
-        self.clauses_negative.add(clause, state);
+    pub fn add_clause_negative_occurence(&mut self, clause: ClauseIndex) {
+        push_if_not_last(&mut self.clauses_negative, clause);
+    }
+
+    /// Returns the clauses in which the variable appears with a positive polarity
+    pub fn clauses_positive(&self) -> &[ClauseIndex] {
+        &self.clauses_positive
+    }
+
+    /// Returns the clauses in which the variable appears with a negative polarity
+    pub fn clauses_negative(&self) -> &[ClauseIndex] {
+        &self.clauses_negative
+    }
+
+    pub fn shrink_to_fit(&mut self) {
+        self.clauses_positive.shrink_to_fit();
+        self.clauses_negative.shrink_to_fit();
     }
 
     /// Returns the hash of the variable
@@ -125,41 +117,59 @@ impl Variable {
         self.hash
     }
 
-    pub fn number_clauses(&self, state: &StateManager) -> usize {
-        self.clauses_positive.len(state) + self.clauses_negative.len(state)
-    }
-
-    // --- ITERATOR --- //
-
-    /// Returns an iterator on the clauses in which the variable appears with a positive polarity
-    pub fn iter_clauses_positive_occurence(
-        &self,
-        state: &StateManager,
-    ) -> impl Iterator<Item = ClauseIndex> + '_ {
-        self.clauses_positive.iter(state)
-    }
-
-    /// Returns an iterator on the clauses in which the variable appears with a negative polarity
-    pub fn iter_clauses_negative_occurence(
-        &self,
-        state: &StateManager,
-    ) -> impl Iterator<Item = ClauseIndex> + '_ {
-        self.clauses_negative.iter(state)
-    }
-
-    pub fn clear_clauses(
-        &mut self,
-        map: &FxHashMap<ClauseIndex, ClauseIndex>,
-        state: &mut StateManager,
-    ) -> usize {
-        self.clauses_positive.clear(map, state);
-        self.clauses_negative.clear(map, state);
-        self.clauses_positive.len(state) + self.clauses_negative.len(state)
+    /// Renames the clauses in which the variable appears, dropping the ones not in the map
+    pub fn rename_clauses(&mut self, map: &FxHashMap<ClauseIndex, ClauseIndex>) {
+        rename_clauses(&mut self.clauses_positive, map);
+        rename_clauses(&mut self.clauses_negative, map);
     }
 }
 
 impl std::fmt::Display for Variable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "V{}", self.id + 1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_variable_without_weight_is_deterministic() {
+        let v = Variable::new(0, None, None, None);
+        assert!(!v.is_probabilitic());
+        assert_eq!(None, v.distribution());
+    }
+
+    #[test]
+    fn occurrences_keep_their_order_without_duplicates() {
+        let mut v = Variable::new(0, None, None, None);
+        for c in [0, 2, 2, 5] {
+            v.add_clause_positive_occurence(ClauseIndex(c));
+        }
+        v.add_clause_negative_occurence(ClauseIndex(1));
+        v.add_clause_negative_occurence(ClauseIndex(1));
+        assert_eq!(
+            &[ClauseIndex(0), ClauseIndex(2), ClauseIndex(5)],
+            v.clauses_positive()
+        );
+        assert_eq!(&[ClauseIndex(1)], v.clauses_negative());
+    }
+
+    #[test]
+    fn renaming_the_clauses_renames_both_polarities() {
+        let mut v = Variable::new(0, None, None, None);
+        v.add_clause_positive_occurence(ClauseIndex(1));
+        v.add_clause_positive_occurence(ClauseIndex(3));
+        v.add_clause_negative_occurence(ClauseIndex(2));
+        let map: FxHashMap<ClauseIndex, ClauseIndex> = [
+            (ClauseIndex(3), ClauseIndex(0)),
+            (ClauseIndex(2), ClauseIndex(1)),
+        ]
+        .into_iter()
+        .collect();
+        v.rename_clauses(&map);
+        assert_eq!(&[ClauseIndex(0)], v.clauses_positive());
+        assert_eq!(&[ClauseIndex(1)], v.clauses_negative());
     }
 }

@@ -29,12 +29,13 @@
 //! This is done by a simple traversal of the implication problem, starting from the clauses respecting condition
 //! 1,2 for f-reachability or 1 for t-reachability. Finally every unconstrained clause is processed.
 
-use search_trail::{ReversibleUsize, StateManager, UsizeManager};
+use search_trail::{ReversibleUsize, UsizeManager};
 
 use crate::common::rational;
 use crate::components::{ComponentExtractor, ComponentIndex};
 use crate::core::index::{ClauseIndex, DistributionIndex, VariableIndex};
 use crate::core::problem::Problem;
+use crate::search_state::SearchState;
 use malachite::rational::Rational;
 
 use super::core::flags::*;
@@ -57,13 +58,13 @@ pub struct Propagator {
 }
 
 impl Propagator {
-    pub fn new(state: &mut StateManager) -> Self {
+    pub fn new(state: &mut SearchState) -> Self {
         Self {
             propagation_stack: vec![],
             unconstrained_clauses: vec![],
             clause_flags: vec![],
             assignments: vec![],
-            base_assignments: state.manage_usize(0),
+            base_assignments: state.trail_mut().manage_usize(0),
             unconstrained_distributions: vec![],
             propagation_prob: rational(0.0),
         }
@@ -85,7 +86,7 @@ impl Propagator {
         variable: VariableIndex,
         value: bool,
         g: &mut Problem,
-        state: &mut StateManager,
+        state: &mut SearchState,
         component: ComponentIndex,
         extractor: &mut ComponentExtractor,
     ) -> PropagationResult {
@@ -94,14 +95,9 @@ impl Propagator {
     }
 
     /// Adds a clause to be processed as unconstrained
-    pub fn add_unconstrained_clause(
-        &mut self,
-        clause: ClauseIndex,
-        g: &Problem,
-        state: &mut StateManager,
-    ) {
-        if g[clause].is_active(state) {
-            g.deactivate_clause(clause, state);
+    pub fn add_unconstrained_clause(&mut self, clause: ClauseIndex, state: &mut SearchState) {
+        if state.is_active(clause) {
+            state.deactivate(clause);
             debug_assert!(!self.unconstrained_clauses.contains(&clause));
             self.unconstrained_clauses.push(clause);
         }
@@ -113,14 +109,14 @@ impl Propagator {
     }
 
     /// Returns an iterator over the assignments made during the last propagation
-    pub fn assignments_iter(&self, state: &StateManager) -> impl Iterator<Item = Literal> + '_ {
-        let start = state.get_usize(self.base_assignments);
+    pub fn assignments_iter(&self, state: &SearchState) -> impl Iterator<Item = Literal> + '_ {
+        let start = state.trail().get_usize(self.base_assignments);
         self.assignments.iter().skip(start).copied()
     }
 
     /// Returns true if there are any assignments in the assignments queue
-    pub fn has_assignments(&self, state: &StateManager) -> bool {
-        let start = state.get_usize(self.base_assignments);
+    pub fn has_assignments(&self, state: &SearchState) -> bool {
+        let start = state.trail().get_usize(self.base_assignments);
         start < self.assignments.len()
     }
 
@@ -138,26 +134,25 @@ impl Propagator {
     /// clauses, the probability of branching on it can be pre-computed. This is what this function returns.
     fn propagate_unconstrained_distribution(
         &mut self,
-        g: &Problem,
         distribution: DistributionIndex,
-        state: &StateManager,
+        state: &SearchState,
     ) {
-        if g[distribution].is_constrained(state) {
+        if state.is_constrained(distribution) {
             self.unconstrained_distributions.push(distribution);
-            self.propagation_prob *= rational(g[distribution].remaining(state));
+            self.propagation_prob *= rational(state.remaining(distribution));
         }
     }
 
     /// Propagates all the unconstrained clauses in the unconstrained clauses stack. It actually updates the sparse-sets of
     /// parents/children in the problem and, if necessary, computes the unconstrained probability of the distributions.
     /// It returns the overall unconstrained probability of the component after the whole propagation.
-    pub fn propagate_unconstrained_clauses(&mut self, g: &mut Problem, state: &mut StateManager) {
+    pub fn propagate_unconstrained_clauses(&mut self, g: &Problem, state: &mut SearchState) {
         while let Some(clause) = self.unconstrained_clauses.pop() {
-            for parent in g[clause].iter_parents(state).collect::<Vec<ClauseIndex>>() {
-                g[parent].remove_child(clause, state);
+            for parent in state.parents(clause).collect::<Vec<ClauseIndex>>() {
+                state.remove_child(parent, clause);
             }
-            for child in g[clause].iter_children(state).collect::<Vec<ClauseIndex>>() {
-                g[child].remove_parent(clause, state);
+            for child in state.children(clause).collect::<Vec<ClauseIndex>>() {
+                state.remove_parent(child, clause);
             }
             debug_assert!(!self.unconstrained_clauses.contains(&clause));
             for distribution in g[clause]
@@ -166,7 +161,7 @@ impl Propagator {
                 .map(|v| g[v].distribution().unwrap())
                 .collect::<Vec<DistributionIndex>>()
             {
-                g[distribution].remove_clause(clause, state);
+                state.remove_clause(distribution, clause);
             }
         }
     }
@@ -179,8 +174,8 @@ impl Propagator {
         self.unconstrained_distributions.clear();
     }
 
-    pub fn restore(&mut self, state: &StateManager) {
-        let limit = state.get_usize(self.base_assignments);
+    pub fn restore(&mut self, state: &SearchState) {
+        let limit = state.trail().get_usize(self.base_assignments);
         self.assignments.truncate(limit);
     }
 
@@ -189,16 +184,18 @@ impl Propagator {
     pub fn propagate(
         &mut self,
         g: &mut Problem,
-        state: &mut StateManager,
+        state: &mut SearchState,
         component: ComponentIndex,
         extractor: &mut ComponentExtractor,
     ) -> PropagationResult {
         debug_assert!(self.unconstrained_clauses.is_empty());
-        state.set_usize(self.base_assignments, self.assignments.len());
+        state
+            .trail_mut()
+            .set_usize(self.base_assignments, self.assignments.len());
         self.unconstrained_distributions.clear();
         self.propagation_prob = rational(1.0);
         while let Some((variable, value)) = self.propagation_stack.pop() {
-            if let Some(v) = g[variable].value(state) {
+            if let Some(v) = state.value(variable) {
                 if v == value {
                     continue;
                 }
@@ -207,37 +204,29 @@ impl Propagator {
                 // search; re-add it in the search state, with a test, once the split is done.
                 return PropagationResult::Err(Conflict);
             }
-            self.assignments.push(Literal::from_variable(
-                variable,
-                value,
-                g[variable].get_value_index(),
-            ));
-            g.set_variable(variable, value, state);
+            self.assignments
+                .push(Literal::from_variable(variable, value));
+            state.set_variable(g, variable, value);
 
             if value {
-                for clause in g[variable].iter_clauses_positive_occurence(state) {
-                    self.add_unconstrained_clause(clause, g, state);
-                }
+                state.deactivate_occurrences(variable, true, &mut self.unconstrained_clauses);
             } else {
-                for clause in g[variable].iter_clauses_negative_occurence(state) {
-                    self.add_unconstrained_clause(clause, g, state);
-                }
-                for clause in g[variable].iter_clauses_positive_occurence(state) {
-                    g[clause].set_head_f_reachable(state);
-                }
+                state.deactivate_occurrences(variable, false, &mut self.unconstrained_clauses);
+                state.set_head_f_reachable_of_positive_occurrences(variable);
             }
 
             for i in (0..g.number_watchers(variable)).rev() {
                 let clause = g.get_clause_watched(variable, i);
-                if g[clause].is_active(state) {
-                    g[clause].modified(state);
-                    let new_watcher = g[clause].notify_variable_value(variable, state);
+                if state.is_active(clause) {
+                    state.set_modified(clause);
+                    let new_watcher =
+                        g[clause].notify_variable_value(variable, |v| state.is_fixed(v));
                     if new_watcher != variable {
                         g.remove_watcher(variable, i);
                         g.add_watcher(new_watcher, clause);
                     }
-                    if g[clause].is_unit(state) {
-                        let l = g[clause].get_unit_assigment(state);
+                    if state.is_unit(g, clause) {
+                        let l = state.unit_literal(g, clause);
                         self.add_to_propagation_stack(l.to_variable(), l.is_positive());
                     }
                 }
@@ -246,45 +235,43 @@ impl Propagator {
             if g[variable].is_probabilitic() {
                 let distribution = g[variable].distribution().unwrap();
                 if !value {
-                    for clause in g[variable]
-                        .iter_clauses_positive_occurence(state)
+                    for clause in state
+                        .positive_occurrences(variable)
                         .collect::<Vec<ClauseIndex>>()
                     {
-                        g[distribution].remove_clause(clause, state);
+                        state.remove_clause(distribution, clause);
                     }
                 }
                 if value {
-                    g[distribution].set_unconstrained(state);
+                    state.set_unconstrained(distribution);
                     self.propagation_prob *= g[variable].weight().unwrap();
                     for v in g[distribution]
                         .iter_variables()
-                        .filter(|va| !g[*va].is_fixed(state) && *va != variable)
+                        .filter(|va| !state.is_fixed(*va) && *va != variable)
                     {
                         self.add_to_propagation_stack(v, false);
                     }
-                } else if g[distribution].size(state) == 1
+                } else if state.size(distribution) == 1
                     && let Some(v) = g[distribution]
                         .iter_variables()
-                        .find(|v| !g[*v].is_fixed(state))
+                        .find(|v| !state.is_fixed(*v))
                 {
                     self.add_to_propagation_stack(v, true);
                 }
             } else if value {
-                for clause in g[variable].iter_clauses_negative_occurence(state) {
-                    g[clause].decrement_deterministic_in_body(state);
-                }
+                state.decrement_deterministic_in_body_of_negative_occurrences(variable);
             }
         }
-        self.set_reachability(g, state, component, extractor);
+        self.set_reachability(state, component, extractor);
         for clause in extractor.component_iter(component) {
             if !self.clause_flags[clause.0].is_reachable() {
-                self.add_unconstrained_clause(clause, g, state);
+                self.add_unconstrained_clause(clause, state);
             }
         }
         self.propagate_unconstrained_clauses(g, state);
         for distribution in extractor.component_distribution_iter(component) {
-            if !g[distribution].is_constrained(state) {
-                self.propagate_unconstrained_distribution(g, distribution, state);
+            if !state.is_constrained(distribution) {
+                self.propagate_unconstrained_distribution(distribution, state);
             }
         }
         PropagationResult::Ok(())
@@ -295,12 +282,12 @@ impl Propagator {
     /// contains all the constrained clauses reachable from the current clause, it contains all the children of the
     /// clause. Since we juste unit-propagated the components, we only have to check for unconstrained clause to avoid unncessary
     /// computations.
-    fn set_t_reachability(&mut self, g: &Problem, state: &StateManager, clause: ClauseIndex) {
+    fn set_t_reachability(&mut self, state: &SearchState, clause: ClauseIndex) {
         if !self.clause_flags[clause.0].is_set(ClauseFlag::TrueReachable) {
             self.clause_flags[clause.0].set(ClauseFlag::TrueReachable);
-            for child in g[clause].iter_children(state) {
-                if g[child].is_active(state) {
-                    self.set_t_reachability(g, state, child);
+            for child in state.children(clause) {
+                if state.is_active(child) {
+                    self.set_t_reachability(state, child);
                 }
             }
         }
@@ -311,12 +298,12 @@ impl Propagator {
     /// contains all the constrained clauses reachable from the current clause, it contains all the parents of the
     /// clause. Since we juste unit-propagated the components, we only have to check for unconstrained clause to avoid unncessary
     /// computations.
-    fn set_f_reachability(&mut self, g: &Problem, state: &StateManager, clause: ClauseIndex) {
+    fn set_f_reachability(&mut self, state: &SearchState, clause: ClauseIndex) {
         if !self.clause_flags[clause.0].is_set(ClauseFlag::FalseReachable) {
             self.clause_flags[clause.0].set(ClauseFlag::FalseReachable);
-            for parent in g[clause].iter_parents(state) {
-                if g[parent].is_active(state) {
-                    self.set_f_reachability(g, state, parent);
+            for parent in state.parents(clause) {
+                if state.is_active(parent) {
+                    self.set_f_reachability(state, parent);
                 }
             }
         }
@@ -325,36 +312,35 @@ impl Propagator {
     /// Sets the t-reachability and f-reachability for all clauses in the component
     fn set_reachability(
         &mut self,
-        g: &mut Problem,
-        state: &mut StateManager,
+        state: &mut SearchState,
         component: ComponentIndex,
         extractor: &ComponentExtractor,
     ) {
         // First we update the parents/child in the problem and clear the flags
         for clause in extractor.component_iter(component) {
             self.clause_flags[clause.0].clear();
-            for parent in g[clause].iter_parents(state).collect::<Vec<ClauseIndex>>() {
-                if !g[parent].is_active(state) {
-                    g[clause].remove_parent(parent, state);
-                    g[parent].remove_child(clause, state);
+            for parent in state.parents(clause).collect::<Vec<ClauseIndex>>() {
+                if !state.is_active(parent) {
+                    state.remove_parent(clause, parent);
+                    state.remove_child(parent, clause);
                 }
             }
 
-            for child in g[clause].iter_children(state).collect::<Vec<ClauseIndex>>() {
-                if !g[child].is_active(state) {
-                    g[clause].remove_child(child, state);
-                    g[child].remove_parent(clause, state);
+            for child in state.children(clause).collect::<Vec<ClauseIndex>>() {
+                if !state.is_active(child) {
+                    state.remove_child(clause, child);
+                    state.remove_parent(child, clause);
                 }
             }
         }
 
         for clause in extractor.component_iter(component) {
-            if g[clause].is_active(state) {
-                if g[clause].is_head_f_reachable(state) {
-                    self.set_f_reachability(g, state, clause);
+            if state.is_active(clause) {
+                if state.is_head_f_reachable(clause) {
+                    self.set_f_reachability(state, clause);
                 }
-                if !g[clause].has_deterministic_in_body(state) {
-                    self.set_t_reachability(g, state, clause);
+                if !state.has_deterministic_in_body(clause) {
+                    self.set_t_reachability(state, clause);
                 }
             }
         }

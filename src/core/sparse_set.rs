@@ -70,6 +70,22 @@ where
         }
     }
 
+    /// Creates a reversible sparse-set holding the given elements, in their order. The elements
+    /// must be distinct.
+    pub fn from_distinct(elements: &[T], state: &mut StateManager) -> Self {
+        let mut indexes = FxHashMap::<T, usize>::default();
+        indexes.reserve(elements.len());
+        for (i, elem) in elements.iter().copied().enumerate() {
+            indexes.insert(elem, i);
+        }
+        debug_assert_eq!(indexes.len(), elements.len());
+        Self {
+            plain: elements.to_vec(),
+            indexes,
+            removed: state.manage_usize(0),
+        }
+    }
+
     /// Adds element `eleme` to the sparse-set
     pub fn add(&mut self, elem: T, state: &mut StateManager) {
         if self.indexes.contains_key(&elem) {
@@ -175,6 +191,26 @@ mod test_sparse_set {
         assert_eq!(4, set.len(&state));
         assert_eq!(vec![10, 5, 43, 55], set.plain);
         check_map(&set, vec![(10, 0), (5, 1), (43, 2), (55, 3)]);
+    }
+
+    #[test]
+    pub fn from_distinct_is_the_same_as_adding_in_order() {
+        let mut state = StateManager::default();
+        let built = SparseSet::<usize>::from_distinct(&[10, 5, 43, 55], &mut state);
+        assert_eq!(4, built.len(&state));
+        assert_eq!(vec![10, 5, 43, 55], built.plain);
+        check_map(&built, vec![(10, 0), (5, 1), (43, 2), (55, 3)]);
+    }
+
+    #[test]
+    pub fn a_set_built_from_distinct_elements_is_reversible() {
+        let mut state = StateManager::default();
+        let mut set = SparseSet::<usize>::from_distinct(&[10, 5, 43], &mut state);
+        state.save_state();
+        set.remove(10, &mut state);
+        assert_eq!(vec![43, 5], set.iter(&state).collect::<Vec<usize>>());
+        state.restore_state();
+        assert_eq!(3, set.len(&state));
     }
 
     #[test]

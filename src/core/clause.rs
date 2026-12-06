@@ -7,12 +7,14 @@
 //! One pair is composed of deterministic literals, and the other of probabilistic ones.
 //! In this way the propagator can, at any time, query a boud on the number of unfixed deterministic/probabilistic
 //! variables in the clause.
+//!
+//! This holds what does not change during the search, except the order of the literals (the
+//! watched ones come first). Whether the clause is active, its constrained parents and children,
+//! and the counters used by the propagation are in the search state (`crate::search_state`).
 
-use super::index::{ClauseIndex, VariableIndex};
+use super::index::{ClauseIndex, VariableIndex, push_if_not_last, rename_clauses};
 use super::literal::Literal;
-use super::sparse_set::SparseSet;
 use rustc_hash::FxHashMap;
-use search_trail::{BoolManager, ReversibleBool, ReversibleUsize, StateManager, UsizeManager};
 
 #[derive(Debug)]
 pub struct Clause {
@@ -20,19 +22,19 @@ pub struct Clause {
     id: usize,
     /// The literals of the clause. Implemented using a vector with watched literals
     literals: Vec<Literal>,
-    /// Vector that stores the children of the clause in the implication problem
-    pub children: SparseSet<ClauseIndex>,
-    /// Vector that stores the parents of the clause in the implication problem
-    pub parents: SparseSet<ClauseIndex>,
+    /// The children of the clause in the implication problem, in the order in which they were
+    /// linked
+    children: Vec<ClauseIndex>,
+    /// The parents of the clause in the implication problem, in the order in which they were
+    /// linked
+    parents: Vec<ClauseIndex>,
     /// Random bitstring used for hash computation
     hash: u64,
-    /// Is the clause active (i.e., not yet satisfied)
-    active: ReversibleBool,
-    /// Number of deterministic variables in the body of the clause
-    number_deterministic_in_body: ReversibleUsize,
-    is_head_f_reachable: ReversibleBool,
+    /// Number of deterministic variables in the body of the clause when it was created
+    number_deterministic_in_body: usize,
+    /// True if the head of the clause is a probabilistic variable
+    has_probabilistic_head: bool,
     is_binary: bool,
-    modified: ReversibleBool,
 }
 
 impl Clause {
@@ -40,55 +42,47 @@ impl Clause {
         id: usize,
         literals: Vec<Literal>,
         number_deterministic_in_body: usize,
-        state: &mut StateManager,
+        has_probabilistic_head: bool,
     ) -> Self {
         let is_binary = literals.len() == 2;
         Self {
             id,
             literals,
-            children: SparseSet::new(state),
-            parents: SparseSet::new(state),
+            children: vec![],
+            parents: vec![],
             hash: rand::random(),
-            active: state.manage_bool(true),
-            number_deterministic_in_body: state.manage_usize(number_deterministic_in_body),
-            is_head_f_reachable: state.manage_bool(false),
+            number_deterministic_in_body,
+            has_probabilistic_head,
             is_binary,
-            modified: state.manage_bool(false),
         }
     }
 
     /// Adds a child to the current clause. The child clause has the head of the current clause
-    /// as a negative literals in it.
-    pub fn add_child(&mut self, child: ClauseIndex, state: &mut StateManager) {
-        self.children.add(child, state);
+    /// as a negative literals in it. The caller ensures that it is not already a child.
+    pub fn add_child(&mut self, child: ClauseIndex) {
+        self.children.push(child);
     }
 
     /// Adds a parent to the current clause. The parent clause has its head as a negative literal
-    /// in the current clause.
-    pub fn add_parent(&mut self, parent: ClauseIndex, state: &mut StateManager) {
-        self.parents.add(parent, state);
+    /// in the current clause. The caller ensures that it is not already a parent.
+    pub fn add_parent(&mut self, parent: ClauseIndex) {
+        self.parents.push(parent);
     }
 
-    /// Remove a child from the children of this clause. Not that this operation is reverted when
-    /// the state manager restore the state
-    pub fn remove_child(&mut self, child: ClauseIndex, state: &mut StateManager) {
-        self.children.remove(child, state);
+    /// Adds a child while another clause is being created: the child is that clause, and it is
+    /// the only one appended to existing lists at that time.
+    pub fn link_new_child(&mut self, child: ClauseIndex) {
+        push_if_not_last(&mut self.children, child);
     }
 
-    /// Remove a parent from the parents of this clause. Not that this operation is reverted when
-    /// the state manager restore the state
-    pub fn remove_parent(&mut self, parent: ClauseIndex, state: &mut StateManager) {
-        self.parents.remove(parent, state);
+    /// Adds a parent while another clause is being created (see `link_new_child`).
+    pub fn link_new_parent(&mut self, parent: ClauseIndex) {
+        push_if_not_last(&mut self.parents, parent);
     }
 
-    /// Set the clause as unconstrained. This operation is reverted when the state manager restore its state.
-    pub fn deactivate(&self, state: &mut StateManager) {
-        state.set_bool(self.active, false);
-    }
-
-    /// Returns true iff the clause is constrained
-    pub fn is_active(&self, state: &StateManager) -> bool {
-        state.get_bool(self.active)
+    pub fn shrink_to_fit(&mut self) {
+        self.children.shrink_to_fit();
+        self.parents.shrink_to_fit();
     }
 
     /// Returns the hash of the clause
@@ -96,37 +90,38 @@ impl Clause {
         self.hash
     }
 
-    /// Returns the number of parents of the clause in the initial problem
-    pub fn number_parents(&self) -> usize {
-        self.parents.capacity()
+    /// Returns the children of the clause in the initial problem
+    pub fn children(&self) -> &[ClauseIndex] {
+        &self.children
     }
 
-    /// Returns the number of children of the clause in the initial problem
-    pub fn number_children(&self) -> usize {
-        self.children.capacity()
+    /// Returns the parents of the clause in the initial problem
+    pub fn parents(&self) -> &[ClauseIndex] {
+        &self.parents
     }
 
-    /// Returns the number of constrained parent of the clause
-    pub fn number_constrained_parents(&self, state: &StateManager) -> usize {
-        self.parents.len(state)
+    /// Returns the number of deterministic variables in the body when the clause was created
+    pub fn initial_number_deterministic_in_body(&self) -> usize {
+        self.number_deterministic_in_body
     }
 
-    /// Returns the number of constrained children of the clause
-    pub fn number_constrained_children(&self, state: &StateManager) -> usize {
-        self.children.len(state)
+    /// Returns true iff the head of the clause is a probabilistic variable
+    pub fn has_probabilistic_head(&self) -> bool {
+        self.has_probabilistic_head
     }
 
-    /// Notify the clause that the given variable has taken the given value. Updates the watchers accordingly.
+    /// Notify the clause that the given variable has taken a value. Updates the watchers
+    /// accordingly, using `is_fixed` to know which variables already have a value.
     pub fn notify_variable_value(
         &mut self,
         variable: VariableIndex,
-        state: &mut StateManager,
+        is_fixed: impl Fn(VariableIndex) -> bool,
     ) -> VariableIndex {
         if self.literals[0].to_variable() == variable {
             self.literals.swap(0, 1);
         }
         for i in 2..self.literals.len() {
-            if !self.literals[i].is_variable_fixed(state) {
+            if !is_fixed(self.literals[i].to_variable()) {
                 self.literals.swap(1, i);
                 break;
             }
@@ -134,55 +129,12 @@ impl Clause {
         self.literals[1].to_variable()
     }
 
-    /// Returns true iff the clause is unit
-    pub fn is_unit(&self, state: &StateManager) -> bool {
-        if !self.is_active(state) {
-            return false;
-        }
-        if self.literals.len() == 1 {
-            return true;
-        }
-        !self.literals[0].is_variable_fixed(state) && self.literals[1].is_variable_fixed(state)
-    }
-
-    /// Returns the last unfixed literal in the unit clause
-    pub fn get_unit_assigment(&self, state: &StateManager) -> Literal {
-        debug_assert!(self.is_unit(state));
-        self.literals[0]
-    }
-
-    pub fn refresh_number_deterministic_in_body(&self, number: usize, state: &mut StateManager) {
-        state.set_usize(self.number_deterministic_in_body, number);
-    }
-
-    pub fn decrement_deterministic_in_body(&self, state: &mut StateManager) {
-        state.decrement_usize(self.number_deterministic_in_body);
-    }
-
-    /// Returns true iff the clause stil has unfixed deterministic variables in its body
-    pub fn has_deterministic_in_body(&self, state: &StateManager) -> bool {
-        state.get_usize(self.number_deterministic_in_body) > 0
-    }
-
-    pub fn set_head_f_reachable(&self, state: &mut StateManager) {
-        state.set_bool(self.is_head_f_reachable, true);
-    }
-
-    pub fn is_head_f_reachable(&self, state: &StateManager) -> bool {
-        state.get_bool(self.is_head_f_reachable)
+    /// Returns the literals of the clause, the watched ones first
+    pub fn literals(&self) -> &[Literal] {
+        &self.literals
     }
 
     // --- ITERATORRS --- //
-
-    /// Returns an iterator on the (constrained) parents of the clause
-    pub fn iter_parents(&self, state: &StateManager) -> impl Iterator<Item = ClauseIndex> + '_ {
-        self.parents.iter(state)
-    }
-
-    /// Returns an iterator on the (constrained) children of the clause
-    pub fn iter_children(&self, state: &StateManager) -> impl Iterator<Item = ClauseIndex> + '_ {
-        self.children.iter(state)
-    }
 
     /// Returns an interator on the literals of the clause
     pub fn iter(&self) -> impl Iterator<Item = Literal> + use<'_> {
@@ -194,9 +146,10 @@ impl Clause {
         self.literals.iter().map(|l| l.to_variable())
     }
 
-    pub fn clear(&mut self, map: &FxHashMap<ClauseIndex, ClauseIndex>, state: &mut StateManager) {
-        self.children.clear(map, state);
-        self.parents.clear(map, state);
+    /// Renames the parents and children of the clause, dropping the ones not in the map
+    pub fn rename_clauses(&mut self, map: &FxHashMap<ClauseIndex, ClauseIndex>) {
+        rename_clauses(&mut self.children, map);
+        rename_clauses(&mut self.parents, map);
     }
 
     pub fn clear_literals(&mut self, map: &FxHashMap<VariableIndex, VariableIndex>) {
@@ -221,14 +174,6 @@ impl Clause {
             .collect()
     }
 
-    pub fn modified(&self, state: &mut StateManager) {
-        state.set_bool(self.modified, true);
-    }
-
-    pub fn is_modified(&self, state: &StateManager) -> bool {
-        state.get_bool(self.modified)
-    }
-
     pub fn is_binary(&self) -> bool {
         self.is_binary
     }
@@ -247,5 +192,89 @@ impl std::fmt::Display for Clause {
                 .collect::<Vec<String>>()
                 .join(" ")
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lit(v: usize, positive: bool) -> Literal {
+        Literal::from_variable(VariableIndex(v), positive)
+    }
+
+    fn variables(clause: &Clause) -> Vec<usize> {
+        clause.iter_variables().map(|v| v.0).collect()
+    }
+
+    #[test]
+    fn a_clause_with_two_literals_is_binary() {
+        let binary = Clause::new(0, vec![lit(1, true), lit(0, false)], 0, false);
+        let ternary = Clause::new(
+            0,
+            vec![lit(2, true), lit(0, false), lit(1, false)],
+            0,
+            false,
+        );
+        assert!(binary.is_binary());
+        assert!(!ternary.is_binary());
+    }
+
+    #[test]
+    fn notifying_a_watched_variable_moves_an_unfixed_literal_in_its_place() {
+        // Literals on variables 0 1 2 3; 0 and 1 are watched, 0 becomes fixed.
+        let mut c = Clause::new(
+            0,
+            vec![lit(0, true), lit(1, false), lit(2, false), lit(3, false)],
+            0,
+            false,
+        );
+        let new_watcher = c.notify_variable_value(VariableIndex(0), |v| v.0 == 0);
+        assert_eq!(VariableIndex(2), new_watcher);
+        assert_eq!(vec![1, 2, 0, 3], variables(&c));
+    }
+
+    #[test]
+    fn without_unfixed_literal_the_watcher_stays() {
+        let mut c = Clause::new(
+            0,
+            vec![lit(0, true), lit(1, false), lit(2, false)],
+            0,
+            false,
+        );
+        let new_watcher = c.notify_variable_value(VariableIndex(0), |v| v.0 != 1);
+        // The fixed variable is still a watcher: the clause is unit on variable 1.
+        assert_eq!(VariableIndex(0), new_watcher);
+        assert_eq!(vec![1, 0, 2], variables(&c));
+    }
+
+    #[test]
+    fn renaming_the_variables_drops_the_removed_ones() {
+        let mut c = Clause::new(
+            0,
+            vec![lit(4, true), lit(1, false), lit(3, false)],
+            0,
+            false,
+        );
+        let map: FxHashMap<VariableIndex, VariableIndex> = [
+            (VariableIndex(4), VariableIndex(2)),
+            (VariableIndex(3), VariableIndex(0)),
+        ]
+        .into_iter()
+        .collect();
+        c.clear_literals(&map);
+        assert_eq!(vec![2, 0], variables(&c));
+        assert!(c.literals()[0].is_positive());
+    }
+
+    #[test]
+    fn links_created_with_a_new_clause_are_not_repeated() {
+        let mut c = Clause::new(0, vec![lit(0, true)], 0, false);
+        c.link_new_child(ClauseIndex(3));
+        c.link_new_child(ClauseIndex(3));
+        c.link_new_parent(ClauseIndex(5));
+        c.link_new_parent(ClauseIndex(5));
+        assert_eq!(&[ClauseIndex(3)], c.children());
+        assert_eq!(&[ClauseIndex(5)], c.parents());
     }
 }

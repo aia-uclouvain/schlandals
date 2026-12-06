@@ -1,7 +1,7 @@
 use crate::common::Caching;
 use crate::core::index::{ClauseIndex, VariableIndex};
 use crate::core::problem::Problem;
-use search_trail::StateManager;
+use crate::search_state::SearchState;
 use std::hash::Hash;
 
 pub struct CachingScheme {
@@ -24,7 +24,7 @@ impl CachingScheme {
         clauses: &[ClauseIndex],
         variables: &[VariableIndex],
         hash: u64,
-        state: &StateManager,
+        state: &SearchState,
     ) -> CacheKey {
         let repr = self
             .strategy
@@ -77,7 +77,7 @@ pub trait CachingStrategy {
         problem: &Problem,
         clauses: &[ClauseIndex],
         variables: &[VariableIndex],
-        state: &StateManager,
+        state: &SearchState,
     ) -> Vec<usize>;
     fn init(&mut self, number_clauses: usize, number_vars: usize);
 }
@@ -91,7 +91,7 @@ impl CachingStrategy for Hybrid {
         _problem: &Problem,
         clauses: &[ClauseIndex],
         variables: &[VariableIndex],
-        _state: &StateManager,
+        _state: &SearchState,
     ) -> Vec<usize> {
         let mut a = variables.iter().map(|v| v.0).collect::<Vec<usize>>();
         let mut b = clauses.iter().map(|c| c.0).collect::<Vec<usize>>();
@@ -112,7 +112,7 @@ impl CachingStrategy for OmitBinary {
         problem: &Problem,
         clauses: &[ClauseIndex],
         variables: &[VariableIndex],
-        _state: &StateManager,
+        _state: &SearchState,
     ) -> Vec<usize> {
         let mut a = variables.iter().map(|v| v.0).collect::<Vec<usize>>();
         let mut b = clauses
@@ -138,13 +138,13 @@ impl CachingStrategy for OmitImplicit {
         problem: &Problem,
         clauses: &[ClauseIndex],
         variables: &[VariableIndex],
-        state: &StateManager,
+        state: &SearchState,
     ) -> Vec<usize> {
         let mut a = variables.iter().map(|v| v.0).collect::<Vec<usize>>();
         let mut b = clauses
             .iter()
             .copied()
-            .filter(|c| !problem[*c].is_binary() && problem[*c].is_modified(state))
+            .filter(|c| !problem[*c].is_binary() && state.is_modified(*c))
             .map(|c| c.0)
             .collect::<Vec<usize>>();
         a.push(usize::MAX);

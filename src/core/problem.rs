@@ -1,3 +1,8 @@
+//! The problem: the variables, clauses and distributions of the input, and what does not
+//! change during the search. What the search changes (values, active clauses, remaining mass,
+//! reversible sets) is in `crate::search_state::SearchState`. The order of the literals inside a
+//! clause and the watcher lists are still updated by the propagation.
+
 use super::clause::*;
 use super::distribution::*;
 use super::index::*;
@@ -5,7 +10,6 @@ use super::literal::*;
 use super::variable::*;
 use crate::common::rational_to_f64;
 use malachite::rational::Rational;
-use search_trail::*;
 
 use rustc_hash::FxHashMap;
 
@@ -22,15 +26,33 @@ pub struct Problem {
     watchers: Vec<Vec<ClauseIndex>>,
     /// Number of clauses in the problem
     number_clauses_problem: usize,
+    /// Used by `add_clause` to link each existing clause at most once as a child (first) and as a
+    /// parent (second) of the new clause: holds the index of the last new clause it was linked to,
+    /// plus one.
+    link_marks: Vec<(usize, usize)>,
+}
+
+/// Moves the elements of `v` for which `keep` holds (given their index) to the front, in their
+/// order, and drops the others.
+pub(crate) fn compact<T>(v: &mut Vec<T>, keep: impl Fn(usize) -> bool) {
+    let mut new_index = 0;
+    for i in 0..v.len() {
+        if keep(i) {
+            v.swap(i, new_index);
+            new_index += 1;
+        }
+    }
+    v.truncate(new_index);
+    v.shrink_to_fit();
 }
 
 impl Problem {
     // --- PROBLEM CREATION --- //
 
     /// Creates a new empty implication problem
-    pub fn new(state: &mut StateManager, n_var: usize, n_clause: usize) -> Self {
+    pub fn new(n_var: usize, n_clause: usize) -> Self {
         let variables = (0..n_var)
-            .map(|i| Variable::new(i, None, None, None, state))
+            .map(|i| Variable::new(i, None, None, None))
             .collect();
         let watchers = (0..n_var).map(|_| vec![]).collect();
         Self {
@@ -39,6 +61,7 @@ impl Problem {
             watchers,
             distributions: vec![],
             number_clauses_problem: n_clause,
+            link_marks: vec![],
         }
     }
 
@@ -57,7 +80,6 @@ impl Problem {
     pub fn add_distributions(
         &mut self,
         distributions: &[Vec<Rational>],
-        state: &mut StateManager,
     ) -> FxHashMap<usize, usize> {
         let mut mapping: FxHashMap<usize, usize> = FxHashMap::default();
         let mut current_start = 0;
@@ -68,7 +90,6 @@ impl Problem {
                 VariableIndex(current_start),
                 weights.len(),
                 total_mass,
-                state,
             );
             let distribution_id = DistributionIndex(self.distributions.len());
             self.distributions.push(distribution);
@@ -94,7 +115,7 @@ impl Problem {
         mapping
     }
 
-    pub fn add_clause(&mut self, literals: Vec<Literal>, state: &mut StateManager) -> ClauseIndex {
+    pub fn add_clause(&mut self, literals: Vec<Literal>) -> ClauseIndex {
         let cid = ClauseIndex(self.clauses.len());
         for variable in literals.iter().take(2).map(|l| l.to_variable()) {
             self.watchers[variable.0].push(cid);
@@ -105,41 +126,58 @@ impl Problem {
             .copied()
             .filter(|l| !l.is_positive() && !self[l.to_variable()].is_probabilitic())
             .count();
-        let mut clause = Clause::new(cid.0, literals, number_deterministic_in_body, state);
+        let has_probabilistic_head = literals
+            .iter()
+            .any(|l| l.is_positive() && self[l.to_variable()].is_probabilitic());
+        let mut clause = Clause::new(
+            cid.0,
+            literals,
+            number_deterministic_in_body,
+            has_probabilistic_head,
+        );
         for literal in clause.iter().collect::<Vec<Literal>>() {
             let variable = literal.to_variable();
             if literal.is_positive() {
-                self[variable].add_clause_positive_occurence(cid, state);
-                if self[variable].is_probabilitic() {
-                    clause.set_head_f_reachable(state);
-                }
+                self[variable].add_clause_positive_occurence(cid);
             } else {
-                self[variable].add_clause_negative_occurence(cid, state);
+                self[variable].add_clause_negative_occurence(cid);
             }
             if let Some(distribution) = self[literal.to_variable()].distribution() {
-                self[distribution].add_clause(cid, state);
+                self[distribution].add_clause(cid);
             }
         }
         // Link the clause to the others for the {f,t}-reachability propagation.
+        self.link_marks.resize(cid.0, (0, 0));
+        let mark = cid.0 + 1;
         for literal in clause.iter().collect::<Vec<Literal>>() {
             let variable = literal.to_variable();
             if literal.is_positive() {
                 for child in self[variable]
-                    .iter_clauses_negative_occurence(state)
+                    .clauses_negative()
+                    .iter()
+                    .copied()
                     .filter(|c| c.0 != self.clauses.len())
                     .collect::<Vec<ClauseIndex>>()
                 {
-                    clause.add_child(child, state);
-                    self[child].add_parent(cid, state);
+                    if self.link_marks[child.0].0 != mark {
+                        self.link_marks[child.0].0 = mark;
+                        clause.add_child(child);
+                    }
+                    self[child].link_new_parent(cid);
                 }
             } else {
                 for parent in self[variable]
-                    .iter_clauses_positive_occurence(state)
+                    .clauses_positive()
+                    .iter()
+                    .copied()
                     .filter(|c| c.0 != self.clauses.len())
                     .collect::<Vec<ClauseIndex>>()
                 {
-                    clause.add_parent(parent, state);
-                    self[parent].add_child(cid, state);
+                    if self.link_marks[parent.0].1 != mark {
+                        self.link_marks[parent.0].1 = mark;
+                        clause.add_parent(parent);
+                    }
+                    self[parent].link_new_child(cid);
                 }
             }
         }
@@ -147,81 +185,82 @@ impl Problem {
         cid
     }
 
-    /// Clears unnecessary space for the problem. After pre-processing, some variables, clauses or
-    /// distributions might not be used anymore, we can remove them from the representation.
-    pub fn clear_after_preprocess(&mut self, state: &mut StateManager) {
-        // First, we delete the clauses
-        let mut clauses_map: FxHashMap<ClauseIndex, ClauseIndex> = FxHashMap::default();
-        let mut new_clause_index = 0;
-        for (i, clause) in self.clauses_iter().enumerate() {
-            if self[clause].is_active(state) {
-                clauses_map.insert(clause, ClauseIndex(new_clause_index));
-                self.clauses.swap(i, new_clause_index);
-                new_clause_index += 1;
-            }
+    /// Releases the memory reserved while the problem was built. Call it once every clause is
+    /// added.
+    pub fn shrink_to_fit(&mut self) {
+        for variable in self.variables.iter_mut() {
+            variable.shrink_to_fit();
         }
-        self.clauses.truncate(new_clause_index);
-        self.clauses.shrink_to_fit();
+        for clause in self.clauses.iter_mut() {
+            clause.shrink_to_fit();
+        }
+        for distribution in self.distributions.iter_mut() {
+            distribution.shrink_to_fit();
+        }
+        self.link_marks = vec![];
+    }
 
+    // --- COMPACTION AFTER PREPROCESSING --- //
+    // These are the steps of `SearchState::clear_after_preprocess`, which decides what is kept.
+
+    /// Keeps the clauses in the map, in their order. Returns false if no clause is left.
+    pub(crate) fn compact_clauses(
+        &mut self,
+        clauses_map: &FxHashMap<ClauseIndex, ClauseIndex>,
+    ) -> bool {
+        compact(&mut self.clauses, |i| {
+            clauses_map.contains_key(&ClauseIndex(i))
+        });
         if self.clauses.is_empty() {
-            return;
+            return false;
         }
-
         self.number_clauses_problem = self.clauses.len();
-
-        for clause in self.clauses_iter() {
-            self[clause].clear(&clauses_map, state);
+        for clause in self.clauses.iter_mut() {
+            clause.rename_clauses(clauses_map);
         }
+        true
+    }
 
-        let mut distributions_map: FxHashMap<DistributionIndex, DistributionIndex> =
-            FxHashMap::default();
-        let mut new_distribution_index = 0;
-        for (i, distribution) in self.distributions_iter().enumerate() {
-            if self[distribution].is_constrained(state) {
-                let new_size = self[distribution]
-                    .iter_variables()
-                    .filter(|v| !self[*v].is_fixed(state))
-                    .count();
-                self[distribution].set_domain_size(new_size);
-                distributions_map.insert(distribution, DistributionIndex(new_distribution_index));
-                self.distributions.swap(i, new_distribution_index);
-                new_distribution_index += 1;
-            }
-        }
-        self.distributions.truncate(new_distribution_index);
-        self.distributions.shrink_to_fit();
+    /// Keeps the distributions in the map, in their order.
+    pub(crate) fn compact_distributions(
+        &mut self,
+        distributions_map: &FxHashMap<DistributionIndex, DistributionIndex>,
+    ) {
+        compact(&mut self.distributions, |i| {
+            distributions_map.contains_key(&DistributionIndex(i))
+        });
+    }
 
-        let mut variables_map: FxHashMap<VariableIndex, VariableIndex> = FxHashMap::default();
-        let mut new_variable_index = 0;
-        for (i, variable) in self.variables_iter().enumerate() {
-            self.watchers[i].clear();
-            let number_remaining_clauses = self[variable].clear_clauses(&clauses_map, state);
-            let is_unconstrained = if self[variable].is_probabilitic() {
-                let distribution = self[variable].distribution().unwrap();
-                (number_remaining_clauses == 0 && !distributions_map.contains_key(&distribution))
-                    || self[variable].is_fixed(state)
-            } else {
-                number_remaining_clauses == 0 || self[variable].is_fixed(state)
-            };
-            if is_unconstrained {
+    /// Keeps the variables in the map, in their order, and renames their distribution and
+    /// clauses. The watchers are emptied (see `rebuild_after_compaction`).
+    pub(crate) fn compact_variables(
+        &mut self,
+        variables_map: &FxHashMap<VariableIndex, VariableIndex>,
+        distributions_map: &FxHashMap<DistributionIndex, DistributionIndex>,
+        clauses_map: &FxHashMap<ClauseIndex, ClauseIndex>,
+    ) {
+        for (i, variable) in self.variables.iter_mut().enumerate() {
+            if !variables_map.contains_key(&VariableIndex(i)) {
                 continue;
             }
-            if self[variable].is_probabilitic() {
-                let old_distribution = self[variable].distribution().unwrap();
-                let new_distribution = distributions_map.get(&old_distribution).copied().unwrap();
-                self[variable].set_distribution(new_distribution);
+            if let Some(old_distribution) = variable.distribution() {
+                variable.set_distribution(distributions_map[&old_distribution]);
             }
-            variables_map.insert(variable, VariableIndex(new_variable_index));
-            self.variables.swap(i, new_variable_index);
-            self.watchers.swap(i, new_variable_index);
-            new_variable_index += 1;
+            variable.rename_clauses(clauses_map);
         }
+        compact(&mut self.variables, |i| {
+            variables_map.contains_key(&VariableIndex(i))
+        });
+        self.watchers = (0..self.variables.len()).map(|_| vec![]).collect();
+    }
 
-        self.variables.truncate(new_variable_index);
-        self.variables.shrink_to_fit();
-        self.watchers.truncate(new_variable_index);
-        self.watchers.shrink_to_fit();
-
+    /// After the compaction, recomputes the first variable of each distribution, renames the
+    /// literals of the clauses and rebuilds the watchers.
+    pub(crate) fn rebuild_after_compaction(
+        &mut self,
+        variables_map: &FxHashMap<VariableIndex, VariableIndex>,
+        clauses_map: &FxHashMap<ClauseIndex, ClauseIndex>,
+    ) {
         let mut current_distribution = self.variables[0].distribution().unwrap();
         self[current_distribution].set_start(VariableIndex(0));
         for variable in self.variables_iter() {
@@ -234,30 +273,14 @@ impl Problem {
         }
 
         for clause in self.clauses_iter() {
-            self[clause].clear_literals(&variables_map);
+            self[clause].clear_literals(variables_map);
             for v in self[clause].get_watchers() {
                 self.watchers[v.0].push(clause);
             }
         }
 
-        for distribution in self.distributions_iter() {
-            self[distribution].update_clauses(&clauses_map, state);
-        }
-    }
-
-    // --- problem MODIFICATIONS --- //
-
-    /// Sets a variable to true or false.
-    ///     - If true, Removes the variable from the body of the constrained clauses
-    ///     - If false, and probabilistic, increase the counter of false variable in the distribution
-    /// If the variable is the min or max variable not fixed, update the boundaries accordingly.
-    pub fn set_variable(&mut self, variable: VariableIndex, value: bool, state: &mut StateManager) {
-        self[variable].set_value(value, state);
-
-        // If probabilistic and false, update the counter
-        if !value && self[variable].is_probabilitic() {
-            let distribution = self[variable].distribution().unwrap();
-            self[distribution].remove_probability_mass(self[variable].weight().unwrap(), state);
+        for distribution in self.distributions.iter_mut() {
+            distribution.rename_clauses(clauses_map);
         }
     }
 
@@ -279,31 +302,7 @@ impl Problem {
         self.watchers[variable.0].push(clause);
     }
 
-    // --- QUERIES --- //
-
-    /// Set a clause as unconstrained
-    pub fn deactivate_clause(&self, clause: ClauseIndex, state: &mut StateManager) {
-        self[clause].deactivate(state);
-    }
-
     // --- GETTERS --- //
-
-    /// If the clause still has unfixed probabilistic variables, returns the distribution of the
-    /// first of them, in the order of the clause's literals. Else, returns None.
-    pub fn constrained_distribution(
-        &self,
-        clause: ClauseIndex,
-        state: &StateManager,
-    ) -> Option<DistributionIndex> {
-        self[clause]
-            .iter()
-            .filter(|l| {
-                let v = l.to_variable();
-                !self[v].is_fixed(state) && self[v].is_probabilitic()
-            })
-            .map(|l| self[l.to_variable()].distribution().unwrap())
-            .next()
-    }
 
     /// Returns the number of clause in the problem
     pub fn number_clauses(&self) -> usize {
@@ -387,5 +386,151 @@ impl std::ops::Index<DistributionIndex> for Problem {
 impl std::ops::IndexMut<DistributionIndex> for Problem {
     fn index_mut(&mut self, index: DistributionIndex) -> &mut Self::Output {
         &mut self.distributions[index.0]
+    }
+}
+
+/// Small problems shared by the unit tests of the problem and of the search state.
+#[cfg(test)]
+pub(crate) mod examples {
+    use super::*;
+    use crate::common::rational;
+
+    /// Literal on a variable numbered from 1, as in the input files
+    pub(crate) fn lit(v: isize) -> Literal {
+        Literal::from_variable(VariableIndex(v.unsigned_abs() - 1), v > 0)
+    }
+
+    /// Two distributions, {1: 0.6, 2: 0.4} and {3: 0.7, 4: 0.3}, two deterministic variables 5 and
+    /// 6, and the clauses
+    ///     C0: 5 <- 1
+    ///     C1: 6 <- 5, 3
+    ///     C2: 5 <- 2, 4
+    ///     C3: not 6
+    /// The weights are sorted, so the variables keep the numbers of the input.
+    pub(crate) fn two_paths() -> Problem {
+        let mut problem = Problem::new(6, 4);
+        let mapping = problem.add_distributions(&[
+            vec![rational(0.6), rational(0.4)],
+            vec![rational(0.7), rational(0.3)],
+        ]);
+        assert!(mapping.iter().all(|(old, new)| old == new));
+        for clause in [vec![5, -1], vec![6, -5, -3], vec![5, -2, -4], vec![-6]] {
+            problem.add_clause(clause.into_iter().map(lit).collect());
+        }
+        problem.shrink_to_fit();
+        problem
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::examples::*;
+    use super::*;
+    use crate::common::rational;
+
+    fn clauses(indexes: &[usize]) -> Vec<ClauseIndex> {
+        indexes.iter().copied().map(ClauseIndex).collect()
+    }
+
+    #[test]
+    fn variables_of_a_distribution_are_sorted_by_decreasing_weight() {
+        let mut problem = Problem::new(3, 0);
+        let mapping =
+            problem.add_distributions(&[vec![rational(0.2), rational(0.5), rational(0.3)]]);
+        // Input variable 2 (weight 0.5) comes first, then 3 (0.3), then 1 (0.2).
+        assert_eq!(1, mapping[&2]);
+        assert_eq!(2, mapping[&3]);
+        assert_eq!(3, mapping[&1]);
+        assert_eq!(Some(rational(0.5)), problem[VariableIndex(0)].weight());
+        assert_eq!(Some(1), problem[VariableIndex(0)].index_in_distribution());
+        assert!((problem[DistributionIndex(0)].total_mass() - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_clause_is_watched_by_its_first_two_literals() {
+        let problem = two_paths();
+        let watched = |v: usize| -> Vec<ClauseIndex> {
+            (0..problem.number_watchers(VariableIndex(v)))
+                .map(|i| problem.get_clause_watched(VariableIndex(v), i))
+                .collect()
+        };
+        assert_eq!(clauses(&[0, 1, 2]), watched(4)); // variable 5
+        assert_eq!(clauses(&[1, 3]), watched(5)); // variable 6
+        assert_eq!(clauses(&[0]), watched(0)); // variable 1
+        assert_eq!(clauses(&[]), watched(2)); // variable 3 is the third literal of C1
+    }
+
+    #[test]
+    fn occurrences_and_distribution_clauses_follow_the_clauses() {
+        let problem = two_paths();
+        assert_eq!(
+            &clauses(&[0, 2])[..],
+            problem[VariableIndex(4)].clauses_positive()
+        );
+        assert_eq!(
+            &clauses(&[1])[..],
+            problem[VariableIndex(4)].clauses_negative()
+        );
+        assert_eq!(
+            &clauses(&[3])[..],
+            problem[VariableIndex(5)].clauses_negative()
+        );
+        assert_eq!(
+            &clauses(&[0, 2])[..],
+            problem[DistributionIndex(0)].clauses()
+        );
+        assert_eq!(
+            &clauses(&[1, 2])[..],
+            problem[DistributionIndex(1)].clauses()
+        );
+    }
+
+    #[test]
+    fn a_clause_is_linked_to_the_clauses_that_produce_and_use_its_head() {
+        let problem = two_paths();
+        // C1 uses 5, produced by C0 and C2; C3 uses 6, produced by C1.
+        assert_eq!(&clauses(&[0, 2])[..], problem[ClauseIndex(1)].parents());
+        assert_eq!(&clauses(&[3])[..], problem[ClauseIndex(1)].children());
+        assert_eq!(&clauses(&[1])[..], problem[ClauseIndex(0)].children());
+        assert_eq!(&clauses(&[1])[..], problem[ClauseIndex(2)].children());
+        assert_eq!(&clauses(&[1])[..], problem[ClauseIndex(3)].parents());
+        assert!(problem[ClauseIndex(0)].parents().is_empty());
+    }
+
+    #[test]
+    fn a_repeated_literal_does_not_repeat_the_links() {
+        let mut problem = two_paths();
+        let c = problem.add_clause(vec![lit(6), lit(-5), lit(-5)]);
+        assert_eq!(&clauses(&[0, 2])[..], problem[c].parents());
+        assert_eq!(&[c][..], &problem[ClauseIndex(0)].children()[1..]);
+        assert_eq!(2, problem[ClauseIndex(0)].children().len());
+    }
+
+    #[test]
+    fn the_initial_counters_of_a_clause_come_from_its_literals() {
+        let problem = two_paths();
+        let det: Vec<usize> = problem
+            .clauses_iter()
+            .map(|c| problem[c].initial_number_deterministic_in_body())
+            .collect();
+        assert_eq!(vec![0, 1, 0, 1], det);
+        assert!(
+            problem
+                .clauses_iter()
+                .all(|c| !problem[c].has_probabilistic_head())
+        );
+
+        let mut with_probabilistic_head = two_paths();
+        let c = with_probabilistic_head.add_clause(vec![lit(1), lit(-5)]);
+        assert!(with_probabilistic_head[c].has_probabilistic_head());
+    }
+
+    #[test]
+    fn compact_keeps_the_selected_elements_in_order() {
+        let mut v = vec!['a', 'b', 'c', 'd', 'e'];
+        compact(&mut v, |i| i % 2 == 0);
+        assert_eq!(vec!['a', 'c', 'e'], v);
+        compact(&mut v, |_| false);
+        assert!(v.is_empty());
     }
 }

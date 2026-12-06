@@ -16,8 +16,9 @@ use crate::caching::*;
 use crate::common::rational;
 use crate::core::index::{ClauseIndex, DistributionIndex, VariableIndex};
 use crate::core::problem::Problem;
+use crate::search_state::SearchState;
 use malachite::rational::Rational;
-use search_trail::{ReversibleUsize, StateManager, UsizeManager};
+use search_trail::{ReversibleUsize, UsizeManager};
 
 /// Abstraction used as a typesafe way of retrieving a `Component`
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
@@ -100,7 +101,7 @@ impl Component {
 
 impl ComponentExtractor {
     /// Creates a new component extractor for the implication problem `g`
-    pub fn new(g: &Problem, caching_scheme: CachingScheme, state: &mut StateManager) -> Self {
+    pub fn new(g: &Problem, caching_scheme: CachingScheme, state: &mut SearchState) -> Self {
         let nodes = (0..g.number_clauses()).map(ClauseIndex).collect();
         let clause_positions = (0..g.number_clauses()).collect();
         let distributions = (0..g.number_distributions())
@@ -120,8 +121,8 @@ impl ComponentExtractor {
             clauses: nodes,
             clause_positions,
             components,
-            base: state.manage_usize(0),
-            limit: state.manage_usize(1),
+            base: state.trail_mut().manage_usize(0),
+            limit: state.trail_mut().manage_usize(1),
             seen_var: vec![false; g.number_variables()],
             distributions,
             distribution_positions,
@@ -138,16 +139,15 @@ impl ComponentExtractor {
     ///     3. It has not yet been added to the component
     fn is_node_visitable(
         &self,
-        g: &Problem,
         clause: ClauseIndex,
         comp_start: usize,
         comp_size: &usize,
-        state: &StateManager,
+        state: &SearchState,
     ) -> bool {
         // if the clause has already been visited, then its position in the component must
         // be between [start..(start + size)].
         let clause_pos = self.clause_positions[clause.0];
-        g[clause].is_active(state)
+        state.is_active(clause)
             && !(comp_start <= clause_pos && clause_pos < (comp_start + *comp_size))
     }
 
@@ -176,12 +176,12 @@ impl ComponentExtractor {
         comp_number_distribution: &mut usize,
         hash: &mut u64,
         max_probability: &mut Rational,
-        state: &mut StateManager,
+        state: &SearchState,
     ) {
         while let Some(clause) = self.exploration_stack.pop() {
-            if self.is_node_visitable(g, clause, comp_start, comp_size, state) {
+            if self.is_node_visitable(clause, comp_start, comp_size, state) {
                 *hash ^= g[clause].hash();
-                if g[clause].is_modified(state) {
+                if state.is_modified(clause) {
                     self.clauses_cache.push(clause);
                 }
                 // The clause is swap with the clause at position comp_sart + comp_size
@@ -199,13 +199,13 @@ impl ComponentExtractor {
 
                 // Adds the variable to the hash if they have not yet been seen
                 for variable in g[clause].iter_variables() {
-                    if !g[variable].is_fixed(state) && !self.seen_var[variable.0] {
+                    if !state.is_fixed(variable) && !self.seen_var[variable.0] {
                         self.seen_var[variable.0] = true;
                         *hash ^= g[variable].hash();
                         self.variables_cache.push(variable);
                         if g[variable].is_probabilitic() {
                             let distribution = g[variable].distribution().unwrap();
-                            if g[distribution].is_constrained(state)
+                            if state.is_constrained(distribution)
                                 && self.is_distribution_visitable(
                                     distribution,
                                     comp_distribution_start,
@@ -222,14 +222,14 @@ impl ComponentExtractor {
                                     self.distribution_positions[distribution.0] = new_d_pos;
                                     self.distribution_positions[moved_d.0] = current_d_pos;
                                 }
-                                *max_probability *= rational(g[distribution].remaining(state));
+                                *max_probability *= rational(state.remaining(distribution));
                                 *comp_number_distribution += 1;
                                 for v in g[distribution].iter_variables() {
-                                    if !g[v].is_fixed(state) {
-                                        for c in g[v].iter_clauses_negative_occurence(state) {
+                                    if !state.is_fixed(v) {
+                                        for c in state.negative_occurrences(v) {
                                             self.exploration_stack.push(c);
                                         }
-                                        for c in g[v].iter_clauses_positive_occurence(state) {
+                                        for c in state.positive_occurrences(v) {
                                             self.exploration_stack.push(c);
                                         }
                                     }
@@ -238,10 +238,10 @@ impl ComponentExtractor {
                         }
                     }
                 }
-                for c in g[clause].iter_parents(state) {
+                for c in state.parents(clause) {
                     self.exploration_stack.push(c);
                 }
-                for c in g[clause].iter_children(state) {
+                for c in state.children(clause) {
                     self.exploration_stack.push(c);
                 }
             }
@@ -253,11 +253,11 @@ impl ComponentExtractor {
     /// Returns true iff at least one component has been detected and it contains one distribution
     pub fn detect_components(
         &mut self,
-        g: &mut Problem,
-        state: &mut StateManager,
+        g: &Problem,
+        state: &mut SearchState,
         component: ComponentIndex,
     ) -> bool {
-        let end = state.get_usize(self.limit);
+        let end = state.trail().get_usize(self.limit);
         // If we backtracked, then there are component that are not needed anymore, we truncate
         // them
         self.components.truncate(end);
@@ -265,7 +265,7 @@ impl ComponentExtractor {
         // Reset the set of seen variables. This can be done here and not before each component detection as
         // they do not share variables
         self.seen_var.fill(false);
-        state.set_usize(self.base, end);
+        state.trail_mut().set_usize(self.base, end);
         let super_comp = &self.components[component.0];
         let mut start = super_comp.start;
         let mut distribution_start = super_comp.distribution_start;
@@ -274,7 +274,7 @@ impl ComponentExtractor {
         // a component from it
         while start < end {
             let clause = self.clauses[start];
-            if g[clause].is_active(state) {
+            if state.is_active(clause) {
                 // If the clause is active, then we start a new component from it
                 let mut size = 0;
                 let mut hash: u64 = 0;
@@ -319,7 +319,9 @@ impl ComponentExtractor {
                 start += 1;
             }
         }
-        state.set_usize(self.limit, self.components.len());
+        state
+            .trail_mut()
+            .set_usize(self.limit, self.components.len());
         self.number_components(state) > 0
     }
 
@@ -327,9 +329,9 @@ impl ComponentExtractor {
     /// Note that this code is safe with the recursive nature of the solver. Since the components are
     /// added in the vector at the end, we never overwrite the components information by subsequent calls.
     /// It is only overwrite when backtracking in the search tree.
-    pub fn components_iter(&self, state: &StateManager) -> ComponentIterator {
-        let start = state.get_usize(self.base);
-        let limit = state.get_usize(self.limit);
+    pub fn components_iter(&self, state: &SearchState) -> ComponentIterator {
+        let start = state.trail().get_usize(self.base);
+        let limit = state.trail().get_usize(self.limit);
         ComponentIterator { limit, next: start }
     }
 
@@ -344,8 +346,8 @@ impl ComponentExtractor {
     }
 
     /// Returns the number of components
-    pub fn number_components(&self, state: &StateManager) -> usize {
-        state.get_usize(self.limit) - state.get_usize(self.base)
+    pub fn number_components(&self, state: &SearchState) -> usize {
+        state.trail().get_usize(self.limit) - state.trail().get_usize(self.base)
     }
 
     pub fn get_comp_hash(&self, component: ComponentIndex) -> u64 {
