@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Performance reference: time, search size and memory on a few instances.
 
-    scripts/perf.py run     <binary> <out.json> [--repeat N] [--instructions]
+    scripts/perf.py run     <solve example> <out.json> [--repeat N] [--instructions]
     scripts/perf.py compare <before.json> <after.json>
 
 `run` solves each instance of `INSTANCES` N times (default 5) and records the median wall-clock
@@ -12,6 +12,9 @@ wall-clock time varies by 20% or more from run to run; the instruction count doe
 the number to compare there. `compare` prints the change between two runs and fails if a
 probability changed. Node counts may change on purpose (for example when the propagation order
 changes); the probabilities may not. Only compare runs made on the same machine.
+
+The binary is the `solve` example (`cargo build --release --example solve`, then
+`target/release/examples/solve`); the statistics are read from the `search` event of its data log.
 """
 import json
 import os
@@ -19,6 +22,7 @@ import re
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -28,33 +32,33 @@ INSTANCES = {
     "hungary_58_61": ["tests/perf/Hungary.graph", "--query", "58 61"],
     "serbia_58_61": ["tests/perf/Serbia.graph", "--query", "58 61"],
 }
-STATS = re.compile(
-    r"lower bound ([0-9.eE+-]+) \| upper bound ([0-9.eE+-]+) \|.*?OR nodes (\d+) \| AND nodes (\d+)"
-    r".*?Peak memory usage ([0-9.eE+-]+) Mb"
-)
 TIME_LIMIT = 5  # percent, slowdown above which `compare` flags an instance
 VALUE_TOLERANCE = 1e-9
 
 
 def run_once(binary, args):
-    command = [binary, "-i", os.path.join(ROOT, args[0]), *args[1:], "--statistics"]
-    start = time.perf_counter()
-    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    _, status, usage = os.wait4(process.pid, 0)
-    elapsed = time.perf_counter() - start
-    out = process.stdout.read()
-    process.stdout.close()
-    process.stderr.close()
-    match = STATS.search(out)
-    if status != 0 or not match:
+    with tempfile.TemporaryDirectory() as tmp:
+        log = os.path.join(tmp, "log.jsonl")
+        command = [binary, "-i", os.path.join(ROOT, args[0]), *args[1:], "--data-log", log]
+        start = time.perf_counter()
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        _, status, usage = os.wait4(process.pid, 0)
+        elapsed = time.perf_counter() - start
+        out = process.stdout.read() + process.stderr.read()
+        process.stdout.close()
+        process.stderr.close()
+        with open(log) as f:
+            events = [json.loads(line) for line in f if line.strip()]
+    search = [e for e in events if e["event"] == "search"]
+    if status != 0 or not search:
         raise SystemExit(f"{' '.join(command)} failed (status {status})\n{out}")
-    lb, ub, or_nodes, and_nodes, peak = match.groups()
+    e = search[-1]
     return elapsed, {
-        "lb": float(lb),
-        "ub": float(ub),
-        "or_nodes": int(or_nodes),
-        "and_nodes": int(and_nodes),
-        "peak_alloc_mb": float(peak),
+        "lb": e["lower_bound"],
+        "ub": e["upper_bound"],
+        "or_nodes": e["or_nodes"],
+        "and_nodes": e["and_nodes"],
+        "peak_alloc_mb": e["peak_memory_mb"],
         "max_rss_mb": usage.ru_maxrss / 1024,  # kilobytes on Linux
     }
 

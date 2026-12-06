@@ -1,33 +1,35 @@
 #![allow(non_snake_case)]
-use schlandals::args::Args;
-use schlandals::*;
-
-use std::path::PathBuf;
+use schlandals::search::{self, SearchConfig};
+use std::sync::Arc;
 
 use paste::paste;
 
+/// The estimate of the probability of `tests/instances/{dir}/{name}.cnf`, found by search or by
+/// compilation
+fn solve(dir: &str, name: &str, compile: bool) -> f64 {
+    let path = format!("tests/instances/{dir}/{name}.cnf");
+    let problem = Arc::new(schlandals::read_problem(&path, None).unwrap());
+    let config = SearchConfig::default().with_compilation(compile);
+    search::solve(&problem, &config).unwrap().estimate()
+}
+
 macro_rules! test_input_with_branching {
     ($dir:ident, $name:ident, $value:expr, $b:ident) => {
-        paste!{
+        paste! {
             #[test]
             fn [<search_ $b _ $name>]() {
-                let mut args = Args::default();
-                args.set_input(PathBuf::from(format!("tests/instances/{}/{}.cnf", stringify!($dir), stringify!($name))));
-                let sol = solve(args);
+                let sol = solve(stringify!($dir), stringify!($name), false);
                 assert!(($value - sol).abs() < 0.000001);
             }
 
             #[test]
             fn [<compile_ $b _ $name>]() {
-                let mut args = Args::default();
-                args.set_input(PathBuf::from(format!("tests/instances/{}/{}.cnf", stringify!($dir), stringify!($name))));
-                args.set_compile(true);
-                let sol = solve(args);
+                let sol = solve(stringify!($dir), stringify!($name), true);
                 assert!(($value - sol).abs() < 0.000001);
             }
 
         }
-    }
+    };
 }
 
 macro_rules! integration_tests {

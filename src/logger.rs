@@ -1,7 +1,7 @@
 use crate::common::rational;
+use crate::diagnostics::data_log;
 use malachite::rational::Rational;
 use peak_alloc::PeakAlloc;
-use std::fmt;
 use std::fs::File;
 use std::io::Write;
 use std::path::PathBuf;
@@ -85,9 +85,29 @@ impl<const B: bool> Logger<B> {
         }
     }
 
-    pub fn print(&self) {
+    /// Records the `search` event of the data log (see `crate::diagnostics`) with the statistics
+    /// collected so far, `elapsed` being the time since the start of the run.
+    pub fn log_search(&self, elapsed: std::time::Duration) {
         if B {
-            println!("{}", self);
+            let cache_hit_rate =
+                100f64 - (self.cache_miss as f64 / self.cache_access as f64) * 100.0;
+            let mean_decomposition = if self.number_and_nodes > 1 {
+                (self.total_and_decompositions as f64) / (self.number_and_nodes as f64)
+            } else {
+                1.0
+            };
+            data_log!(
+                "search",
+                lower_bound = self.lower_bound,
+                upper_bound = self.upper_bound,
+                or_nodes = self.number_or_nodes,
+                and_nodes = self.number_and_nodes,
+                cache_hit_rate = cache_hit_rate,
+                mean_decomposition = mean_decomposition,
+                unsat = self.number_unsat,
+                peak_memory_mb = self.peak_memory,
+                elapsed_s = elapsed.as_secs_f64(),
+            );
         }
     }
 
@@ -192,34 +212,6 @@ impl<const B: bool> Logger<B> {
                 output.push_str(&format!("{:.6},", p));
             }
             writeln!(self.outfile_test.as_mut().unwrap(), "{}", output).unwrap();
-        }
-    }
-}
-
-impl<const B: bool> fmt::Display for Logger<B> {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        if B {
-            let cache_hit_percentages =
-                100f64 - (self.cache_miss as f64 / self.cache_access as f64) * 100.0;
-            let avg_decomposition = if self.number_and_nodes > 1 {
-                (self.total_and_decompositions as f64) / (self.number_and_nodes as f64)
-            } else {
-                1.0
-            };
-            writeln!(
-                f,
-                "lower bound {} | upper bound {} | cache_hit {:.3} | OR nodes {} | AND nodes {} | avg decomposition {} | #UNSAT {} | Peak memory usage {} Mb",
-                self.lower_bound,
-                self.upper_bound,
-                cache_hit_percentages,
-                self.number_or_nodes,
-                self.number_and_nodes,
-                avg_decomposition,
-                self.number_unsat,
-                self.peak_memory
-            )
-        } else {
-            write!(f, "")
         }
     }
 }

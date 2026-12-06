@@ -44,7 +44,7 @@ impl PgParser {
 }
 
 impl Parser for PgParser {
-    fn problem_from_file(&self) -> Problem {
+    fn problem_from_file(&self) -> crate::error::Result<Problem> {
         let file = File::open(&self.input).unwrap();
         let reader = BufReader::new(&file);
         // Loading the content of the file. The file is loaded in a single String in which new line
@@ -115,7 +115,6 @@ impl Parser for PgParser {
         clauses.push(vec![source + parameter_index - 1]);
         clauses.push(vec![-(target + parameter_index - 1)]);
         create_problem(&distributions, &clauses)
-            .unwrap_or_else(|e| panic!("{}: {e}", self.input.display()))
     }
 
     fn clauses_from_file(&self) -> Vec<Vec<isize>> {

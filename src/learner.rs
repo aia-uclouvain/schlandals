@@ -35,6 +35,7 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Abstraction used as a typesafe way of retrieving a `DAC` in the `Learner` structure
@@ -417,8 +418,16 @@ pub fn generate_dacs(
             let propagator = Propagator::new(&mut state);
             let caching_scheme = CachingScheme::new(args.caching());
             let component_extractor = ComponentExtractor::new(&problem, caching_scheme, &mut state);
-            let compiler = generic_solver(problem, state, component_extractor, propagator, args);
-            let parameters = SolverParameters::new(args);
+            let compiler = generic_solver(
+                Arc::new(problem),
+                state,
+                component_extractor,
+                propagator,
+                args.branching(),
+                args.compile(),
+                args.statistics(),
+            );
+            let parameters = SolverParameters::from_args(args);
             match compiler {
                 GenericSolver::Compiler(mut s) => s.compile(&parameters),
                 GenericSolver::LogCompiler(mut s) => s.compile(&parameters),

@@ -316,7 +316,6 @@ impl std::ops::Index<DistributionIndex> for Problem {
 #[cfg(test)]
 pub(crate) mod examples {
     use super::*;
-    use crate::common::rational;
     use crate::modelling::builder::ProblemBuilder;
 
     /// Literal on a variable numbered from 1, as in the input files
@@ -338,12 +337,8 @@ pub(crate) mod examples {
     /// `two_paths` with more clauses after C3
     pub(crate) fn two_paths_with(more: &[Vec<isize>]) -> Problem {
         let mut builder = ProblemBuilder::new();
-        builder
-            .add_distribution(vec![rational(0.6), rational(0.4)])
-            .unwrap();
-        builder
-            .add_distribution(vec![rational(0.7), rational(0.3)])
-            .unwrap();
+        builder.add_distribution(vec![0.6, 0.4]).unwrap();
+        builder.add_distribution(vec![0.7, 0.3]).unwrap();
         let clauses = [vec![5, -1], vec![6, -5, -3], vec![5, -2, -4], vec![-6]];
         for clause in clauses.iter().chain(more) {
             builder.add_clause(clause.clone()).unwrap();

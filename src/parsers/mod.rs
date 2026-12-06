@@ -2,7 +2,7 @@ pub mod cnf;
 pub mod pg;
 pub mod uai;
 
-use crate::modelling::builder::{ModelError, ProblemBuilder};
+use crate::modelling::builder::ProblemBuilder;
 use crate::modelling::problem::Problem;
 use malachite::rational::Rational;
 use std::ffi::OsString;
@@ -15,7 +15,7 @@ use pg::*;
 use uai::*;
 
 pub trait Parser {
-    fn problem_from_file(&self) -> Problem;
+    fn problem_from_file(&self) -> crate::error::Result<Problem>;
     fn distributions_from_file(&self) -> Vec<Vec<Rational>>;
     fn clauses_from_file(&self) -> Vec<Vec<isize>>;
 }
@@ -66,15 +66,31 @@ pub fn evidence_from_os_string(evidence: &OsString) -> String {
     }
 }
 
+/// Reads the problem in `path`. The format is recognised from the first line: DIMACS for
+/// `p cnf`, UAI for `BAYES` and a probabilistic graph for `DIRECTED` or `UNDIRECTED`. `query` is the
+/// evidence of a DIMACS or UAI file, or the source and target of a probabilistic graph; it is
+/// either the query itself or the path of a file holding it.
+///
+/// # Errors
+///
+/// [`Error::Io`](crate::error::Error::Io) if the file cannot be opened, and
+/// [`Error::InvalidProblem`](crate::error::Error::InvalidProblem) if the problem it describes is not one
+/// the solver can handle. A malformed file panics for now.
+pub fn read_problem(path: impl AsRef<Path>, query: Option<&str>) -> crate::error::Result<Problem> {
+    let path = path.as_ref();
+    File::open(path).map_err(|e| crate::error::Error::io("read the problem", path, e))?;
+    parser_from_input(path.to_path_buf(), query.map(OsString::from)).problem_from_file()
+}
+
 /// Builds the problem with the given distributions and clauses (see
 /// `crate::modelling::builder::ProblemBuilder` for the encoding).
 pub fn create_problem(
     distributions: &[Vec<Rational>],
     clauses: &[Vec<isize>],
-) -> Result<Problem, ModelError> {
+) -> crate::error::Result<Problem> {
     let mut builder = ProblemBuilder::new();
     for distribution in distributions.iter() {
-        builder.add_distribution(distribution.clone())?;
+        builder.add_distribution_rational(distribution.clone())?;
     }
     for clause in clauses.iter() {
         builder.add_clause(clause.clone())?;

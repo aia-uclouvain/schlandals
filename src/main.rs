@@ -6,6 +6,10 @@ fn main() {
     if args.learning() {
         schlandals::learn(args);
     } else {
-        schlandals::solve(args);
+        eprintln!(
+            "solving moved to the library (schlandals::search::solve); \
+             for the command line, use `cargo run --release --example solve -- --help`"
+        );
+        std::process::exit(2);
     }
 }

@@ -340,10 +340,6 @@ impl Propagator {
         }
     }
 
-    pub fn iter_propagated_assignments(&self) -> impl Iterator<Item = Literal> + '_ {
-        self.assignments.iter().copied()
-    }
-
     /// Starts again on a new search state (after preprocessing reduced the problem), for a
     /// problem with the given number of clauses.
     pub fn reset(&mut self, state: &mut SearchState, number_clauses: usize) {

@@ -4,10 +4,31 @@
 //! are the variables 1, 2, ... in order (a distribution with three values after one with two uses
 //! variables 3, 4 and 5); the clauses are Horn clauses over these variables and the deterministic
 //! ones, written as signed variable numbers. Each `add_*` call checks what the solver assumes about
-//! one distribution or clause and returns a `ModelError` naming it, so that `build` cannot fail.
+//! one distribution or clause and returns an [`Error::InvalidProblem`]
+//! naming it (distributions and clauses are numbered from 0 in the order in which they were
+//! added), so that `build` cannot fail.
 //!
-//! The weights of a distribution may have any non-negative total: the solver works with the mass
-//! of each distribution, so non-probabilistic weights are accepted.
+//! The weights of a distribution may have any non-negative, finite total: the solver works with the
+//! mass of each distribution, so non-probabilistic weights are accepted. They are converted
+//! exactly to rationals.
+//!
+//! # Example
+//!
+//! ```
+//! use schlandals::modelling::ProblemBuilder;
+//!
+//! // Two distributions (variables 1-2 and 3-4), a deterministic variable 5, the clauses
+//! // 5 <- 1, 3 and 5 <- 2, 4, and the query "5 is false".
+//! let mut builder = ProblemBuilder::new();
+//! builder.add_distribution(vec![0.2, 0.8])?;
+//! builder.add_distribution(vec![0.3, 0.7])?;
+//! builder.add_clause(vec![5, -1, -3])?;
+//! builder.add_clause(vec![5, -2, -4])?;
+//! builder.add_clause(vec![-5])?;
+//! let problem = builder.build();
+//! assert_eq!(5, problem.number_variables());
+//! # Ok::<(), schlandals::Error>(())
+//! ```
 //!
 //! Each variable and clause gets a pseudo-random 64-bit value used to hash the components for the
 //! cache. They are drawn from a fixed generator (splitmix64) seeded by the builder, so two builds
@@ -17,51 +38,9 @@ use super::hashing::HashGenerator;
 use super::index::VariableIndex;
 use super::literal::Literal;
 use super::problem::Problem;
-use crate::common::rational_to_f64;
+use crate::common::{rational, rational_to_f64};
+use crate::error::{Error, Result};
 use malachite::rational::Rational;
-
-/// An input that the solver cannot handle. Distributions and clauses are numbered from 0 in the
-/// order in which they were added.
-#[derive(Debug, Clone, PartialEq)]
-pub enum ModelError {
-    /// A distribution without values
-    EmptyDistribution { distribution: usize },
-    /// A distribution with a negative weight
-    NegativeWeight { distribution: usize, weight: f64 },
-    /// A clause without literals
-    EmptyClause { clause: usize },
-    /// A clause with the literal 0, which names no variable
-    ZeroLiteral { clause: usize },
-    /// A clause with more than one positive literal, which is not a Horn clause
-    NotHorn { clause: usize },
-}
-
-impl std::fmt::Display for ModelError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ModelError::EmptyDistribution { distribution } => {
-                write!(f, "distribution {distribution} has no value")
-            }
-            ModelError::NegativeWeight {
-                distribution,
-                weight,
-            } => write!(
-                f,
-                "distribution {distribution} has a negative weight ({weight})"
-            ),
-            ModelError::EmptyClause { clause } => write!(f, "clause {clause} has no literal"),
-            ModelError::ZeroLiteral { clause } => {
-                write!(f, "clause {clause} contains 0, which is not a variable")
-            }
-            ModelError::NotHorn { clause } => write!(
-                f,
-                "clause {clause} has more than one positive literal (only Horn clauses are supported)"
-            ),
-        }
-    }
-}
-
-impl std::error::Error for ModelError {}
 
 /// The seed used when none is given
 pub const DEFAULT_SEED: u64 = 0x5c41_a4da_15ba_d5ee;
@@ -81,6 +60,7 @@ impl Default for ProblemBuilder {
 }
 
 impl ProblemBuilder {
+    /// A builder without distribution or clause, with the default seed
     pub fn new() -> Self {
         Self {
             distributions: vec![],
@@ -97,32 +77,60 @@ impl ProblemBuilder {
 
     /// Adds a distribution with the given weights. Its values are the next variables, after the
     /// values of the distributions already added.
-    pub fn add_distribution(&mut self, weights: Vec<Rational>) -> Result<(), ModelError> {
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidProblem`] if there is no weight, or if a weight is negative or not finite.
+    pub fn add_distribution(&mut self, weights: Vec<f64>) -> Result<()> {
+        let distribution = self.distributions.len();
+        if let Some(w) = weights.iter().find(|w| !w.is_finite()) {
+            return Err(Error::invalid_problem(format!(
+                "distribution {distribution} has a weight that is not finite ({w})"
+            )));
+        }
+        self.add_distribution_rational(weights.into_iter().map(rational).collect())
+    }
+
+    /// Adds a distribution with the given weights, as rationals (the parsers read them so).
+    pub(crate) fn add_distribution_rational(&mut self, weights: Vec<Rational>) -> Result<()> {
         let distribution = self.distributions.len();
         if weights.is_empty() {
-            return Err(ModelError::EmptyDistribution { distribution });
+            return Err(Error::invalid_problem(format!(
+                "distribution {distribution} has no value"
+            )));
         }
         if let Some(w) = weights.iter().find(|w| **w < 0) {
-            return Err(ModelError::NegativeWeight {
-                distribution,
-                weight: rational_to_f64(w),
-            });
+            return Err(Error::invalid_problem(format!(
+                "distribution {distribution} has a negative weight ({})",
+                rational_to_f64(w)
+            )));
         }
         self.distributions.push(weights);
         Ok(())
     }
 
     /// Adds a clause, given as signed variable numbers (variables are numbered from 1)
-    pub fn add_clause(&mut self, literals: Vec<isize>) -> Result<(), ModelError> {
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidProblem`] if the clause is empty, contains 0, or has more than one
+    /// positive literal (it is not a Horn clause).
+    pub fn add_clause(&mut self, literals: Vec<isize>) -> Result<()> {
         let clause = self.clauses.len();
         if literals.is_empty() {
-            return Err(ModelError::EmptyClause { clause });
+            return Err(Error::invalid_problem(format!(
+                "clause {clause} has no literal"
+            )));
         }
         if literals.contains(&0) {
-            return Err(ModelError::ZeroLiteral { clause });
+            return Err(Error::invalid_problem(format!(
+                "clause {clause} contains 0, which is not a variable"
+            )));
         }
         if literals.iter().filter(|l| **l > 0).count() > 1 {
-            return Err(ModelError::NotHorn { clause });
+            return Err(Error::invalid_problem(format!(
+                "clause {clause} has more than one positive literal (only Horn clauses are supported)"
+            )));
         }
         self.clauses.push(literals);
         Ok(())
@@ -163,57 +171,79 @@ impl ProblemBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::common::rational;
     use crate::modelling::index::DistributionIndex;
 
-    fn weights(w: &[f64]) -> Vec<Rational> {
-        w.iter().map(|x| rational(*x)).collect()
+    fn weights(w: &[f64]) -> Vec<f64> {
+        w.to_vec()
+    }
+
+    /// The message of an `InvalidProblem` error, or "ok"
+    fn outcome(result: Result<()>) -> String {
+        match result {
+            Ok(()) => "ok".to_string(),
+            Err(Error::InvalidProblem(message)) => message,
+            Err(e) => panic!("unexpected error {e}"),
+        }
     }
 
     #[test]
-    fn distributions_without_value_or_with_negative_weights_are_rejected() {
+    fn distributions_without_value_or_with_invalid_weights_are_rejected() {
         let mut builder = ProblemBuilder::new();
-        assert_eq!(Ok(()), builder.add_distribution(weights(&[0.5, 0.5])));
         assert_eq!(
-            Err(ModelError::EmptyDistribution { distribution: 1 }),
-            builder.add_distribution(vec![])
+            "ok",
+            outcome(builder.add_distribution(weights(&[0.5, 0.5])))
         );
         assert_eq!(
-            Err(ModelError::NegativeWeight {
-                distribution: 1,
-                weight: -0.5
-            }),
-            builder.add_distribution(weights(&[1.5, -0.5]))
+            "distribution 1 has no value",
+            outcome(builder.add_distribution(vec![]))
+        );
+        assert_eq!(
+            "distribution 1 has a negative weight (-0.5)",
+            outcome(builder.add_distribution(weights(&[1.5, -0.5])))
+        );
+        assert_eq!(
+            "distribution 1 has a weight that is not finite (NaN)",
+            outcome(builder.add_distribution(weights(&[f64::NAN, 0.5])))
+        );
+        assert_eq!(
+            "distribution 1 has a weight that is not finite (inf)",
+            outcome(builder.add_distribution(weights(&[f64::INFINITY])))
         );
         // Any non-negative total is accepted.
-        assert_eq!(Ok(()), builder.add_distribution(weights(&[2.0, 0.0])));
+        assert_eq!(
+            "ok",
+            outcome(builder.add_distribution(weights(&[2.0, 0.0])))
+        );
     }
 
     #[test]
     fn empty_clauses_zero_literals_and_non_horn_clauses_are_rejected() {
         let mut builder = ProblemBuilder::new();
-        assert_eq!(Ok(()), builder.add_clause(vec![3, -1, -2]));
-        assert_eq!(Ok(()), builder.add_clause(vec![-1, -2]));
+        assert_eq!("ok", outcome(builder.add_clause(vec![3, -1, -2])));
+        assert_eq!("ok", outcome(builder.add_clause(vec![-1, -2])));
         assert_eq!(
-            Err(ModelError::EmptyClause { clause: 2 }),
-            builder.add_clause(vec![])
+            "clause 2 has no literal",
+            outcome(builder.add_clause(vec![]))
         );
         assert_eq!(
-            Err(ModelError::ZeroLiteral { clause: 2 }),
-            builder.add_clause(vec![3, 0])
+            "clause 2 contains 0, which is not a variable",
+            outcome(builder.add_clause(vec![3, 0]))
         );
         assert_eq!(
-            Err(ModelError::NotHorn { clause: 2 }),
-            builder.add_clause(vec![3, 4, -1])
+            "clause 2 has more than one positive literal (only Horn clauses are supported)",
+            outcome(builder.add_clause(vec![3, 4, -1]))
         );
     }
 
     #[test]
-    fn errors_say_which_input_is_wrong() {
-        assert_eq!(
-            "clause 4 has more than one positive literal (only Horn clauses are supported)",
-            ModelError::NotHorn { clause: 4 }.to_string()
-        );
+    fn rational_weights_are_kept_exactly() {
+        let mut builder = ProblemBuilder::new();
+        builder
+            .add_distribution_rational(vec![rational(0.1), rational(0.9)])
+            .unwrap();
+        builder.add_clause(vec![3, -1]).unwrap();
+        let problem = builder.build();
+        assert_eq!(Some(rational(0.9)), problem[VariableIndex(0)].weight());
     }
 
     #[test]

@@ -41,8 +41,8 @@ jobs:
       # Behaviour must not change during the clean-up: same bounds and same number of search nodes.
       - name: Behaviour baseline
         run: |
-          cargo build --release --locked
-          python3 scripts/baseline.py check --nodes target/release/schlandals tests/baseline/behaviour.json
+          cargo build --release --locked --example solve
+          python3 scripts/baseline.py check --nodes target/release/examples/solve tests/baseline/behaviour.json
  
   # Each mutation breaks one mechanism of the solver; the specification tests must fail for it.
   safety-net:

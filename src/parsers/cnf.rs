@@ -46,7 +46,7 @@ impl CnfParser {
 }
 
 impl Parser for CnfParser {
-    fn problem_from_file(&self) -> Problem {
+    fn problem_from_file(&self) -> crate::error::Result<Problem> {
         // First pass to get the distributions
         let distributions = self.distributions_from_file();
         // Second pass to parse the clauses
@@ -86,7 +86,6 @@ impl Parser for CnfParser {
             }
         }
         create_problem(&distributions, &clauses)
-            .unwrap_or_else(|e| panic!("{}: {e}", self.input.display()))
     }
 
     fn clauses_from_file(&self) -> Vec<Vec<isize>> {

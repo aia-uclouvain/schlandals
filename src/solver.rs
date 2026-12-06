@@ -1,6 +1,7 @@
 use crate::search_state::SearchState;
 use rustc_hash::FxHashMap;
 use search_trail::SaveAndRestore;
+use std::sync::Arc;
 
 use crate::ac::ac::{Dac, NodeIndex};
 use crate::args::Args;
@@ -8,6 +9,7 @@ use crate::branching::{BranchingDecision, DLCSVar, Dlcs, MinInDegree, MinOutDegr
 use crate::caching::CacheKey;
 use crate::common::*;
 use crate::components::{ComponentExtractor, ComponentIndex};
+use crate::diagnostics::data_log;
 use crate::logger::Logger;
 use crate::logger::PEAK_ALLOC;
 use crate::modelling::index::{DistributionIndex, VariableIndex};
@@ -39,7 +41,7 @@ type UnconstrainedDistribution = (DistributionIndex, Vec<VariableIndex>);
 /// tensors (useful for automatic differentiation in learning).
 pub struct Solver<const S: bool, const C: bool> {
     /// Implication problem of the (Horn) clauses in the input
-    problem: Problem,
+    problem: Arc<Problem>,
     /// Manages (save/restore) the states (e.g., reversible primitive types)
     state: SearchState,
     /// Extracts the connected components in the problem
@@ -62,7 +64,7 @@ pub struct Solver<const S: bool, const C: bool> {
 
 impl<const S: bool, const C: bool> Solver<S, C> {
     pub fn new(
-        problem: Problem,
+        problem: Arc<Problem>,
         state: SearchState,
         component_extractor: ComponentExtractor,
         branching_heuristic: Box<dyn BranchingDecision>,
@@ -97,10 +99,10 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             .product::<Rational>();
         self.state.save_state();
         if let Some(sol) = self.preprocess(&max, parameters) {
-            self.statistics.print();
+            self.statistics.log_search(parameters.start.elapsed());
             return sol;
         }
-        self.restructure_after_preprocess();
+        self.restructure_after_preprocess(parameters);
 
         if self.problem.number_clauses() == 0 {
             let lb = self.preproc_in.clone().unwrap();
@@ -112,13 +114,21 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             self.statistics.peak_memory(PEAK_ALLOC.peak_usage_as_mb());
             self.statistics.lower_bound(sol.bounds().0);
             self.statistics.upper_bound(sol.bounds().1);
-            self.statistics.print();
+            self.statistics.log_search(parameters.start.elapsed());
             sol
         } else {
             let mut discrepancy = 1;
             let mut complete_sol = None;
             loop {
                 let solution = self.do_discrepancy_iteration(discrepancy, 0.0, parameters);
+                data_log!(
+                    "discrepancy_iteration",
+                    discrepancy = discrepancy,
+                    lower_bound = solution.bounds().0,
+                    upper_bound = solution.bounds().1,
+                    epsilon = solution.epsilon(),
+                    elapsed_s = parameters.start.elapsed().as_secs_f64(),
+                );
                 if solution.epsilon() < 0.01 {
                     discrepancy = usize::MAX;
                 } else {
@@ -127,7 +137,6 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                 if parameters.start.elapsed().as_secs() < parameters.timeout
                     || complete_sol.as_ref().is_none()
                 {
-                    solution.print();
                     complete_sol = Some(solution);
                 }
                 if parameters.start.elapsed().as_secs() >= parameters.timeout
@@ -136,9 +145,12 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                         .unwrap()
                         .has_converged(parameters.epsilon)
                 {
+                    let sol = complete_sol.unwrap();
                     self.statistics.peak_memory(PEAK_ALLOC.peak_usage_as_mb());
-                    self.statistics.print();
-                    return complete_sol.unwrap();
+                    self.statistics.lower_bound(sol.bounds().0);
+                    self.statistics.upper_bound(sol.bounds().1);
+                    self.statistics.log_search(parameters.start.elapsed());
+                    return sol;
                 }
             }
         }
@@ -174,14 +186,19 @@ impl<const S: bool, const C: bool> Solver<S, C> {
 
     /// Replaces the problem by what preprocessing left of it, and starts a new search state on
     /// it. The distributions keep the mass that preprocessing left them.
-    fn restructure_after_preprocess(&mut self) {
+    fn restructure_after_preprocess(&mut self, parameters: &SolverParameters) {
+        let before = (
+            self.problem.number_variables(),
+            self.problem.number_clauses(),
+            self.problem.number_distributions(),
+        );
         let reduction = reduce(&self.problem, &self.state);
         let distribution_max = reduction
             .old_distributions
             .iter()
             .map(|d| rational(self.state.remaining(*d)))
             .collect::<Vec<Rational>>();
-        self.problem = reduction.problem;
+        self.problem = Arc::new(reduction.problem);
         self.state = SearchState::new(&self.problem);
         for (id, distribution) in self.problem.distributions_iter().enumerate() {
             self.state
@@ -202,6 +219,18 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                 self.state.set_head_f_reachable(clause);
             }
         }
+        data_log!(
+            "preprocessing",
+            probability_in = self.preproc_in.as_ref().map(rational_to_f64),
+            probability_out = self.preproc_out.as_ref().map(rational_to_f64),
+            variables_before = before.0,
+            clauses_before = before.1,
+            distributions_before = before.2,
+            variables_after = self.problem.number_variables(),
+            clauses_after = self.problem.number_clauses(),
+            distributions_after = self.problem.number_distributions(),
+            elapsed_s = parameters.start.elapsed().as_secs_f64(),
+        );
     }
 
     pub fn do_discrepancy_iteration(
@@ -411,7 +440,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         let preproc_result = self.preprocess(&max, parameters);
         // Create the DAC and add elements from the preprocessing
         let forced_by_propagation = self.forced_from_propagation();
-        self.restructure_after_preprocess();
+        self.restructure_after_preprocess(parameters);
         if preproc_result.is_some() {
             return Dac::default();
         }
@@ -423,7 +452,10 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         }
         if !parameters.lds {
             let sol = self.do_discrepancy_iteration(usize::MAX, parameters.epsilon, parameters);
-            self.statistics.print();
+            self.statistics.peak_memory(PEAK_ALLOC.peak_usage_as_mb());
+            self.statistics.lower_bound(sol.bounds().0);
+            self.statistics.upper_bound(sol.bounds().1);
+            self.statistics.log_search(parameters.start.elapsed());
             let mut ac = self.build_ac(sol.has_converged(0.0), &forced_by_propagation);
             ac.set_compile_time(start.elapsed().as_secs());
             ac
@@ -442,7 +474,6 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                         .as_mut()
                         .unwrap()
                         .set_compile_time(start.elapsed().as_secs());
-                    //solution.print();
                     complete_sol = Some(solution);
                 }
                 if parameters.start.elapsed().as_secs() >= parameters.timeout
@@ -451,8 +482,11 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                         .unwrap()
                         .has_converged(parameters.epsilon)
                 {
-                    self.statistics.print();
-                    complete_sol.unwrap().print();
+                    let sol = complete_sol.unwrap();
+                    self.statistics.peak_memory(PEAK_ALLOC.peak_usage_as_mb());
+                    self.statistics.lower_bound(sol.bounds().0);
+                    self.statistics.upper_bound(sol.bounds().1);
+                    self.statistics.log_search(parameters.start.elapsed());
                     return complete_ac.unwrap();
                 }
                 discrepancy += 1;
@@ -749,15 +783,38 @@ pub struct SolverParameters {
 }
 
 impl SolverParameters {
-    pub fn new(args: &Args) -> Self {
+    /// The parameters of a run that starts now. `memory_limit` is in megabytes and `timeout` in
+    /// seconds.
+    pub fn new(
+        memory_limit: u64,
+        epsilon: f64,
+        timeout: u64,
+        lds: bool,
+        approx_subproblems: bool,
+    ) -> Self {
         Self {
-            memory_limit: args.memory(),
-            epsilon: args.epsilon(),
-            timeout: args.timeout(),
+            memory_limit,
+            epsilon,
+            timeout,
             start: Instant::now(),
-            lds: args.lds(),
-            approx_subproblems: args.approx_subproblems(),
+            lds,
+            approx_subproblems,
         }
+    }
+
+    /// The time since the run started
+    pub fn elapsed(&self) -> std::time::Duration {
+        self.start.elapsed()
+    }
+
+    pub fn from_args(args: &Args) -> Self {
+        Self::new(
+            args.memory(),
+            args.epsilon(),
+            args.timeout(),
+            args.lds(),
+            args.approx_subproblems(),
+        )
     }
 }
 
@@ -768,28 +825,31 @@ pub enum GenericSolver {
     LogCompiler(Solver<true, true>),
 }
 
+/// The solver for the given heuristic and mode. Statistics are collected only if `statistics`.
 pub fn generic_solver(
-    problem: Problem,
+    problem: Arc<Problem>,
     state: SearchState,
     component_extractor: ComponentExtractor,
     propagator: Propagator,
-    args: &Args,
+    branching: Branching,
+    compile: bool,
+    statistics: bool,
 ) -> GenericSolver {
-    let branching: Box<dyn BranchingDecision> = match args.branching() {
+    let branching: Box<dyn BranchingDecision> = match branching {
         Branching::MinInDegree => Box::<MinInDegree>::default(),
         Branching::MinOutDegree => Box::<MinOutDegree>::default(),
         Branching::DLCS => Box::<Dlcs>::default(),
         Branching::DLCSVar => Box::<DLCSVar>::default(),
     };
-    if !args.compile() && !args.statistics() {
+    if !compile && !statistics {
         let solver =
             Solver::<false, false>::new(problem, state, component_extractor, branching, propagator);
         GenericSolver::Search(solver)
-    } else if !args.compile() && args.statistics() {
+    } else if !compile && statistics {
         let solver =
             Solver::<true, false>::new(problem, state, component_extractor, branching, propagator);
         GenericSolver::LogSearch(solver)
-    } else if args.compile() && !args.statistics() {
+    } else if compile && !statistics {
         let solver =
             Solver::<false, true>::new(problem, state, component_extractor, branching, propagator);
         GenericSolver::Compiler(solver)

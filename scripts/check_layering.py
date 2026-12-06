@@ -18,7 +18,7 @@ import sys
 
 # Lowest layer first. A group may import from itself and from everything above it in this list.
 LAYERS = [
-    ["common", "sparse_set"],
+    ["common", "sparse_set", "error", "diagnostics"],
     ["modelling", "args"],
     ["search_state"],
     ["caching"],
@@ -26,7 +26,7 @@ LAYERS = [
     ["parsers", "propagator", "ac", "logger"],
     ["branching", "preprocess"],
     ["solver"],
-    ["learner"],
+    ["search", "learner"],
     ["run"],
     ["lib", "main"],  # crate root: module declarations and re-exports, and the binary
 ]

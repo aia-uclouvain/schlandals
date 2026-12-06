@@ -18,10 +18,11 @@
 //! satisfiable iff the least model of the definite clauses falsifies at least one literal of
 //! every negative clause.
 
-use schlandals::args::Args;
-use schlandals::{Branching, solve};
+use schlandals::modelling::ProblemBuilder;
+use schlandals::search::{self, Branching, SearchConfig};
 use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
 
 /// Small deterministic generator (xorshift), so the tests need no extra dependency and a failing
 /// instance can be regenerated from its seed.
@@ -199,11 +200,13 @@ impl Instance {
 fn solve_file(instance: &Instance, branching: Branching, compile: bool) -> Option<f64> {
     let mut file = tempfile::NamedTempFile::new().unwrap();
     file.write_all(instance.to_dimacs().as_bytes()).unwrap();
-    let mut args = Args::default();
-    args.set_input(file.path().to_path_buf());
-    args.set_branching(branching);
-    args.set_compile(compile);
-    catch_unwind(AssertUnwindSafe(|| solve(args))).ok()
+    let problem = Arc::new(schlandals::read_problem(file.path(), None).unwrap());
+    let config = SearchConfig::default()
+        .with_branching(branching)
+        .with_compilation(compile);
+    catch_unwind(AssertUnwindSafe(|| search::solve(&problem, &config)))
+        .ok()
+        .map(|solution| solution.unwrap().estimate())
 }
 
 fn assert_exact(instance: &Instance, branching: Branching, compile: bool, context: &str) {
@@ -278,14 +281,22 @@ struct Mode {
 
 /// The bounds found by the solver, or `None` if it panicked.
 fn solve_bounds(instance: &Instance, branching: Branching, mode: Mode) -> Option<(f64, f64)> {
-    let mut args = Args::default();
-    args.set_branching(branching);
-    args.set_epsilon(mode.epsilon);
-    args.set_lds(mode.lds);
-    args.set_approx_subproblems(mode.approx_subproblems);
-    args.set_statistics(true);
+    let config = SearchConfig::default()
+        .with_branching(branching)
+        .with_epsilon(mode.epsilon)
+        .with_lds(mode.lds)
+        .with_approximate_subproblems(mode.approx_subproblems);
     catch_unwind(AssertUnwindSafe(|| {
-        schlandals::pysearch(args, &instance.distributions, &instance.clauses)
+        let mut builder = ProblemBuilder::new();
+        for weights in &instance.distributions {
+            builder.add_distribution(weights.clone()).unwrap();
+        }
+        for clause in &instance.clauses {
+            builder.add_clause(clause.clone()).unwrap();
+        }
+        let problem = Arc::new(builder.build());
+        let solution = search::solve(&problem, &config).unwrap();
+        (solution.lower_bound(), solution.upper_bound())
     }))
     .ok()
 }
