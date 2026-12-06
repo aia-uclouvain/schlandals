@@ -32,11 +32,12 @@ pub struct Clause {
 }
 
 impl Clause {
-    pub fn new(
+    pub(super) fn new(
         id: usize,
         literals: Vec<Literal>,
         number_deterministic_in_body: usize,
         has_probabilistic_head: bool,
+        hash: u64,
     ) -> Self {
         let is_binary = literals.len() == 2;
         Self {
@@ -44,7 +45,7 @@ impl Clause {
             literals,
             children: vec![],
             parents: vec![],
-            hash: rand::random(),
+            hash,
             number_deterministic_in_body,
             has_probabilistic_head,
             is_binary,
@@ -53,28 +54,28 @@ impl Clause {
 
     /// Adds a child to the current clause. The child clause has the head of the current clause
     /// as a negative literals in it. The caller ensures that it is not already a child.
-    pub fn add_child(&mut self, child: ClauseIndex) {
+    pub(super) fn add_child(&mut self, child: ClauseIndex) {
         self.children.push(child);
     }
 
     /// Adds a parent to the current clause. The parent clause has its head as a negative literal
     /// in the current clause. The caller ensures that it is not already a parent.
-    pub fn add_parent(&mut self, parent: ClauseIndex) {
+    pub(super) fn add_parent(&mut self, parent: ClauseIndex) {
         self.parents.push(parent);
     }
 
     /// Adds a child while another clause is being created: the child is that clause, and it is
     /// the only one appended to existing lists at that time.
-    pub fn link_new_child(&mut self, child: ClauseIndex) {
+    pub(super) fn link_new_child(&mut self, child: ClauseIndex) {
         push_if_not_last(&mut self.children, child);
     }
 
     /// Adds a parent while another clause is being created (see `link_new_child`).
-    pub fn link_new_parent(&mut self, parent: ClauseIndex) {
+    pub(super) fn link_new_parent(&mut self, parent: ClauseIndex) {
         push_if_not_last(&mut self.parents, parent);
     }
 
-    pub fn shrink_to_fit(&mut self) {
+    pub(super) fn shrink_to_fit(&mut self) {
         self.children.shrink_to_fit();
         self.parents.shrink_to_fit();
     }
@@ -122,7 +123,7 @@ impl Clause {
     }
 
     /// Renames the parents and children of the clause, dropping the ones not in the map
-    pub fn rename_clauses(&mut self, map: &FxHashMap<ClauseIndex, ClauseIndex>) {
+    pub(super) fn rename_clauses(&mut self, map: &FxHashMap<ClauseIndex, ClauseIndex>) {
         rename_clauses(&mut self.children, map);
         rename_clauses(&mut self.parents, map);
     }
@@ -130,7 +131,7 @@ impl Clause {
     /// Returns this clause in a reduced problem: the literals on removed variables are dropped,
     /// the others renamed (in their order), the links renamed, and the counters recomputed with
     /// `is_probabilistic`, which tells whether a variable of the reduced problem is probabilistic.
-    pub fn reduced(
+    pub(super) fn reduced(
         &self,
         variables_map: &FxHashMap<VariableIndex, VariableIndex>,
         clauses_map: &FxHashMap<ClauseIndex, ClauseIndex>,
@@ -197,12 +198,13 @@ mod tests {
 
     #[test]
     fn a_clause_with_two_literals_is_binary() {
-        let binary = Clause::new(0, vec![lit(1, true), lit(0, false)], 0, false);
+        let binary = Clause::new(0, vec![lit(1, true), lit(0, false)], 0, false, 0);
         let ternary = Clause::new(
             0,
             vec![lit(2, true), lit(0, false), lit(1, false)],
             0,
             false,
+            0,
         );
         assert!(binary.is_binary());
         assert!(!ternary.is_binary());
@@ -216,6 +218,7 @@ mod tests {
             vec![lit(4, true), lit(0, false), lit(2, false), lit(3, false)],
             2,
             false,
+            0,
         );
         c.add_child(ClauseIndex(1));
         c.add_parent(ClauseIndex(2));
@@ -243,7 +246,7 @@ mod tests {
 
     #[test]
     fn links_created_with_a_new_clause_are_not_repeated() {
-        let mut c = Clause::new(0, vec![lit(0, true)], 0, false);
+        let mut c = Clause::new(0, vec![lit(0, true)], 0, false, 0);
         c.link_new_child(ClauseIndex(3));
         c.link_new_child(ClauseIndex(3));
         c.link_new_parent(ClauseIndex(5));

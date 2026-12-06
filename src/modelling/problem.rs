@@ -1,10 +1,13 @@
 //! The problem: the variables, clauses and distributions of the input, and what does not
 //! change during the search. What the search changes (values, active clauses, remaining mass,
-//! reversible sets, watched literals) is in `crate::search_state::SearchState`. The problem is
-//! only modified when it is compacted after preprocessing.
+//! reversible sets, watched literals) is in `crate::search_state::SearchState`.
+//!
+//! A problem is built with `crate::modelling::builder::ProblemBuilder` and does not change afterwards;
+//! preprocessing returns a new, reduced problem (`Problem::reduced`).
 
 use super::clause::*;
 use super::distribution::*;
+use super::hashing::HashGenerator;
 use super::index::*;
 use super::literal::*;
 use super::variable::*;
@@ -34,9 +37,9 @@ impl Problem {
     // --- PROBLEM CREATION --- //
 
     /// Creates a new empty implication problem
-    pub fn new(n_var: usize, n_clause: usize) -> Self {
+    pub(super) fn new(n_var: usize, n_clause: usize, hashes: &mut HashGenerator) -> Self {
         let variables = (0..n_var)
-            .map(|i| Variable::new(i, None, None, None))
+            .map(|i| Variable::new(i, None, None, None, hashes.next()))
             .collect();
         Self {
             variables,
@@ -59,7 +62,7 @@ impl Problem {
     /// Moreover, the variables are stored by decreasing probability. The mapping from the old
     /// variables index (the ones used in the encoding) and the new one (in the vector) is
     /// returned.
-    pub fn add_distributions(
+    pub(super) fn add_distributions(
         &mut self,
         distributions: &[Vec<Rational>],
     ) -> FxHashMap<usize, usize> {
@@ -97,7 +100,11 @@ impl Problem {
         mapping
     }
 
-    pub fn add_clause(&mut self, literals: Vec<Literal>) -> ClauseIndex {
+    pub(super) fn add_clause(
+        &mut self,
+        literals: Vec<Literal>,
+        hashes: &mut HashGenerator,
+    ) -> ClauseIndex {
         let cid = ClauseIndex(self.clauses.len());
 
         let number_deterministic_in_body = literals
@@ -113,16 +120,17 @@ impl Problem {
             literals,
             number_deterministic_in_body,
             has_probabilistic_head,
+            hashes.next(),
         );
         for literal in clause.iter().collect::<Vec<Literal>>() {
             let variable = literal.to_variable();
             if literal.is_positive() {
-                self[variable].add_clause_positive_occurence(cid);
+                self.variables[variable.0].add_clause_positive_occurence(cid);
             } else {
-                self[variable].add_clause_negative_occurence(cid);
+                self.variables[variable.0].add_clause_negative_occurence(cid);
             }
             if let Some(distribution) = self[literal.to_variable()].distribution() {
-                self[distribution].add_clause(cid);
+                self.distributions[distribution.0].add_clause(cid);
             }
         }
         // Link the clause to the others for the {f,t}-reachability propagation.
@@ -142,7 +150,7 @@ impl Problem {
                         self.link_marks[child.0].0 = mark;
                         clause.add_child(child);
                     }
-                    self[child].link_new_parent(cid);
+                    self.clauses[child.0].link_new_parent(cid);
                 }
             } else {
                 for parent in self[variable]
@@ -156,7 +164,7 @@ impl Problem {
                         self.link_marks[parent.0].1 = mark;
                         clause.add_parent(parent);
                     }
-                    self[parent].link_new_child(cid);
+                    self.clauses[parent.0].link_new_child(cid);
                 }
             }
         }
@@ -166,7 +174,7 @@ impl Problem {
 
     /// Releases the memory reserved while the problem was built. Call it once every clause is
     /// added.
-    pub fn shrink_to_fit(&mut self) {
+    pub(super) fn shrink_to_fit(&mut self) {
         for variable in self.variables.iter_mut() {
             variable.shrink_to_fit();
         }
@@ -288,23 +296,11 @@ impl std::ops::Index<VariableIndex> for Problem {
     }
 }
 
-impl std::ops::IndexMut<VariableIndex> for Problem {
-    fn index_mut(&mut self, index: VariableIndex) -> &mut Self::Output {
-        &mut self.variables[index.0]
-    }
-}
-
 impl std::ops::Index<ClauseIndex> for Problem {
     type Output = Clause;
 
     fn index(&self, index: ClauseIndex) -> &Self::Output {
         &self.clauses[index.0]
-    }
-}
-
-impl std::ops::IndexMut<ClauseIndex> for Problem {
-    fn index_mut(&mut self, index: ClauseIndex) -> &mut Self::Output {
-        &mut self.clauses[index.0]
     }
 }
 
@@ -316,17 +312,12 @@ impl std::ops::Index<DistributionIndex> for Problem {
     }
 }
 
-impl std::ops::IndexMut<DistributionIndex> for Problem {
-    fn index_mut(&mut self, index: DistributionIndex) -> &mut Self::Output {
-        &mut self.distributions[index.0]
-    }
-}
-
 /// Small problems shared by the unit tests of the problem and of the search state.
 #[cfg(test)]
 pub(crate) mod examples {
     use super::*;
     use crate::common::rational;
+    use crate::modelling::builder::ProblemBuilder;
 
     /// Literal on a variable numbered from 1, as in the input files
     pub(crate) fn lit(v: isize) -> Literal {
@@ -341,17 +332,23 @@ pub(crate) mod examples {
     ///     C3: not 6
     /// The weights are sorted, so the variables keep the numbers of the input.
     pub(crate) fn two_paths() -> Problem {
-        let mut problem = Problem::new(6, 4);
-        let mapping = problem.add_distributions(&[
-            vec![rational(0.6), rational(0.4)],
-            vec![rational(0.7), rational(0.3)],
-        ]);
-        assert!(mapping.iter().all(|(old, new)| old == new));
-        for clause in [vec![5, -1], vec![6, -5, -3], vec![5, -2, -4], vec![-6]] {
-            problem.add_clause(clause.into_iter().map(lit).collect());
+        two_paths_with(&[])
+    }
+
+    /// `two_paths` with more clauses after C3
+    pub(crate) fn two_paths_with(more: &[Vec<isize>]) -> Problem {
+        let mut builder = ProblemBuilder::new();
+        builder
+            .add_distribution(vec![rational(0.6), rational(0.4)])
+            .unwrap();
+        builder
+            .add_distribution(vec![rational(0.7), rational(0.3)])
+            .unwrap();
+        let clauses = [vec![5, -1], vec![6, -5, -3], vec![5, -2, -4], vec![-6]];
+        for clause in clauses.iter().chain(more) {
+            builder.add_clause(clause.clone()).unwrap();
         }
-        problem.shrink_to_fit();
-        problem
+        builder.build()
     }
 }
 
@@ -359,24 +356,9 @@ pub(crate) mod examples {
 mod tests {
     use super::examples::*;
     use super::*;
-    use crate::common::rational;
 
     fn clauses(indexes: &[usize]) -> Vec<ClauseIndex> {
         indexes.iter().copied().map(ClauseIndex).collect()
-    }
-
-    #[test]
-    fn variables_of_a_distribution_are_sorted_by_decreasing_weight() {
-        let mut problem = Problem::new(3, 0);
-        let mapping =
-            problem.add_distributions(&[vec![rational(0.2), rational(0.5), rational(0.3)]]);
-        // Input variable 2 (weight 0.5) comes first, then 3 (0.3), then 1 (0.2).
-        assert_eq!(1, mapping[&2]);
-        assert_eq!(2, mapping[&3]);
-        assert_eq!(3, mapping[&1]);
-        assert_eq!(Some(rational(0.5)), problem[VariableIndex(0)].weight());
-        assert_eq!(Some(1), problem[VariableIndex(0)].index_in_distribution());
-        assert!((problem[DistributionIndex(0)].total_mass() - 1.0).abs() < 1e-12);
     }
 
     #[test]
@@ -418,8 +400,8 @@ mod tests {
 
     #[test]
     fn a_repeated_literal_does_not_repeat_the_links() {
-        let mut problem = two_paths();
-        let c = problem.add_clause(vec![lit(6), lit(-5), lit(-5)]);
+        let problem = two_paths_with(&[vec![6, -5, -5]]);
+        let c = ClauseIndex(4);
         assert_eq!(&clauses(&[0, 2])[..], problem[c].parents());
         assert_eq!(&[c][..], &problem[ClauseIndex(0)].children()[1..]);
         assert_eq!(2, problem[ClauseIndex(0)].children().len());
@@ -439,8 +421,8 @@ mod tests {
                 .all(|c| !problem[c].has_probabilistic_head())
         );
 
-        let mut with_probabilistic_head = two_paths();
-        let c = with_probabilistic_head.add_clause(vec![lit(1), lit(-5)]);
+        let with_probabilistic_head = two_paths_with(&[vec![1, -5]]);
+        let c = ClauseIndex(4);
         assert!(with_probabilistic_head[c].has_probabilistic_head());
     }
 }

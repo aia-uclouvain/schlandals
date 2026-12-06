@@ -5,14 +5,15 @@ mod branching;
 mod caching;
 pub mod common;
 pub mod components;
-pub mod core;
 pub mod learner;
 mod logger;
+pub mod modelling;
 mod parsers;
 mod preprocess;
 mod propagator;
 pub mod search_state;
 mod solver;
+mod sparse_set;
 
 use malachite::rational::Rational;
 use std::ffi::OsString;
@@ -24,7 +25,7 @@ use learner::Learner;
 use search_state::SearchState;
 
 use components::ComponentExtractor;
-use core::problem::Problem;
+use modelling::problem::Problem;
 use parsers::*;
 
 use args::*;
@@ -83,7 +84,8 @@ pub fn pysearch(args: Args, distributions: &[Vec<f64>], clauses: &[Vec<isize>]) 
         .iter()
         .map(|d| d.iter().map(|f| rational(*f)).collect::<Vec<Rational>>())
         .collect::<Vec<Vec<Rational>>>();
-    let problem = create_problem(&distributions_rational, clauses);
+    let problem = create_problem(&distributions_rational, clauses)
+        .unwrap_or_else(|e| panic!("invalid problem: {e}"));
     let mut state = SearchState::new(&problem);
     let propagator = Propagator::new(&mut state);
     let caching_scheme = CachingScheme::new(args.caching());

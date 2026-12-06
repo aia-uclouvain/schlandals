@@ -1,8 +1,8 @@
+pub mod builder;
 mod clause;
 mod distribution;
-pub mod flags;
+mod hashing;
 pub mod index;
 pub mod literal;
 pub mod problem;
-pub mod sparse_set;
 pub mod variable;

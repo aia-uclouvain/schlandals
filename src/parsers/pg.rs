@@ -1,6 +1,6 @@
 use super::*;
 use crate::common::rational;
-use crate::core::problem::Problem;
+use crate::modelling::problem::Problem;
 use malachite::rational::Rational;
 use rustc_hash::FxHashMap;
 use std::ffi::OsString;
@@ -115,6 +115,7 @@ impl Parser for PgParser {
         clauses.push(vec![source + parameter_index - 1]);
         clauses.push(vec![-(target + parameter_index - 1)]);
         create_problem(&distributions, &clauses)
+            .unwrap_or_else(|e| panic!("{}: {e}", self.input.display()))
     }
 
     fn clauses_from_file(&self) -> Vec<Vec<isize>> {

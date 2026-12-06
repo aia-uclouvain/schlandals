@@ -1,6 +1,6 @@
 use super::*;
 use crate::common::rational;
-use crate::core::problem::Problem;
+use crate::modelling::problem::Problem;
 use malachite::base::num::arithmetic::traits::Abs;
 use malachite::rational::Rational;
 use rustc_hash::FxHashMap;
@@ -266,6 +266,7 @@ impl Parser for UaiParser {
             content_index += 2
         }
         create_problem(&distributions, &clauses)
+            .unwrap_or_else(|e| panic!("{}: {e}", self.input.display()))
     }
 
     fn clauses_from_file(&self) -> Vec<Vec<isize>> {

@@ -20,8 +20,8 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 
 use crate::common::Solution;
-use crate::core::index::{DistributionIndex, VariableIndex};
-use crate::core::problem::Problem;
+use crate::modelling::index::{DistributionIndex, VariableIndex};
+use crate::modelling::problem::Problem;
 
 use super::node::*;
 use malachite::rational::Rational;

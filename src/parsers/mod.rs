@@ -2,9 +2,8 @@ pub mod cnf;
 pub mod pg;
 pub mod uai;
 
-use crate::core::index::VariableIndex;
-use crate::core::literal::Literal;
-use crate::core::problem::Problem;
+use crate::modelling::builder::{ModelError, ProblemBuilder};
+use crate::modelling::problem::Problem;
 use malachite::rational::Rational;
 use std::ffi::OsString;
 use std::fs::File;
@@ -67,29 +66,18 @@ pub fn evidence_from_os_string(evidence: &OsString) -> String {
     }
 }
 
-pub fn create_problem(distributions: &[Vec<Rational>], clauses: &[Vec<isize>]) -> Problem {
-    let mut number_var = 0;
-    for clause in clauses.iter() {
-        number_var = number_var.max(clause.iter().map(|l| l.unsigned_abs()).max().unwrap());
+/// Builds the problem with the given distributions and clauses (see
+/// `crate::modelling::builder::ProblemBuilder` for the encoding).
+pub fn create_problem(
+    distributions: &[Vec<Rational>],
+    clauses: &[Vec<isize>],
+) -> Result<Problem, ModelError> {
+    let mut builder = ProblemBuilder::new();
+    for distribution in distributions.iter() {
+        builder.add_distribution(distribution.clone())?;
     }
-    let mut problem = Problem::new(number_var, clauses.len());
-    let variable_mapping = problem.add_distributions(distributions);
     for clause in clauses.iter() {
-        let mut literals: Vec<Literal> = vec![];
-        for lit in clause.iter().copied() {
-            if lit == 0 {
-                panic!("Variables in clauses can not be 0");
-            }
-            let mut variable = lit.unsigned_abs();
-            if let Some(new_variable) = variable_mapping.get(&variable) {
-                variable = *new_variable;
-            }
-            let var = VariableIndex(variable - 1);
-            let literal = Literal::from_variable(var, lit > 0);
-            literals.push(literal);
-        }
-        problem.add_clause(literals);
+        builder.add_clause(clause.clone())?;
     }
-    problem.shrink_to_fit();
-    problem
+    Ok(builder.build())
 }

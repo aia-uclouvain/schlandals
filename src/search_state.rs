@@ -19,10 +19,10 @@
 //! Other search structures (the propagator, the component extractor) keep their own reversible
 //! values in the same trail, through `trail` and `trail_mut`.
 
-use crate::core::index::{ClauseIndex, DistributionIndex, VariableIndex};
-use crate::core::literal::Literal;
-use crate::core::problem::Problem;
-use crate::core::sparse_set::SparseSet;
+use crate::modelling::index::{ClauseIndex, DistributionIndex, VariableIndex};
+use crate::modelling::literal::Literal;
+use crate::modelling::problem::Problem;
+use crate::sparse_set::SparseSet;
 use malachite::base::num::conversion::traits::RoundingFrom;
 use malachite::base::rounding_modes::RoundingMode::Nearest;
 use malachite::rational::Rational;
@@ -465,7 +465,7 @@ impl SaveAndRestore for SearchState {
 mod tests {
     use super::*;
     use crate::common::rational;
-    use crate::core::problem::examples::{lit, two_paths};
+    use crate::modelling::problem::examples::{lit, two_paths};
 
     // Indexes in `two_paths`: variables 1..6 of the input are 0..5, clauses C0..C3 are 0..3.
     const V1: VariableIndex = VariableIndex(0);

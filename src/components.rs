@@ -14,8 +14,8 @@
 
 use crate::caching::*;
 use crate::common::rational;
-use crate::core::index::{ClauseIndex, DistributionIndex, VariableIndex};
-use crate::core::problem::Problem;
+use crate::modelling::index::{ClauseIndex, DistributionIndex, VariableIndex};
+use crate::modelling::problem::Problem;
 use crate::search_state::SearchState;
 use malachite::rational::Rational;
 use search_trail::{ReversibleUsize, UsizeManager};
@@ -421,8 +421,8 @@ impl Iterator for ComponentIterator {
 #[cfg(test)]
 mod test_component_detection {
 
-    use crate::core::index::{ClauseIndex, VariableIndex};
-    use crate::core::problem::Problem;
+    use crate::modelling::index::{ClauseIndex, VariableIndex};
+    use crate::modelling::problem::Problem;
     use crate::components::*;
     use search_trail::{StateManager, SaveAndRestore};
     use crate::propagator::Propagator;

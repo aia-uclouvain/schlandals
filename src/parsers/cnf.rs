@@ -28,7 +28,7 @@
 
 use super::*;
 use crate::common::rational;
-use crate::core::problem::Problem;
+use crate::modelling::problem::Problem;
 use malachite::rational::Rational;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -86,6 +86,7 @@ impl Parser for CnfParser {
             }
         }
         create_problem(&distributions, &clauses)
+            .unwrap_or_else(|e| panic!("{}: {e}", self.input.display()))
     }
 
     fn clauses_from_file(&self) -> Vec<Vec<isize>> {

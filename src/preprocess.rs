@@ -1,7 +1,7 @@
 use crate::common::rational;
 use crate::components::{ComponentExtractor, ComponentIndex};
-use crate::core::index::{ClauseIndex, DistributionIndex, VariableIndex};
-use crate::core::problem::*;
+use crate::modelling::index::{ClauseIndex, DistributionIndex, VariableIndex};
+use crate::modelling::problem::*;
 use crate::propagator::Propagator;
 use crate::search_state::SearchState;
 use malachite::rational::Rational;
@@ -142,7 +142,7 @@ pub fn reduce(problem: &Problem, state: &SearchState) -> Reduction {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::problem::examples::{lit, two_paths};
+    use crate::modelling::problem::examples::{lit, two_paths};
 
     fn c(i: usize) -> ClauseIndex {
         ClauseIndex(i)

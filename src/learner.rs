@@ -404,7 +404,8 @@ pub fn generate_dacs(
         .map(|clauses| {
             // We compile the input. This can either be a .cnf file or a fdac file.
             // If the file is a fdac file, then we read directly from it
-            let problem = create_problem(distributions, clauses);
+            let problem = create_problem(distributions, clauses)
+                .unwrap_or_else(|e| panic!("invalid problem: {e}"));
             let mut state = SearchState::new(&problem);
             let propagator = Propagator::new(&mut state);
             let caching_scheme = CachingScheme::new(args.caching());

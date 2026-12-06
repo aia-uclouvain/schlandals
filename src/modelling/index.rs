@@ -1,6 +1,6 @@
 //! Typed indexes of the variables, clauses and distributions of a `Problem`. They are plain
 //! integers wrapped in a type so that a clause index cannot be used where a variable index is
-//! expected. This file depends on nothing else in `core`, so that every entity can name the others
+//! expected. This file depends on nothing else in `modelling`, so that every entity can name the others
 //! without import cycles.
 
 /// Abstraction used as a typesafe way of retrieving a `Variable` in the `Problem` structure

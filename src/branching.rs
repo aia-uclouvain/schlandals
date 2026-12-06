@@ -1,6 +1,6 @@
 use crate::components::{ComponentExtractor, ComponentIndex};
-use crate::core::index::DistributionIndex;
-use crate::core::problem::Problem;
+use crate::modelling::index::DistributionIndex;
+use crate::modelling::problem::Problem;
 use crate::search_state::SearchState;
 
 pub trait BranchingDecision {

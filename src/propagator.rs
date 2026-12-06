@@ -33,13 +33,12 @@ use search_trail::{ReversibleUsize, UsizeManager};
 
 use crate::common::rational;
 use crate::components::{ComponentExtractor, ComponentIndex};
-use crate::core::index::{ClauseIndex, DistributionIndex, VariableIndex};
-use crate::core::problem::Problem;
+use crate::modelling::index::{ClauseIndex, DistributionIndex, VariableIndex};
+use crate::modelling::problem::Problem;
 use crate::search_state::SearchState;
 use malachite::rational::Rational;
 
-use super::core::flags::*;
-use super::core::literal::Literal;
+use super::modelling::literal::Literal;
 
 /// The propagation found a conflict: the current partial assignment has no model.
 #[derive(Debug)]
@@ -352,5 +351,55 @@ impl Propagator {
         self.clause_flags = vec![ClauseFlags::new(); number_clauses];
         self.assignments.clear();
         self.clear();
+    }
+}
+
+// --- Reachability flags of the clauses --- //
+
+//  Inspired from @xgillard rsolve (https://www.github.com/xgillard/rsolve)
+
+/// Flags that a clause can take
+enum ClauseFlag {
+    /// No flags
+    Clear = 0,
+    /// The clause is reachable from a clause whose implicant might be true
+    TrueReachable = 1,
+    /// The clause is reachable from a clause whose consequence might be false
+    FalseReachable = 2,
+}
+
+#[derive(Clone, Copy)]
+struct ClauseFlags(u8);
+
+impl ClauseFlags {
+    #[inline]
+    fn new() -> Self {
+        ClauseFlags(ClauseFlag::Clear as u8)
+    }
+
+    #[inline]
+    fn set(&mut self, flag: ClauseFlag) {
+        self.0 |= flag as u8;
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.0 = ClauseFlag::Clear as u8;
+    }
+
+    #[inline]
+    fn is_set(&self, flag: ClauseFlag) -> bool {
+        self.0 & (flag as u8) != 0
+    }
+
+    #[inline]
+    fn is_reachable(&self) -> bool {
+        self.0 ^ (ClauseFlag::FalseReachable as u8 | ClauseFlag::TrueReachable as u8) == 0
+    }
+}
+
+impl Default for ClauseFlags {
+    fn default() -> Self {
+        Self::new()
     }
 }

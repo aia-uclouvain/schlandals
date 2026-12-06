@@ -1,0 +1,276 @@
+//! Building a `Problem` from its distributions and clauses, with the input checked first.
+//!
+//! The input follows the encodings of the papers: the distributions come first, and their values
+//! are the variables 1, 2, ... in order (a distribution with three values after one with two uses
+//! variables 3, 4 and 5); the clauses are Horn clauses over these variables and the deterministic
+//! ones, written as signed variable numbers. Each `add_*` call checks what the solver assumes about
+//! one distribution or clause and returns a `ModelError` naming it, so that `build` cannot fail.
+//!
+//! The weights of a distribution may have any non-negative total: the solver works with the mass
+//! of each distribution, so non-probabilistic weights are accepted.
+//!
+//! Each variable and clause gets a pseudo-random 64-bit value used to hash the components for the
+//! cache. They are drawn from a fixed generator (splitmix64) seeded by the builder, so two builds
+//! with the same seed give the same cache keys.
+
+use super::hashing::HashGenerator;
+use super::index::VariableIndex;
+use super::literal::Literal;
+use super::problem::Problem;
+use crate::common::rational_to_f64;
+use malachite::rational::Rational;
+
+/// An input that the solver cannot handle. Distributions and clauses are numbered from 0 in the
+/// order in which they were added.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ModelError {
+    /// A distribution without values
+    EmptyDistribution { distribution: usize },
+    /// A distribution with a negative weight
+    NegativeWeight { distribution: usize, weight: f64 },
+    /// A clause without literals
+    EmptyClause { clause: usize },
+    /// A clause with the literal 0, which names no variable
+    ZeroLiteral { clause: usize },
+    /// A clause with more than one positive literal, which is not a Horn clause
+    NotHorn { clause: usize },
+}
+
+impl std::fmt::Display for ModelError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ModelError::EmptyDistribution { distribution } => {
+                write!(f, "distribution {distribution} has no value")
+            }
+            ModelError::NegativeWeight {
+                distribution,
+                weight,
+            } => write!(
+                f,
+                "distribution {distribution} has a negative weight ({weight})"
+            ),
+            ModelError::EmptyClause { clause } => write!(f, "clause {clause} has no literal"),
+            ModelError::ZeroLiteral { clause } => {
+                write!(f, "clause {clause} contains 0, which is not a variable")
+            }
+            ModelError::NotHorn { clause } => write!(
+                f,
+                "clause {clause} has more than one positive literal (only Horn clauses are supported)"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ModelError {}
+
+/// The seed used when none is given
+pub const DEFAULT_SEED: u64 = 0x5c41_a4da_15ba_d5ee;
+
+/// Collects the distributions and clauses of a problem, checking each one, and builds the
+/// `Problem`.
+pub struct ProblemBuilder {
+    distributions: Vec<Vec<Rational>>,
+    clauses: Vec<Vec<isize>>,
+    seed: u64,
+}
+
+impl Default for ProblemBuilder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ProblemBuilder {
+    pub fn new() -> Self {
+        Self {
+            distributions: vec![],
+            clauses: vec![],
+            seed: DEFAULT_SEED,
+        }
+    }
+
+    /// Sets the seed of the hash values of the variables and clauses
+    pub fn with_seed(mut self, seed: u64) -> Self {
+        self.seed = seed;
+        self
+    }
+
+    /// Adds a distribution with the given weights. Its values are the next variables, after the
+    /// values of the distributions already added.
+    pub fn add_distribution(&mut self, weights: Vec<Rational>) -> Result<(), ModelError> {
+        let distribution = self.distributions.len();
+        if weights.is_empty() {
+            return Err(ModelError::EmptyDistribution { distribution });
+        }
+        if let Some(w) = weights.iter().find(|w| **w < 0) {
+            return Err(ModelError::NegativeWeight {
+                distribution,
+                weight: rational_to_f64(w),
+            });
+        }
+        self.distributions.push(weights);
+        Ok(())
+    }
+
+    /// Adds a clause, given as signed variable numbers (variables are numbered from 1)
+    pub fn add_clause(&mut self, literals: Vec<isize>) -> Result<(), ModelError> {
+        let clause = self.clauses.len();
+        if literals.is_empty() {
+            return Err(ModelError::EmptyClause { clause });
+        }
+        if literals.contains(&0) {
+            return Err(ModelError::ZeroLiteral { clause });
+        }
+        if literals.iter().filter(|l| **l > 0).count() > 1 {
+            return Err(ModelError::NotHorn { clause });
+        }
+        self.clauses.push(literals);
+        Ok(())
+    }
+
+    /// Builds the problem. The values of each distribution are stored by decreasing weight, so
+    /// the variables are renumbered inside each distribution; their number in the input is kept
+    /// as their id.
+    pub fn build(self) -> Problem {
+        let number_probabilistic: usize = self.distributions.iter().map(|d| d.len()).sum();
+        let number_variables = self
+            .clauses
+            .iter()
+            .flatten()
+            .map(|l| l.unsigned_abs())
+            .max()
+            .unwrap_or(0)
+            .max(number_probabilistic);
+        let mut hashes = HashGenerator::new(self.seed);
+        let mut problem = Problem::new(number_variables, self.clauses.len(), &mut hashes);
+        let variable_mapping = problem.add_distributions(&self.distributions);
+        for clause in self.clauses.iter() {
+            let literals = clause
+                .iter()
+                .map(|l| {
+                    let variable = l.unsigned_abs();
+                    let variable = variable_mapping.get(&variable).copied().unwrap_or(variable);
+                    Literal::from_variable(VariableIndex(variable - 1), *l > 0)
+                })
+                .collect();
+            problem.add_clause(literals, &mut hashes);
+        }
+        problem.shrink_to_fit();
+        problem
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::common::rational;
+    use crate::modelling::index::DistributionIndex;
+
+    fn weights(w: &[f64]) -> Vec<Rational> {
+        w.iter().map(|x| rational(*x)).collect()
+    }
+
+    #[test]
+    fn distributions_without_value_or_with_negative_weights_are_rejected() {
+        let mut builder = ProblemBuilder::new();
+        assert_eq!(Ok(()), builder.add_distribution(weights(&[0.5, 0.5])));
+        assert_eq!(
+            Err(ModelError::EmptyDistribution { distribution: 1 }),
+            builder.add_distribution(vec![])
+        );
+        assert_eq!(
+            Err(ModelError::NegativeWeight {
+                distribution: 1,
+                weight: -0.5
+            }),
+            builder.add_distribution(weights(&[1.5, -0.5]))
+        );
+        // Any non-negative total is accepted.
+        assert_eq!(Ok(()), builder.add_distribution(weights(&[2.0, 0.0])));
+    }
+
+    #[test]
+    fn empty_clauses_zero_literals_and_non_horn_clauses_are_rejected() {
+        let mut builder = ProblemBuilder::new();
+        assert_eq!(Ok(()), builder.add_clause(vec![3, -1, -2]));
+        assert_eq!(Ok(()), builder.add_clause(vec![-1, -2]));
+        assert_eq!(
+            Err(ModelError::EmptyClause { clause: 2 }),
+            builder.add_clause(vec![])
+        );
+        assert_eq!(
+            Err(ModelError::ZeroLiteral { clause: 2 }),
+            builder.add_clause(vec![3, 0])
+        );
+        assert_eq!(
+            Err(ModelError::NotHorn { clause: 2 }),
+            builder.add_clause(vec![3, 4, -1])
+        );
+    }
+
+    #[test]
+    fn errors_say_which_input_is_wrong() {
+        assert_eq!(
+            "clause 4 has more than one positive literal (only Horn clauses are supported)",
+            ModelError::NotHorn { clause: 4 }.to_string()
+        );
+    }
+
+    #[test]
+    fn values_are_stored_by_decreasing_weight_and_clauses_follow() {
+        let mut builder = ProblemBuilder::new();
+        builder.add_distribution(weights(&[0.2, 0.5, 0.3])).unwrap();
+        // 4 <- 1: input variable 1 (weight 0.2) is stored last, at index 2.
+        builder.add_clause(vec![4, -1]).unwrap();
+        let problem = builder.build();
+        assert_eq!(4, problem.number_variables());
+        assert_eq!(Some(rational(0.5)), problem[VariableIndex(0)].weight());
+        assert_eq!(Some(0), problem[VariableIndex(2)].index_in_distribution());
+        let literals: Vec<Literal> = problem[crate::modelling::index::ClauseIndex(0)]
+            .iter()
+            .collect();
+        assert_eq!(
+            vec![
+                Literal::from_variable(VariableIndex(3), true),
+                Literal::from_variable(VariableIndex(2), false)
+            ],
+            literals
+        );
+        assert_eq!(3, problem[DistributionIndex(0)].domain_size);
+    }
+
+    #[test]
+    fn distributions_count_even_when_no_clause_names_their_last_values() {
+        let mut builder = ProblemBuilder::new();
+        builder.add_distribution(weights(&[0.5, 0.5])).unwrap();
+        builder.add_clause(vec![3, -1]).unwrap();
+        builder.add_distribution(weights(&[0.1, 0.9])).unwrap();
+        // The second distribution is 3 and 4: 4 appears in no clause.
+        assert_eq!(4, builder.build().number_variables());
+    }
+
+    #[test]
+    fn the_same_seed_gives_the_same_hashes() {
+        let build = |seed: u64| {
+            let mut builder = ProblemBuilder::new().with_seed(seed);
+            builder.add_distribution(weights(&[0.5, 0.5])).unwrap();
+            builder.add_clause(vec![3, -1]).unwrap();
+            builder.add_clause(vec![-3]).unwrap();
+            builder.build()
+        };
+        let hashes = |p: &Problem| -> Vec<u64> {
+            p.variables_iter()
+                .map(|v| p[v].hash())
+                .chain(p.clauses_iter().map(|c| p[c].hash()))
+                .collect()
+        };
+        let (a, b, c) = (build(1), build(1), build(2));
+        assert_eq!(hashes(&a), hashes(&b));
+        assert_ne!(hashes(&a), hashes(&c));
+        // All the values of one problem differ.
+        let mut all = hashes(&a);
+        all.sort();
+        all.dedup();
+        assert_eq!(5, all.len());
+    }
+}

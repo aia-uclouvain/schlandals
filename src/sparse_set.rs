@@ -39,11 +39,8 @@ use std::hash::Hash;
 #[derive(Debug)]
 /// Structure that implements a generic reversible sparse-set over elements of type T.
 /// We require that the type T can be used as key in a hashmap for storing the indexes.
-/// For our purpose, we suppose that the set is used in the following manner:
-///     1. First, all the elements are added in the set.
-///     2. Then the set is used in the search and is updated/restored
-///
-/// We assume that **no elements are added in the set after the first call to remove**
+/// The set is created with all its elements (`from_distinct`); the search then removes elements
+/// and restores them by restoring the trail.
 pub struct SparseSet<T>
 where
     T: Hash + Eq + Copy,
@@ -61,15 +58,6 @@ impl<T> SparseSet<T>
 where
     T: Hash + Eq + Copy,
 {
-    /// Creates a new empty reversible sparse-set
-    pub fn new(state: &mut StateManager) -> Self {
-        Self {
-            plain: vec![],
-            indexes: FxHashMap::<T, usize>::default(),
-            removed: state.manage_usize(0),
-        }
-    }
-
     /// Creates a reversible sparse-set holding the given elements, in their order. The elements
     /// must be distinct.
     pub fn from_distinct(elements: &[T], state: &mut StateManager) -> Self {
@@ -83,23 +71,6 @@ where
             plain: elements.to_vec(),
             indexes,
             removed: state.manage_usize(0),
-        }
-    }
-
-    /// Adds element `eleme` to the sparse-set
-    pub fn add(&mut self, elem: T, state: &mut StateManager) {
-        if self.indexes.contains_key(&elem) {
-            return;
-        }
-        // Note: this is a strange way to insert into a sparse-set. But with clause learning, it
-        // happens that a clause is added during the search, hence while the sparse-set is not
-        // full. This ensure that the element is added in the "alive" part of the set, and that the
-        // indexes are update
-        let index = self.plain.len() - state.get_usize(self.removed);
-        self.indexes.insert(elem, index);
-        self.plain.insert(index, elem);
-        for i in (index + 1)..self.plain.len() {
-            self.indexes.insert(self.plain[i], i);
         }
     }
 
@@ -129,37 +100,11 @@ where
     pub fn len(&self, state: &StateManager) -> usize {
         self.plain.len() - state.get_usize(self.removed)
     }
-
-    /// Returns the total capacity of the sparse-set (i.e., the total number of element in
-    /// the set, including the removed ones)
-    pub fn capacity(&self) -> usize {
-        self.plain.len()
-    }
-
-    pub fn clear(&mut self, map: &FxHashMap<T, T>, state: &mut StateManager) {
-        state.set_usize(self.removed, 0);
-        for i in (0..self.plain.len()).rev() {
-            let elem = self.plain[i];
-            match map.get(&elem).copied() {
-                Some(new_elem) => {
-                    self.plain[i] = new_elem;
-                }
-                None => {
-                    self.plain.swap_remove(i);
-                }
-            };
-        }
-        self.indexes.clear();
-        for (i, elem) in self.plain.iter().copied().enumerate() {
-            self.indexes.insert(elem, i);
-        }
-        self.plain.shrink_to_fit();
-    }
 }
 
 #[cfg(test)]
 mod test_sparse_set {
-    use crate::core::sparse_set::*;
+    use crate::sparse_set::*;
     use search_trail::{SaveAndRestore, StateManager};
 
     fn check_map(set: &SparseSet<usize>, expected: Vec<(usize, usize)>) {
@@ -172,78 +117,60 @@ mod test_sparse_set {
     }
 
     #[test]
-    pub fn initialization() {
+    pub fn an_empty_set() {
         let mut state = StateManager::default();
-        let set = SparseSet::<usize>::new(&mut state);
+        let set = SparseSet::<usize>::from_distinct(&[], &mut state);
         assert!(set.plain.is_empty());
         assert_eq!(0, set.len(&state));
         check_map(&set, vec![]);
     }
 
     #[test]
-    pub fn add_elments() {
+    pub fn the_elements_keep_their_order() {
         let mut state = StateManager::default();
-        let mut set = SparseSet::<usize>::new(&mut state);
-        set.add(10, &mut state);
-        set.add(5, &mut state);
-        set.add(43, &mut state);
-        set.add(55, &mut state);
+        let set = SparseSet::<usize>::from_distinct(&[10, 5, 43, 55], &mut state);
         assert_eq!(4, set.len(&state));
         assert_eq!(vec![10, 5, 43, 55], set.plain);
+        assert_eq!(
+            vec![10, 5, 43, 55],
+            set.iter(&state).collect::<Vec<usize>>()
+        );
         check_map(&set, vec![(10, 0), (5, 1), (43, 2), (55, 3)]);
     }
 
     #[test]
-    pub fn from_distinct_is_the_same_as_adding_in_order() {
+    pub fn a_removed_element_is_swapped_with_the_last_one() {
         let mut state = StateManager::default();
-        let built = SparseSet::<usize>::from_distinct(&[10, 5, 43, 55], &mut state);
-        assert_eq!(4, built.len(&state));
-        assert_eq!(vec![10, 5, 43, 55], built.plain);
-        check_map(&built, vec![(10, 0), (5, 1), (43, 2), (55, 3)]);
-    }
-
-    #[test]
-    pub fn a_set_built_from_distinct_elements_is_reversible() {
-        let mut state = StateManager::default();
-        let mut set = SparseSet::<usize>::from_distinct(&[10, 5, 43], &mut state);
-        state.save_state();
-        set.remove(10, &mut state);
-        assert_eq!(vec![43, 5], set.iter(&state).collect::<Vec<usize>>());
-        state.restore_state();
-        assert_eq!(3, set.len(&state));
-    }
-
-    #[test]
-    pub fn remove_elements() {
-        let mut state = StateManager::default();
-        let mut set = SparseSet::<usize>::new(&mut state);
-        set.add(10, &mut state);
-        set.add(5, &mut state);
-        set.add(43, &mut state);
-        set.add(55, &mut state);
-
+        let mut set = SparseSet::<usize>::from_distinct(&[10, 5, 43, 55], &mut state);
         set.remove(5, &mut state);
         assert_eq!(3, set.len(&state));
         assert_eq!(vec![10, 55, 43, 5], set.plain);
         check_map(&set, vec![(10, 0), (55, 1), (43, 2), (5, 3)]);
+        // Removing it again changes nothing.
+        set.remove(5, &mut state);
+        assert_eq!(3, set.len(&state));
     }
 
     #[test]
-    pub fn restore_state() {
+    pub fn restoring_the_trail_restores_the_removed_elements() {
         let mut state = StateManager::default();
-        let mut set = SparseSet::<usize>::new(&mut state);
-        set.add(10, &mut state);
-        set.add(5, &mut state);
-        set.add(43, &mut state);
-        set.add(55, &mut state);
-
+        let mut set = SparseSet::<usize>::from_distinct(&[10, 5, 43, 55], &mut state);
         state.save_state();
-
         set.remove(5, &mut state);
-
         state.restore_state();
         assert_eq!(4, set.len(&state));
         assert_eq!(vec![10, 55, 43, 5], set.plain);
         check_map(&set, vec![(10, 0), (55, 1), (43, 2), (5, 3)]);
+    }
+
+    #[test]
+    pub fn remove_all_empties_the_set_until_the_trail_is_restored() {
+        let mut state = StateManager::default();
+        let set = SparseSet::<usize>::from_distinct(&[10, 5, 43], &mut state);
+        state.save_state();
+        set.remove_all(&mut state);
+        assert_eq!(0, set.len(&state));
+        state.restore_state();
+        assert_eq!(3, set.len(&state));
     }
 }

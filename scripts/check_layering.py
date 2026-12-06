@@ -18,8 +18,8 @@ import sys
 
 # Lowest layer first. A group may import from itself and from everything above it in this list.
 LAYERS = [
-    ["common"],
-    ["core", "args", "parameters"],
+    ["common", "sparse_set"],
+    ["modelling", "args", "parameters"],
     ["search_state"],
     ["caching"],
     ["components"],

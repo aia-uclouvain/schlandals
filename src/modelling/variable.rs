@@ -31,11 +31,12 @@ pub struct Variable {
 }
 
 impl Variable {
-    pub fn new(
+    pub(super) fn new(
         id: usize,
         weight: Option<Rational>,
         index_in_distribution: Option<usize>,
         distribution: Option<DistributionIndex>,
+        hash: u64,
     ) -> Self {
         Self {
             id,
@@ -44,22 +45,22 @@ impl Variable {
             distribution,
             clauses_positive: vec![],
             clauses_negative: vec![],
-            hash: rand::random(),
+            hash,
         }
     }
 
     /// Sets the weight of the variable to the given value
-    pub fn set_weight(&mut self, weight: Rational) {
+    pub(super) fn set_weight(&mut self, weight: Rational) {
         self.weight = Some(weight);
     }
 
     /// Sets the index of the variable in the distribution
-    pub fn set_distribution_index(&mut self, index: usize) {
+    pub(super) fn set_distribution_index(&mut self, index: usize) {
         self.index_in_distribution = Some(index);
     }
 
     /// Set the distribution of the variable to the given distribution
-    pub fn set_distribution(&mut self, distribution: DistributionIndex) {
+    pub(super) fn set_distribution(&mut self, distribution: DistributionIndex) {
         self.distribution = Some(distribution);
     }
 
@@ -88,12 +89,12 @@ impl Variable {
     }
 
     /// Adds the clause in the positive occurence list
-    pub fn add_clause_positive_occurence(&mut self, clause: ClauseIndex) {
+    pub(super) fn add_clause_positive_occurence(&mut self, clause: ClauseIndex) {
         push_if_not_last(&mut self.clauses_positive, clause);
     }
 
     /// Adds the clause in the negative occurence list
-    pub fn add_clause_negative_occurence(&mut self, clause: ClauseIndex) {
+    pub(super) fn add_clause_negative_occurence(&mut self, clause: ClauseIndex) {
         push_if_not_last(&mut self.clauses_negative, clause);
     }
 
@@ -107,7 +108,7 @@ impl Variable {
         &self.clauses_negative
     }
 
-    pub fn shrink_to_fit(&mut self) {
+    pub(super) fn shrink_to_fit(&mut self) {
         self.clauses_positive.shrink_to_fit();
         self.clauses_negative.shrink_to_fit();
     }
@@ -118,7 +119,7 @@ impl Variable {
     }
 
     /// Returns this variable in a reduced problem, with its distribution and clauses renamed
-    pub fn reduced(
+    pub(super) fn reduced(
         &self,
         distributions_map: &FxHashMap<DistributionIndex, DistributionIndex>,
         clauses_map: &FxHashMap<ClauseIndex, ClauseIndex>,
@@ -137,7 +138,7 @@ impl Variable {
     }
 
     /// Renames the clauses in which the variable appears, dropping the ones not in the map
-    pub fn rename_clauses(&mut self, map: &FxHashMap<ClauseIndex, ClauseIndex>) {
+    pub(super) fn rename_clauses(&mut self, map: &FxHashMap<ClauseIndex, ClauseIndex>) {
         rename_clauses(&mut self.clauses_positive, map);
         rename_clauses(&mut self.clauses_negative, map);
     }
@@ -155,14 +156,14 @@ mod tests {
 
     #[test]
     fn a_variable_without_weight_is_deterministic() {
-        let v = Variable::new(0, None, None, None);
+        let v = Variable::new(0, None, None, None, 0);
         assert!(!v.is_probabilitic());
         assert_eq!(None, v.distribution());
     }
 
     #[test]
     fn occurrences_keep_their_order_without_duplicates() {
-        let mut v = Variable::new(0, None, None, None);
+        let mut v = Variable::new(0, None, None, None, 0);
         for c in [0, 2, 2, 5] {
             v.add_clause_positive_occurence(ClauseIndex(c));
         }
@@ -177,7 +178,7 @@ mod tests {
 
     #[test]
     fn renaming_the_clauses_renames_both_polarities() {
-        let mut v = Variable::new(0, None, None, None);
+        let mut v = Variable::new(0, None, None, None, 0);
         v.add_clause_positive_occurence(ClauseIndex(1));
         v.add_clause_positive_occurence(ClauseIndex(3));
         v.add_clause_negative_occurence(ClauseIndex(2));

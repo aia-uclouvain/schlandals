@@ -29,7 +29,7 @@ pub struct Distribution {
 }
 
 impl Distribution {
-    pub fn new(id: usize, first: VariableIndex, size: usize, total_mass: f64) -> Self {
+    pub(super) fn new(id: usize, first: VariableIndex, size: usize, total_mass: f64) -> Self {
         Self {
             id,
             first,
@@ -40,11 +40,11 @@ impl Distribution {
         }
     }
 
-    pub fn add_clause(&mut self, clause: ClauseIndex) {
+    pub(super) fn add_clause(&mut self, clause: ClauseIndex) {
         push_if_not_last(&mut self.clauses, clause);
     }
 
-    pub fn shrink_to_fit(&mut self) {
+    pub(super) fn shrink_to_fit(&mut self) {
         self.clauses.shrink_to_fit();
     }
 
@@ -73,17 +73,20 @@ impl Distribution {
         self.first
     }
 
-    pub fn set_start(&mut self, start: VariableIndex) {
+    pub(super) fn set_start(&mut self, start: VariableIndex) {
         self.first = start;
     }
 
-    pub fn set_domain_size(&mut self, domain_size: usize) {
+    pub(super) fn set_domain_size(&mut self, domain_size: usize) {
         self.domain_size = domain_size;
     }
 
     /// Returns this distribution in a reduced problem, with its clauses renamed. Its first
     /// variable and number of values are set by the problem, which knows the kept variables.
-    pub fn reduced(&self, clauses_map: &FxHashMap<ClauseIndex, ClauseIndex>) -> Distribution {
+    pub(super) fn reduced(
+        &self,
+        clauses_map: &FxHashMap<ClauseIndex, ClauseIndex>,
+    ) -> Distribution {
         let mut distribution = Distribution {
             id: self.id,
             first: self.first,
@@ -97,7 +100,7 @@ impl Distribution {
     }
 
     /// Renames the clauses of the distribution, dropping the ones not in the map
-    pub fn rename_clauses(&mut self, map: &FxHashMap<ClauseIndex, ClauseIndex>) {
+    pub(super) fn rename_clauses(&mut self, map: &FxHashMap<ClauseIndex, ClauseIndex>) {
         rename_clauses(&mut self.clauses, map);
     }
 

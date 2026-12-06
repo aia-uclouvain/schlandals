@@ -1,6 +1,6 @@
 use crate::common::Caching;
-use crate::core::index::{ClauseIndex, VariableIndex};
-use crate::core::problem::Problem;
+use crate::modelling::index::{ClauseIndex, VariableIndex};
+use crate::modelling::problem::Problem;
 use crate::search_state::SearchState;
 use std::hash::Hash;
 
