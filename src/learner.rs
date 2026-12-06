@@ -21,7 +21,7 @@ use crate::ac::node::NodeType;
 use crate::args::Args;
 use crate::caching::CachingScheme;
 use crate::common::Loss;
-use crate::common::rational;
+use crate::common::{rational, rational_to_f64};
 use crate::components::ComponentExtractor;
 use crate::logger::Logger;
 use crate::parsers::{create_problem, parser_from_input};
@@ -46,7 +46,10 @@ pub struct DacIndex(pub usize);
 pub struct Learner<const S: bool> {
     train: Dataset,
     test: Dataset,
-    unsoftmaxed_distributions: Vec<Vec<Rational>>,
+    /// The parameters of the distributions: the probabilities are their softmax. Kept in `f64`, as
+    /// the softmax needs `exp`, which `Rational` does not have; the circuits are evaluated exactly
+    /// on the `Rational` value of the probabilities.
+    unsoftmaxed_distributions: Vec<Vec<f64>>,
     gradients: Vec<Vec<Rational>>,
     log: Logger<S>,
     clauses: Vec<Vec<Vec<isize>>>,
@@ -61,58 +64,69 @@ impl<const S: bool> Learner<S> {
 
         // Parsing the input files to retrieve the problem and the queries
         let parser = parser_from_input(input.clone(), Some(OsString::default()));
-        let mut train_queries = parse_csv(args.input().to_path_buf());
-        let mut test_queries = if let Some(file) = args.testfile() {
+        let train_queries = parse_csv(args.input().to_path_buf());
+        let test_queries = if let Some(file) = args.testfile() {
             parse_csv(file)
         } else {
             vec![]
         };
-        let mut clauses = vec![];
-        let mut test_clauses = vec![];
-        for (query, _) in train_queries.iter() {
-            let q_parser = parser_from_input(input.clone(), Some(query.clone()));
-            let c = q_parser.clauses_from_file();
-            clauses.push(c);
-        }
-        for (query, _) in test_queries.iter() {
-            let q_parser = parser_from_input(input.clone(), Some(query.clone()));
-            let c = q_parser.clauses_from_file();
-            test_clauses.push(c);
-        }
-
-        // Retrieves the distributions values and computes their unsoftmaxed values
-        // and initializes the gradients to 0
+        let clauses_of = |queries: &[(OsString, f64)]| -> Vec<Vec<Vec<isize>>> {
+            queries
+                .iter()
+                .map(|(query, _)| {
+                    parser_from_input(input.clone(), Some(query.clone())).clauses_from_file()
+                })
+                .collect()
+        };
+        let train_clauses = clauses_of(&train_queries);
+        let test_clauses = clauses_of(&test_queries);
         let distributions = parser.distributions_from_file();
+        Self::from_clauses(
+            &distributions,
+            train_clauses,
+            train_queries.iter().map(|(_, e)| *e).collect(),
+            test_clauses,
+            test_queries.iter().map(|(_, e)| *e).collect(),
+            args,
+        )
+    }
+
+    /// The learner of the queries given by their clauses, over `distributions`, with the expected
+    /// probability of each query
+    fn from_clauses(
+        distributions: &[Vec<Rational>],
+        clauses: Vec<Vec<Vec<isize>>>,
+        mut train_expected: Vec<f64>,
+        test_clauses: Vec<Vec<Vec<isize>>>,
+        mut test_expected: Vec<f64>,
+        args: &Args,
+    ) -> Self {
+        // The parameters are the logarithms of the probabilities, whose softmax is the
+        // probabilities: exp(ln p_i) / sum_j exp(ln p_j) = p_i / sum_j p_j = p_i. With the equal
+        // initialisation they are all 0, whose softmax is uniform. The gradients start at 0.
         let mut grads: Vec<Vec<Rational>> = vec![];
-        let mut unsoftmaxed_distributions: Vec<Vec<Rational>> = vec![];
+        let mut unsoftmaxed_distributions: Vec<Vec<f64>> = vec![];
         for distribution in distributions.iter() {
             if !args.equal_init() {
-                let unsoftmaxed_vector = distribution
-                    .iter()
-                    .map(|p| rational(p.approx_log()))
-                    .collect::<Vec<Rational>>();
-                unsoftmaxed_distributions.push(unsoftmaxed_vector);
+                unsoftmaxed_distributions
+                    .push(distribution.iter().map(|p| p.approx_log()).collect());
             } else {
-                let unsoftmaxed_vector = distribution
-                    .iter()
-                    .map(|_| rational(1.0 / (distribution.len() as f64).log(std::f64::consts::E)))
-                    .collect::<Vec<Rational>>();
-                unsoftmaxed_distributions.push(unsoftmaxed_vector);
+                unsoftmaxed_distributions.push(vec![0.0; distribution.len()]);
             }
             grads.push(vec![rational(0.0); distribution.len()]);
         }
 
         // Compiling the train and test queries into arithmetic circuits
-        let mut train_dacs = generate_dacs(&clauses, &distributions, args);
-        let mut test_dacs = generate_dacs(&test_clauses, &distributions, args);
+        let mut train_dacs = generate_dacs(&clauses, distributions, args);
+        let mut test_dacs = generate_dacs(&test_clauses, distributions, args);
         let mut train_dataset = Dataset::new(vec![], vec![]);
         let mut test_dataset = Dataset::new(vec![], vec![]);
         while let Some(d) = train_dacs.pop() {
-            let expected = train_queries.pop().unwrap().1;
+            let expected = train_expected.pop().unwrap();
             train_dataset.add_query(d, expected);
         }
         while let Some(d) = test_dacs.pop() {
-            let expected = test_queries.pop().unwrap().1;
+            let expected = test_expected.pop().unwrap();
             test_dataset.add_query(d, expected);
         }
         // Initializing the logger
@@ -137,6 +151,9 @@ impl<const S: bool> Learner<S> {
     /// Return the softmax values for the paramater of the given distribution
     fn get_softmaxed(&self, distribution: usize) -> Vec<Rational> {
         softmax(&self.unsoftmaxed_distributions[distribution])
+            .into_iter()
+            .map(rational)
+            .collect()
     }
 
     /// Return the probability of the given value for the given distribution
@@ -148,8 +165,8 @@ impl<const S: bool> Learner<S> {
     /// version of the i-th value of vector d
     pub fn get_softmaxed_array(&self) -> Vec<Vec<Rational>> {
         let mut softmaxed: Vec<Vec<Rational>> = vec![];
-        for distribution in self.unsoftmaxed_distributions.iter() {
-            softmaxed.push(softmax(distribution));
+        for distribution in 0..self.unsoftmaxed_distributions.len() {
+            softmaxed.push(self.get_softmaxed(distribution));
         }
         softmaxed
     }
@@ -281,14 +298,13 @@ impl<const S: bool> Learner<S> {
 
     /// Update the distributions with the computed gradients and the learning rate, following an SGD approach
     pub fn update_distributions(&mut self, learning_rate: f64) {
-        let lr = rational(learning_rate);
         for (distribution, grad) in self
             .unsoftmaxed_distributions
             .iter_mut()
             .zip(self.gradients.iter())
         {
             for (value, grad) in distribution.iter_mut().zip(grad.iter()) {
-                *value -= grad * &lr;
+                *value -= rational_to_f64(grad) * learning_rate;
             }
         }
     }
@@ -389,16 +405,15 @@ impl<const S: bool> std::ops::Index<DacIndex> for Learner<S> {
     }
 }
 
-/// Calculates the softmax (the normalized exponential) function, which is a generalization of the
-/// logistic function to multiple dimensions.
-///
-/// Takes in a vector of real numbers and normalizes it to a probability distribution such that
-/// each of the components are in the interval (0, 1) and the components add up to 1. Larger input
-/// components correspond to larger probabilities.
-/// From <https://docs.rs/compute/latest/src/compute/functions/statistical.rs.html#43-46>
-pub fn softmax(x: &[Rational]) -> Vec<Rational> {
-    let sum_exp: Rational = x.iter().map(|r| r.pow(10i64)).sum();
-    x.iter().map(|r| r.pow(10i64) / &sum_exp).collect()
+/// The softmax of `x`: `exp(x_i) / sum_j exp(x_j)`, a probability distribution whose larger
+/// components come from the larger inputs. The maximum is subtracted from every input first, which
+/// does not change the result (the factor `exp(-max)` cancels out) but keeps `exp` from
+/// overflowing.
+pub fn softmax(x: &[f64]) -> Vec<f64> {
+    let max = x.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let exps = x.iter().map(|v| (v - max).exp()).collect::<Vec<f64>>();
+    let sum: f64 = exps.iter().sum();
+    exps.into_iter().map(|e| e / sum).collect()
 }
 
 /// Generates a vector of optional Dacs from a list of input files
@@ -556,6 +571,133 @@ pub fn parse_csv(filename: PathBuf) -> Vec<(OsString, f64)> {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    /// Two distributions, {1: 0.6, 2: 0.4} and {3: 0.7, 4: 0.3}, and two queries over them and the
+    /// deterministic variables 5 and 6:
+    ///     Q0: 5 <- 1, 6 <- 5, 3, 5 <- 2, 4, not 6, whose probability is 1 - P(1) P(3) = 0.58
+    ///     Q1: 5 <- 1, 5 <- 2, 4, not 5, whose probability is P(2) P(3) = 0.28
+    fn two_queries(targets: [f64; 2], equal_init: bool) -> Learner<false> {
+        let distributions = vec![
+            vec![rational(0.6), rational(0.4)],
+            vec![rational(0.7), rational(0.3)],
+        ];
+        let clauses = vec![
+            vec![vec![5, -1], vec![6, -5, -3], vec![5, -2, -4], vec![-6]],
+            vec![vec![5, -1], vec![5, -2, -4], vec![-5]],
+        ];
+        let mut args = Args::default();
+        args.set_compile(true);
+        args.set_loss(Loss::MSE);
+        args.set_equal_init(equal_init);
+        Learner::from_clauses(
+            &distributions,
+            clauses,
+            targets.to_vec(),
+            vec![],
+            vec![],
+            &args,
+        )
+    }
+
+    /// The sum over the queries of the squared errors, the loss whose gradient the learner computes
+    fn total_loss(learner: &mut Learner<false>) -> f64 {
+        let predictions = learner.evaluate();
+        (0..predictions.len())
+            .map(|i| rational_to_f64(&Loss::MSE.loss(&predictions[i], learner.train.expected(i))))
+            .sum()
+    }
+
+    fn approx(expected: &[f64], got: &[f64]) -> bool {
+        expected.len() == got.len() && expected.iter().zip(got).all(|(e, g)| (e - g).abs() < 1e-9)
+    }
+
+    #[test]
+    fn softmax_is_a_distribution_unchanged_by_a_shift() {
+        let p = softmax(&[1.0, 2.0, 3.0]);
+        assert!((p.iter().sum::<f64>() - 1.0).abs() < 1e-12);
+        assert!(p[0] < p[1] && p[1] < p[2]);
+        assert!(approx(&p, &softmax(&[101.0, 102.0, 103.0])));
+        // exp(1000) overflows; the shift by the maximum keeps the result finite
+        assert!(approx(&[1.0, 0.0], &softmax(&[1000.0, 0.0])));
+    }
+
+    #[test]
+    fn softmax_of_the_logarithms_is_the_distribution() {
+        let p = [0.2, 0.8];
+        assert!(approx(&p, &softmax(&p.map(f64::ln))));
+    }
+
+    #[test]
+    fn the_learning_starts_from_the_weights_of_the_problem_or_from_uniform_ones() {
+        let as_f64 = |learner: &Learner<false>| {
+            learner
+                .get_softmaxed_array()
+                .iter()
+                .flat_map(|d| d.iter().map(rational_to_f64).collect::<Vec<_>>())
+                .collect::<Vec<_>>()
+        };
+        assert!(approx(
+            &[0.6, 0.4, 0.7, 0.3],
+            &as_f64(&two_queries([0.5, 0.5], false))
+        ));
+        assert!(approx(
+            &[0.5, 0.5, 0.5, 0.5],
+            &as_f64(&two_queries([0.5, 0.5], true))
+        ));
+    }
+
+    #[test]
+    fn the_circuits_give_the_probability_of_the_queries() {
+        let mut learner = two_queries([0.5, 0.5], false);
+        let predictions = learner
+            .evaluate()
+            .iter()
+            .map(rational_to_f64)
+            .collect::<Vec<_>>();
+        // The datasets are filled from the last query, so the queries are in reverse order
+        assert!(approx(&[0.28, 0.58], &predictions), "{predictions:?}");
+    }
+
+    #[test]
+    fn the_gradient_is_the_derivative_of_the_loss() {
+        // Central differences: dL/dθ ≈ (L(θ + h) - L(θ - h)) / 2h, with an error in h².
+        let mut learner = two_queries([0.3, 0.9], false);
+        let predictions = learner.evaluate();
+        let gradient_loss = (0..predictions.len())
+            .map(|i| Loss::MSE.gradient(&predictions[i], learner.train.expected(i)))
+            .collect::<Vec<_>>();
+        learner.compute_gradients(&gradient_loss);
+        let h = 1e-6;
+        for d in 0..2 {
+            for v in 0..2 {
+                let theta = learner.unsoftmaxed_distributions[d][v];
+                learner.unsoftmaxed_distributions[d][v] = theta + h;
+                let above = total_loss(&mut learner);
+                learner.unsoftmaxed_distributions[d][v] = theta - h;
+                let below = total_loss(&mut learner);
+                learner.unsoftmaxed_distributions[d][v] = theta;
+                let numeric = (above - below) / (2.0 * h);
+                let analytic = rational_to_f64(&learner.gradients[d][v]);
+                assert!(
+                    (numeric - analytic).abs() < 1e-6,
+                    "distribution {d}, value {v}: analytic {analytic}, numeric {numeric}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_small_step_against_the_gradient_lowers_the_loss() {
+        let mut learner = two_queries([0.3, 0.9], false);
+        let before = total_loss(&mut learner);
+        let predictions = learner.evaluate();
+        let gradient_loss = (0..predictions.len())
+            .map(|i| Loss::MSE.gradient(&predictions[i], learner.train.expected(i)))
+            .collect::<Vec<_>>();
+        learner.compute_gradients(&gradient_loss);
+        learner.update_distributions(0.1);
+        assert!(total_loss(&mut learner) < before);
+    }
 
     #[test]
     fn parse_csv_reads_the_query_and_value_of_each_line_after_the_header() {
