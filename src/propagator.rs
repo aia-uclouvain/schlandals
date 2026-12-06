@@ -85,7 +85,7 @@ impl Propagator {
         &mut self,
         variable: VariableIndex,
         value: bool,
-        g: &mut Problem,
+        g: &Problem,
         state: &mut SearchState,
         component: ComponentIndex,
         extractor: &mut ComponentExtractor,
@@ -183,7 +183,7 @@ impl Propagator {
     /// the {f-t}-reachability.
     pub fn propagate(
         &mut self,
-        g: &mut Problem,
+        g: &Problem,
         state: &mut SearchState,
         component: ComponentIndex,
         extractor: &mut ComponentExtractor,
@@ -215,16 +215,11 @@ impl Propagator {
                 state.set_head_f_reachable_of_positive_occurrences(variable);
             }
 
-            for i in (0..g.number_watchers(variable)).rev() {
-                let clause = g.get_clause_watched(variable, i);
+            for i in (0..state.number_watchers(variable)).rev() {
+                let clause = state.watched_clause(variable, i);
                 if state.is_active(clause) {
                     state.set_modified(clause);
-                    let new_watcher =
-                        g[clause].notify_variable_value(variable, |v| state.is_fixed(v));
-                    if new_watcher != variable {
-                        g.remove_watcher(variable, i);
-                        g.add_watcher(new_watcher, clause);
-                    }
+                    state.notify_variable_value(g, clause, variable, i);
                     if state.is_unit(g, clause) {
                         let l = state.unit_literal(g, clause);
                         self.add_to_propagation_stack(l.to_variable(), l.is_positive());

@@ -1,16 +1,10 @@
 //! Representation of a clause in Schlandals. All clauses used in Schlandals are Horn clause, which
 //! means that they have at most one positive literal, the head of the clause.
-//! The literals of the clause (head included) are stored in a vector that implements the 2-watch literals
-//! method.
-//! However, the specific needs of Schlandals for the propagation impose that each clause is watched by two pairs
-//! of watched literals.
-//! One pair is composed of deterministic literals, and the other of probabilistic ones.
-//! In this way the propagator can, at any time, query a boud on the number of unfixed deterministic/probabilistic
-//! variables in the clause.
 //!
-//! This holds what does not change during the search, except the order of the literals (the
-//! watched ones come first). Whether the clause is active, its constrained parents and children,
-//! and the counters used by the propagation are in the search state (`crate::search_state`).
+//! This holds what does not change during the search: the literals, in the order of the input,
+//! and the links to the other clauses of the implication problem. Whether the clause is active,
+//! its constrained parents and children, the counters used by the propagation and the two watched
+//! literals are in the search state (`crate::search_state`).
 
 use super::index::{ClauseIndex, VariableIndex, push_if_not_last, rename_clauses};
 use super::literal::Literal;
@@ -20,7 +14,7 @@ use rustc_hash::FxHashMap;
 pub struct Clause {
     /// id of the clause in the input problem
     id: usize,
-    /// The literals of the clause. Implemented using a vector with watched literals
+    /// The literals of the clause
     literals: Vec<Literal>,
     /// The children of the clause in the implication problem, in the order in which they were
     /// linked
@@ -110,26 +104,7 @@ impl Clause {
         self.has_probabilistic_head
     }
 
-    /// Notify the clause that the given variable has taken a value. Updates the watchers
-    /// accordingly, using `is_fixed` to know which variables already have a value.
-    pub fn notify_variable_value(
-        &mut self,
-        variable: VariableIndex,
-        is_fixed: impl Fn(VariableIndex) -> bool,
-    ) -> VariableIndex {
-        if self.literals[0].to_variable() == variable {
-            self.literals.swap(0, 1);
-        }
-        for i in 2..self.literals.len() {
-            if !is_fixed(self.literals[i].to_variable()) {
-                self.literals.swap(1, i);
-                break;
-            }
-        }
-        self.literals[1].to_variable()
-    }
-
-    /// Returns the literals of the clause, the watched ones first
+    /// Returns the literals of the clause
     pub fn literals(&self) -> &[Literal] {
         &self.literals
     }
@@ -164,14 +139,6 @@ impl Clause {
                 }
             }
         }
-    }
-
-    pub fn get_watchers(&self) -> Vec<VariableIndex> {
-        self.literals
-            .iter()
-            .take(2)
-            .map(|l| l.to_variable())
-            .collect()
     }
 
     pub fn is_binary(&self) -> bool {
@@ -218,34 +185,6 @@ mod tests {
         );
         assert!(binary.is_binary());
         assert!(!ternary.is_binary());
-    }
-
-    #[test]
-    fn notifying_a_watched_variable_moves_an_unfixed_literal_in_its_place() {
-        // Literals on variables 0 1 2 3; 0 and 1 are watched, 0 becomes fixed.
-        let mut c = Clause::new(
-            0,
-            vec![lit(0, true), lit(1, false), lit(2, false), lit(3, false)],
-            0,
-            false,
-        );
-        let new_watcher = c.notify_variable_value(VariableIndex(0), |v| v.0 == 0);
-        assert_eq!(VariableIndex(2), new_watcher);
-        assert_eq!(vec![1, 2, 0, 3], variables(&c));
-    }
-
-    #[test]
-    fn without_unfixed_literal_the_watcher_stays() {
-        let mut c = Clause::new(
-            0,
-            vec![lit(0, true), lit(1, false), lit(2, false)],
-            0,
-            false,
-        );
-        let new_watcher = c.notify_variable_value(VariableIndex(0), |v| v.0 != 1);
-        // The fixed variable is still a watcher: the clause is unit on variable 1.
-        assert_eq!(VariableIndex(0), new_watcher);
-        assert_eq!(vec![1, 0, 2], variables(&c));
     }
 
     #[test]

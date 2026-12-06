@@ -149,7 +149,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
     fn preprocess(&mut self, max: &Rational, parameters: &SolverParameters) -> Option<Solution> {
         self.propagator.init(self.problem.number_clauses());
         let mut preprocessor = Preprocessor::new(
-            &mut self.problem,
+            &self.problem,
             &mut self.state,
             &mut self.propagator,
             &mut self.component_extractor,
@@ -310,7 +310,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                 match self.propagator.propagate_variable(
                     variable,
                     true,
-                    &mut self.problem,
+                    &self.problem,
                     &mut self.state,
                     component,
                     &mut self.component_extractor,

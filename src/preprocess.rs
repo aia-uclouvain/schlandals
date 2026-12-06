@@ -7,7 +7,7 @@ use malachite::rational::Rational;
 
 pub struct Preprocessor<'b> {
     /// Implication problem of the input CNF formula
-    problem: &'b mut Problem,
+    problem: &'b Problem,
     /// State manager that allows to retrieve previous values when backtracking in the search tree
     state: &'b mut SearchState,
     /// The propagator
@@ -18,7 +18,7 @@ pub struct Preprocessor<'b> {
 
 impl<'b> Preprocessor<'b> {
     pub fn new(
-        problem: &'b mut Problem,
+        problem: &'b Problem,
         state: &'b mut SearchState,
         propagator: &'b mut Propagator,
         component_extractor: &'b mut ComponentExtractor,

@@ -1,7 +1,7 @@
 //! The problem: the variables, clauses and distributions of the input, and what does not
 //! change during the search. What the search changes (values, active clauses, remaining mass,
-//! reversible sets) is in `crate::search_state::SearchState`. The order of the literals inside a
-//! clause and the watcher lists are still updated by the propagation.
+//! reversible sets, watched literals) is in `crate::search_state::SearchState`. The problem is
+//! only modified when it is compacted after preprocessing.
 
 use super::clause::*;
 use super::distribution::*;
@@ -22,8 +22,6 @@ pub struct Problem {
     clauses: Vec<Clause>,
     /// Vector containing the distributions of the problem
     distributions: Vec<Distribution>,
-    /// Store for each variables the clauses it watches
-    watchers: Vec<Vec<ClauseIndex>>,
     /// Number of clauses in the problem
     number_clauses_problem: usize,
     /// Used by `add_clause` to link each existing clause at most once as a child (first) and as a
@@ -54,11 +52,9 @@ impl Problem {
         let variables = (0..n_var)
             .map(|i| Variable::new(i, None, None, None))
             .collect();
-        let watchers = (0..n_var).map(|_| vec![]).collect();
         Self {
             variables,
             clauses: vec![],
-            watchers,
             distributions: vec![],
             number_clauses_problem: n_clause,
             link_marks: vec![],
@@ -117,9 +113,6 @@ impl Problem {
 
     pub fn add_clause(&mut self, literals: Vec<Literal>) -> ClauseIndex {
         let cid = ClauseIndex(self.clauses.len());
-        for variable in literals.iter().take(2).map(|l| l.to_variable()) {
-            self.watchers[variable.0].push(cid);
-        }
 
         let number_deterministic_in_body = literals
             .iter()
@@ -232,7 +225,7 @@ impl Problem {
     }
 
     /// Keeps the variables in the map, in their order, and renames their distribution and
-    /// clauses. The watchers are emptied (see `rebuild_after_compaction`).
+    /// clauses.
     pub(crate) fn compact_variables(
         &mut self,
         variables_map: &FxHashMap<VariableIndex, VariableIndex>,
@@ -251,11 +244,10 @@ impl Problem {
         compact(&mut self.variables, |i| {
             variables_map.contains_key(&VariableIndex(i))
         });
-        self.watchers = (0..self.variables.len()).map(|_| vec![]).collect();
     }
 
-    /// After the compaction, recomputes the first variable of each distribution, renames the
-    /// literals of the clauses and rebuilds the watchers.
+    /// After the compaction, recomputes the first variable of each distribution and renames the
+    /// literals of the clauses.
     pub(crate) fn rebuild_after_compaction(
         &mut self,
         variables_map: &FxHashMap<VariableIndex, VariableIndex>,
@@ -274,32 +266,11 @@ impl Problem {
 
         for clause in self.clauses_iter() {
             self[clause].clear_literals(variables_map);
-            for v in self[clause].get_watchers() {
-                self.watchers[v.0].push(clause);
-            }
         }
 
         for distribution in self.distributions.iter_mut() {
             distribution.rename_clauses(clauses_map);
         }
-    }
-
-    /// Returns the number of clauses watched by the variable
-    pub fn number_watchers(&self, variable: VariableIndex) -> usize {
-        self.watchers[variable.0].len()
-    }
-
-    /// Returns the clause watched by the variable at id watcher_id
-    pub fn get_clause_watched(&self, variable: VariableIndex, watcher_id: usize) -> ClauseIndex {
-        self.watchers[variable.0][watcher_id]
-    }
-
-    pub fn remove_watcher(&mut self, variable: VariableIndex, watcher_id: usize) {
-        self.watchers[variable.0].swap_remove(watcher_id);
-    }
-
-    pub fn add_watcher(&mut self, variable: VariableIndex, clause: ClauseIndex) {
-        self.watchers[variable.0].push(clause);
     }
 
     // --- GETTERS --- //
@@ -444,20 +415,6 @@ mod tests {
         assert_eq!(Some(rational(0.5)), problem[VariableIndex(0)].weight());
         assert_eq!(Some(1), problem[VariableIndex(0)].index_in_distribution());
         assert!((problem[DistributionIndex(0)].total_mass() - 1.0).abs() < 1e-12);
-    }
-
-    #[test]
-    fn a_clause_is_watched_by_its_first_two_literals() {
-        let problem = two_paths();
-        let watched = |v: usize| -> Vec<ClauseIndex> {
-            (0..problem.number_watchers(VariableIndex(v)))
-                .map(|i| problem.get_clause_watched(VariableIndex(v), i))
-                .collect()
-        };
-        assert_eq!(clauses(&[0, 1, 2]), watched(4)); // variable 5
-        assert_eq!(clauses(&[1, 3]), watched(5)); // variable 6
-        assert_eq!(clauses(&[0]), watched(0)); // variable 1
-        assert_eq!(clauses(&[]), watched(2)); // variable 3 is the third literal of C1
     }
 
     #[test]

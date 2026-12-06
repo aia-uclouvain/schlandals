@@ -8,6 +8,11 @@
 //! the remaining probability mass and the constraining clauses of a distribution. They are indexed
 //! by the same `VariableIndex`, `ClauseIndex` and `DistributionIndex` as the problem.
 //!
+//! It also holds the two watched literals of each clause, as positions in the clause's literals
+//! (which never move), and for each variable the clauses in which it is watched. As in other
+//! watched-literal schemes, they are not restored on backtrack: any pair of literals is a valid
+//! watch, since `is_unit` only reports a clause whose first watch is unfixed and second is fixed.
+//!
 //! The reversible sets are built from the lists of the problem, in their order, so the iteration
 //! order of the search does not depend on whether the state lives here or in the problem.
 //!
@@ -45,6 +50,9 @@ struct ClauseState {
     number_deterministic_in_body: ReversibleUsize,
     is_head_f_reachable: ReversibleBool,
     modified: ReversibleBool,
+    /// Positions, in the clause's literals, of the two watched literals. Both are 0 for a clause
+    /// with a single literal.
+    watched: [usize; 2],
     /// The constrained children of the clause in the implication problem
     children: SparseSet<ClauseIndex>,
     /// The constrained parents of the clause in the implication problem
@@ -66,6 +74,8 @@ pub struct SearchState {
     variables: Vec<VariableState>,
     clauses: Vec<ClauseState>,
     distributions: Vec<DistributionState>,
+    /// For each variable, the clauses in which one of its literals is watched
+    watchers: Vec<Vec<ClauseIndex>>,
 }
 
 /// A reversible set filled with the given (distinct) elements, in their order
@@ -94,6 +104,7 @@ impl SearchState {
                     .manage_usize(problem[c].initial_number_deterministic_in_body()),
                 is_head_f_reachable: trail.manage_bool(problem[c].has_probabilistic_head()),
                 modified: trail.manage_bool(false),
+                watched: [0, 0],
                 children: sparse_set_of(problem[c].children(), &mut trail),
                 parents: sparse_set_of(problem[c].parents(), &mut trail),
             })
@@ -106,11 +117,28 @@ impl SearchState {
                 remaining: trail.manage_f64(problem[d].total_mass()),
             })
             .collect();
-        Self {
+        let mut state = Self {
             trail,
             variables,
             clauses,
             distributions,
+            watchers: vec![],
+        };
+        state.reset_watches(problem);
+        state
+    }
+
+    /// Watches the first two literals of every clause.
+    fn reset_watches(&mut self, problem: &Problem) {
+        self.watchers = (0..problem.number_variables()).map(|_| vec![]).collect();
+        for clause in problem.clauses_iter() {
+            let literals = problem[clause].literals();
+            let second = if literals.len() > 1 { 1 } else { 0 };
+            self.clauses[clause.0].watched = [0, second];
+            self.watchers[literals[0].to_variable().0].push(clause);
+            if second == 1 {
+                self.watchers[literals[1].to_variable().0].push(clause);
+            }
         }
     }
 
@@ -253,8 +281,9 @@ impl SearchState {
             .remove(child, &mut self.trail);
     }
 
-    /// Returns true iff the clause is unit: active, with exactly one unfixed literal among its
-    /// watched ones
+    /// Returns true iff the clause is unit: active, with its first watched literal unfixed and the
+    /// second one fixed (the second watch is only left on a fixed literal when no other literal is
+    /// unfixed, see `notify_variable_value`)
     pub fn is_unit(&self, problem: &Problem, clause: ClauseIndex) -> bool {
         if !self.is_active(clause) {
             return false;
@@ -263,13 +292,58 @@ impl SearchState {
         if literals.len() == 1 {
             return true;
         }
-        !self.is_fixed(literals[0].to_variable()) && self.is_fixed(literals[1].to_variable())
+        let [first, second] = self.clauses[clause.0].watched;
+        !self.is_fixed(literals[first].to_variable())
+            && self.is_fixed(literals[second].to_variable())
     }
 
     /// Returns the last unfixed literal in the unit clause
     pub fn unit_literal(&self, problem: &Problem, clause: ClauseIndex) -> Literal {
         debug_assert!(self.is_unit(problem, clause));
-        problem[clause].literals()[0]
+        problem[clause].literals()[self.clauses[clause.0].watched[0]]
+    }
+
+    // --- WATCHED LITERALS --- //
+
+    /// Returns the number of clauses in which the variable is watched
+    pub fn number_watchers(&self, variable: VariableIndex) -> usize {
+        self.watchers[variable.0].len()
+    }
+
+    /// Returns the i-th clause in which the variable is watched
+    pub fn watched_clause(&self, variable: VariableIndex, i: usize) -> ClauseIndex {
+        self.watchers[variable.0][i]
+    }
+
+    /// The watched variable has been fixed: if another literal of the clause is unfixed and not
+    /// watched, the first such literal (in the order of the clause) becomes the second watch, and
+    /// the clause moves from the watchers of `variable` (at position `i` in its list) to the
+    /// watchers of that literal's variable. Otherwise `variable` stays watched, in second position.
+    /// Returns the variable watched in second position.
+    pub fn notify_variable_value(
+        &mut self,
+        problem: &Problem,
+        clause: ClauseIndex,
+        variable: VariableIndex,
+        i: usize,
+    ) -> VariableIndex {
+        let literals = problem[clause].literals();
+        let mut watched = self.clauses[clause.0].watched;
+        if literals[watched[0]].to_variable() == variable {
+            watched.swap(0, 1);
+        }
+        if let Some(position) = (0..literals.len()).find(|p| {
+            *p != watched[0] && *p != watched[1] && !self.is_fixed(literals[*p].to_variable())
+        }) {
+            watched[1] = position;
+        }
+        self.clauses[clause.0].watched = watched;
+        let new_watcher = literals[watched[1]].to_variable();
+        if new_watcher != variable {
+            self.watchers[variable.0].swap_remove(i);
+            self.watchers[new_watcher.0].push(clause);
+        }
+        new_watcher
     }
 
     /// If the clause still has unfixed probabilistic variables, returns the distribution of the
@@ -451,6 +525,7 @@ impl SearchState {
         for state in self.distributions.iter_mut() {
             state.clauses.clear(&clauses_map, &mut self.trail);
         }
+        self.reset_watches(problem);
     }
 }
 
@@ -568,6 +643,56 @@ mod tests {
         assert!(state.has_deterministic_in_body(c(1)));
     }
 
+    fn watched(state: &SearchState, variable: VariableIndex) -> Vec<usize> {
+        (0..state.number_watchers(variable))
+            .map(|i| state.watched_clause(variable, i).0)
+            .collect()
+    }
+
+    #[test]
+    fn a_clause_starts_watched_by_its_first_two_literals() {
+        let problem = two_paths();
+        let state = SearchState::new(&problem);
+        assert_eq!(vec![0, 1, 2], watched(&state, V5));
+        assert_eq!(vec![1, 3], watched(&state, V6));
+        assert_eq!(vec![0], watched(&state, V1));
+        // Variable 3 is the third literal of C1.
+        assert!(watched(&state, V3).is_empty());
+    }
+
+    #[test]
+    fn a_fixed_watch_is_replaced_by_the_first_unfixed_literal() {
+        let problem = two_paths();
+        let mut state = SearchState::new(&problem);
+        // C1 = 6 <- 5, 3 is watched by 6 and 5. Fixing 6 moves the watch to 3.
+        state.set_variable(&problem, V6, false);
+        let i = (0..state.number_watchers(V6))
+            .find(|i| state.watched_clause(V6, *i) == c(1))
+            .unwrap();
+        assert_eq!(V3, state.notify_variable_value(&problem, c(1), V6, i));
+        assert_eq!(vec![3], watched(&state, V6));
+        assert_eq!(vec![1], watched(&state, V3));
+        assert!(!state.is_unit(&problem, c(1)));
+        // Fixing 3 leaves no unfixed literal to watch but 5: the watch stays, the clause is unit.
+        state.set_variable(&problem, V3, false);
+        assert_eq!(V3, state.notify_variable_value(&problem, c(1), V3, 0));
+        assert_eq!(vec![1], watched(&state, V3));
+        assert!(state.is_unit(&problem, c(1)));
+        assert_eq!(lit(-5), state.unit_literal(&problem, c(1)));
+    }
+
+    #[test]
+    fn a_clause_with_one_literal_keeps_its_watch() {
+        let problem = two_paths();
+        let mut state = SearchState::new(&problem);
+        state.set_variable(&problem, V6, true);
+        let i = (0..state.number_watchers(V6))
+            .find(|i| state.watched_clause(V6, *i) == c(3))
+            .unwrap();
+        assert_eq!(V6, state.notify_variable_value(&problem, c(3), V6, i));
+        assert_eq!(vec![1, 3], watched(&state, V6));
+    }
+
     #[test]
     fn a_clause_is_unit_when_only_its_first_watched_literal_is_unfixed() {
         let problem = two_paths();
@@ -679,10 +804,7 @@ mod tests {
         let remaining: Vec<VariableIndex> = problem[c(1)].iter_variables().collect();
         assert_eq!(2, remaining.len());
         assert!(remaining.contains(&V5) && remaining.contains(&V3));
-        let watched: Vec<ClauseIndex> = (0..problem.number_watchers(V5))
-            .map(|i| problem.get_clause_watched(V5, i))
-            .collect();
-        assert_eq!(vec![c(0), c(1), c(2)], watched);
+        assert_eq!(vec![0, 1, 2], watched(&state, V5));
     }
 
     #[test]
