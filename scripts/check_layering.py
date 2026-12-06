@@ -19,7 +19,7 @@ import sys
 # Lowest layer first. A group may import from itself and from everything above it in this list.
 LAYERS = [
     ["common", "sparse_set"],
-    ["modelling", "args", "parameters"],
+    ["modelling", "args"],
     ["search_state"],
     ["caching"],
     ["components"],
@@ -27,16 +27,12 @@ LAYERS = [
     ["branching", "preprocess"],
     ["solver"],
     ["learner"],
-    ["lib", "main"],  # crate root: the entry points; items re-exported at the root count as `lib`
+    ["run"],
+    ["lib", "main"],  # crate root: module declarations and re-exports, and the binary
 ]
 
 # (importer, imported) pairs that violate the order today. Remove entries as they are fixed.
-KNOWN_UPWARD = {
-    ("args", "lib"),         # reaches common types through the root re-exports
-    ("parameters", "lib"),
-    ("solver", "lib"),
-    ("learner", "lib"),
-}
+KNOWN_UPWARD = set()
 
 # Import cycles between files of one module, as sets of file module paths. Remove entries as they are fixed.
 KNOWN_CYCLES = set()

@@ -2,14 +2,14 @@ use crate::search_state::SearchState;
 use rustc_hash::FxHashMap;
 use search_trail::SaveAndRestore;
 
-use crate::PEAK_ALLOC;
 use crate::ac::ac::{Dac, NodeIndex};
 use crate::args::Args;
-use crate::branching::BranchingDecision;
+use crate::branching::{BranchingDecision, DLCSVar, Dlcs, MinInDegree, MinOutDegree};
 use crate::caching::CacheKey;
 use crate::common::*;
 use crate::components::{ComponentExtractor, ComponentIndex};
 use crate::logger::Logger;
+use crate::logger::PEAK_ALLOC;
 use crate::modelling::index::{DistributionIndex, VariableIndex};
 use crate::modelling::problem::Problem;
 use crate::preprocess::{Preprocessor, reduce};
@@ -758,5 +758,44 @@ impl SolverParameters {
             lds: args.lds(),
             approx_subproblems: args.approx_subproblems(),
         }
+    }
+}
+
+pub enum GenericSolver {
+    Search(Solver<false, false>),
+    LogSearch(Solver<true, false>),
+    Compiler(Solver<false, true>),
+    LogCompiler(Solver<true, true>),
+}
+
+pub fn generic_solver(
+    problem: Problem,
+    state: SearchState,
+    component_extractor: ComponentExtractor,
+    propagator: Propagator,
+    args: &Args,
+) -> GenericSolver {
+    let branching: Box<dyn BranchingDecision> = match args.branching() {
+        Branching::MinInDegree => Box::<MinInDegree>::default(),
+        Branching::MinOutDegree => Box::<MinOutDegree>::default(),
+        Branching::DLCS => Box::<Dlcs>::default(),
+        Branching::DLCSVar => Box::<DLCSVar>::default(),
+    };
+    if !args.compile() && !args.statistics() {
+        let solver =
+            Solver::<false, false>::new(problem, state, component_extractor, branching, propagator);
+        GenericSolver::Search(solver)
+    } else if !args.compile() && args.statistics() {
+        let solver =
+            Solver::<true, false>::new(problem, state, component_extractor, branching, propagator);
+        GenericSolver::LogSearch(solver)
+    } else if args.compile() && !args.statistics() {
+        let solver =
+            Solver::<false, true>::new(problem, state, component_extractor, branching, propagator);
+        GenericSolver::Compiler(solver)
+    } else {
+        let solver =
+            Solver::<true, true>::new(problem, state, component_extractor, branching, propagator);
+        GenericSolver::LogCompiler(solver)
     }
 }

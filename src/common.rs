@@ -137,3 +137,12 @@ impl std::fmt::Display for Solution {
         )
     }
 }
+
+impl std::fmt::Display for Loss {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Loss::MAE => write!(f, "MAE (Mean Absolute Error)"),
+            Loss::MSE => write!(f, "MSE (Mean Squared Error)"),
+        }
+    }
+}

@@ -18,15 +18,22 @@
 
 use crate::ac::ac::*;
 use crate::ac::node::NodeType;
+use crate::args::Args;
+use crate::caching::CachingScheme;
+use crate::common::Loss;
 use crate::common::rational;
+use crate::components::ComponentExtractor;
 use crate::logger::Logger;
-use crate::parse_csv;
+use crate::parsers::{create_problem, parser_from_input};
+use crate::propagator::Propagator;
 use crate::search_state::SearchState;
-use crate::*;
+use crate::solver::{GenericSolver, SolverParameters, generic_solver};
 use malachite::base::num::arithmetic::traits::{Abs, Pow};
 use malachite::rational::Rational;
 use rayon::prelude::*;
 use std::ffi::OsString;
+use std::fs::File;
+use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -413,8 +420,8 @@ pub fn generate_dacs(
             let compiler = generic_solver(problem, state, component_extractor, propagator, args);
             let parameters = SolverParameters::new(args);
             match compiler {
-                crate::GenericSolver::Compiler(mut s) => s.compile(&parameters),
-                crate::GenericSolver::LogCompiler(mut s) => s.compile(&parameters),
+                GenericSolver::Compiler(mut s) => s.compile(&parameters),
+                GenericSolver::LogCompiler(mut s) => s.compile(&parameters),
                 _ => panic!("Search solver used for learning"),
             }
         })
@@ -518,5 +525,40 @@ impl LossFunctions for Loss {
                 }
             }
         }
+    }
+}
+
+pub fn parse_csv(filename: PathBuf) -> Vec<(OsString, f64)> {
+    let mut ret: Vec<(OsString, f64)> = vec![];
+    let file = File::open(filename).unwrap();
+    let reader = BufReader::new(file);
+    for line in reader.lines().skip(1) {
+        let l = line.unwrap();
+        let split = l.split(',').collect::<Vec<&str>>();
+        ret.push((
+            split[0].parse::<OsString>().unwrap(),
+            split[1].parse::<f64>().unwrap(),
+        ));
+    }
+    ret
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn parse_csv_reads_the_query_and_value_of_each_line_after_the_header() {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        writeln!(file, "query,value\nq1.cnf,0.25\nq2.cnf,1").unwrap();
+        let rows = parse_csv(file.path().to_path_buf());
+        assert_eq!(
+            vec![
+                (OsString::from("q1.cnf"), 0.25),
+                (OsString::from("q2.cnf"), 1.0)
+            ],
+            rows
+        );
     }
 }

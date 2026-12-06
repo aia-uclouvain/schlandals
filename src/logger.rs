@@ -1,9 +1,14 @@
 use crate::common::rational;
 use malachite::rational::Rational;
+use peak_alloc::PeakAlloc;
 use std::fmt;
 use std::fs::File;
 use std::io::Write;
 use std::path::PathBuf;
+
+/// The allocator of the crate, which records the peak memory reported in the statistics.
+#[global_allocator]
+pub static PEAK_ALLOC: PeakAlloc = PeakAlloc;
 
 /// Implements a bunch of statistics that are collected during the search
 #[derive(Default)]
