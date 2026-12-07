@@ -1,4 +1,5 @@
 #![allow(non_snake_case)]
+use schlandals::compilation::{self, CompilationConfig};
 use schlandals::search::{self, SearchConfig};
 use std::sync::Arc;
 
@@ -9,8 +10,12 @@ use paste::paste;
 fn solve(dir: &str, name: &str, compile: bool) -> f64 {
     let path = format!("tests/instances/{dir}/{name}.cnf");
     let problem = Arc::new(schlandals::read_problem(&path, None).unwrap());
-    let config = SearchConfig::default().with_compilation(compile);
-    search::solve(&problem, &config).unwrap().estimate()
+    let solution = if compile {
+        compilation::compile(&problem, &CompilationConfig::default())
+    } else {
+        search::solve(&problem, &SearchConfig::default())
+    };
+    solution.unwrap().estimate()
 }
 
 macro_rules! test_input_with_branching {

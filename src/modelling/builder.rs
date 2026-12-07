@@ -168,6 +168,45 @@ impl ProblemBuilder {
     }
 }
 
+impl Problem {
+    /// The same problem with other weights: `weights[d]` gives the weights of the values of
+    /// distribution `d`, in the order of the input (as [`Problem::weights`] returns them). The
+    /// problem is built again, with the default seed, so it must not be a reduced one.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidArgument`] if `weights` does not give one weight per value of each
+    /// distribution, and [`Error::InvalidProblem`] if a weight is negative or not finite, as
+    /// [`ProblemBuilder::add_distribution`] checks.
+    pub fn with_weights(&self, weights: &[Vec<f64>]) -> Result<Problem> {
+        let current = self.weights();
+        if weights.len() != current.len() {
+            return Err(Error::invalid_argument(format!(
+                "weights: the problem has {} distributions, {} were given",
+                current.len(),
+                weights.len()
+            )));
+        }
+        for (d, (given, expected)) in weights.iter().zip(current.iter()).enumerate() {
+            if given.len() != expected.len() {
+                return Err(Error::invalid_argument(format!(
+                    "weights: distribution {d} has {} values, {} weights were given",
+                    expected.len(),
+                    given.len()
+                )));
+            }
+        }
+        let mut builder = ProblemBuilder::new();
+        for distribution in weights {
+            builder.add_distribution(distribution.clone())?;
+        }
+        for clause in self.input_clauses() {
+            builder.add_clause(clause)?;
+        }
+        Ok(builder.build())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,5 +341,41 @@ mod tests {
         all.sort();
         all.dedup();
         assert_eq!(5, all.len());
+    }
+
+    #[test]
+    fn with_weights_changes_only_the_weights() {
+        let problem = crate::modelling::problem::examples::two_paths();
+        let reweighted = problem
+            .with_weights(&[vec![0.3, 0.7], vec![0.1, 0.9]])
+            .unwrap();
+        assert_eq!(vec![vec![0.3, 0.7], vec![0.1, 0.9]], reweighted.weights());
+        let sorted = |p: &Problem| {
+            let mut clauses = p.input_clauses();
+            clauses.iter_mut().for_each(|c| c.sort());
+            clauses.sort();
+            clauses
+        };
+        assert_eq!(sorted(&problem), sorted(&reweighted));
+        assert_eq!(problem.number_variables(), reweighted.number_variables());
+    }
+
+    #[test]
+    fn with_weights_needs_one_weight_per_value() {
+        let problem = crate::modelling::problem::examples::two_paths();
+        for weights in [
+            vec![vec![0.5, 0.5]],
+            vec![vec![0.5, 0.5], vec![1.0]],
+            vec![vec![0.5, 0.5], vec![0.5, 0.5], vec![1.0]],
+        ] {
+            assert!(matches!(
+                problem.with_weights(&weights),
+                Err(Error::InvalidArgument(_))
+            ));
+        }
+        assert!(matches!(
+            problem.with_weights(&[vec![0.5, 0.5], vec![-0.5, 1.5]]),
+            Err(Error::InvalidProblem(_))
+        ));
     }
 }

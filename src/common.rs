@@ -1,4 +1,3 @@
-use clap::ValueEnum;
 use malachite::base::num::conversion::traits::RoundingFrom;
 use malachite::base::rounding_modes::RoundingMode::Nearest;
 use malachite::rational::Rational;
@@ -21,54 +20,39 @@ pub const FLOAT_CMP_THRESHOLD: f64 = 0.0000000001;
 
 pub type Bounds = (Rational, Rational);
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, ValueEnum)]
+/// The heuristic that chooses the distribution to branch on.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Branching {
-    /// Minimum In-degree of a clause in the implication-graph
+    /// The first unfixed distribution of the clause with the smallest in-degree in the
+    /// implication graph
     MinInDegree,
+    /// The first unfixed distribution of the clause with the smallest out-degree in the
+    /// implication graph
     MinOutDegree,
+    /// A score of each distribution from the clauses of its values
     DLCS,
+    /// A score of each distribution from the number of clauses of each of its values
     DLCSVar,
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, ValueEnum)]
+/// How the sub-problems are identified in the cache.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Caching {
+    /// The variables and the clauses of the sub-problem
     Hybrid,
+    /// As `Hybrid`, without the binary clauses
     OmitBinary,
+    /// As `Hybrid`, without some clauses that the variables imply
     OmitImplicit,
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, ValueEnum)]
+/// The loss minimised by the learning.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Loss {
+    /// Mean absolute error
     MAE,
+    /// Mean squared error
     MSE,
-}
-
-#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, ValueEnum)]
-pub enum Semiring {
-    Probability,
-}
-
-#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, ValueEnum)]
-pub enum Optimizer {
-    Adam,
-    SGD,
-}
-
-#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, ValueEnum)]
-pub enum ApproximateMethod {
-    /// Bound-based pruning
-    Bounds,
-    /// Limited Discrepancy Search
-    LDS,
-}
-
-impl std::fmt::Display for ApproximateMethod {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ApproximateMethod::Bounds => write!(f, "bounds"),
-            ApproximateMethod::LDS => write!(f, "lds"),
-        }
-    }
 }
 
 /// This structure represent a (possibly partial) solution found by the solver.

@@ -4,7 +4,6 @@ use search_trail::SaveAndRestore;
 use std::sync::Arc;
 
 use crate::ac::ac::{Dac, NodeIndex};
-use crate::args::Args;
 use crate::branching::{BranchingDecision, DLCSVar, Dlcs, MinInDegree, MinOutDegree};
 use crate::caching::CacheKey;
 use crate::common::*;
@@ -32,9 +31,9 @@ type UnconstrainedDistribution = (DistributionIndex, Vec<VariableIndex>);
 ///
 /// The solver supports epsilon-approximation for the search, providing an approximate probability
 /// with bounded error.
-/// Given a probability p and an approximate probability p', we say that p' is an epsilon-bounded
-/// approximation iff
-///     p / (1 + epsilon) <= p' <= p*(1 + epsilon)
+/// Given a probability $p$ and an approximate probability $\hat{p}$, $\hat{p}$ is an
+/// $\varepsilon$-bounded approximation iff
+/// $$\frac{p}{1 + \varepsilon} \le \hat{p} \le p (1 + \varepsilon).$$
 ///
 /// Finally, the compiler is able to create an arithmetic circuit for any semi-ring. Currently
 /// implemented are the probability semi-ring (the default) and tensor semi-ring, which uses torch
@@ -805,16 +804,6 @@ impl SolverParameters {
     /// The time since the run started
     pub fn elapsed(&self) -> std::time::Duration {
         self.start.elapsed()
-    }
-
-    pub fn from_args(args: &Args) -> Self {
-        Self::new(
-            args.memory(),
-            args.epsilon(),
-            args.timeout(),
-            args.lds(),
-            args.approx_subproblems(),
-        )
     }
 }
 

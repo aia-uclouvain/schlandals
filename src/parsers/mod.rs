@@ -17,7 +17,6 @@ use uai::*;
 pub trait Parser {
     fn problem_from_file(&self) -> crate::error::Result<Problem>;
     fn distributions_from_file(&self) -> Vec<Vec<Rational>>;
-    fn clauses_from_file(&self) -> Vec<Vec<isize>>;
 }
 
 pub fn parser_from_input(

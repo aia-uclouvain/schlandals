@@ -5,9 +5,13 @@
 //! [`solve`] explores the problem with the configuration of a [`SearchConfig`] and returns a
 //! [`Solution`]: a lower and an upper bound on the probability, and their geometric mean as an
 //! estimate. Without an epsilon and without a time limit the bounds are equal, up to floating
-//! point, and are the probability. With an epsilon the search stops as soon as
-//! `upper <= lower * (1 + epsilon)^2`, so the estimate is within a factor `1 + epsilon` of the
-//! probability. A time limit may stop it earlier, with looser bounds.
+//! point, and are the probability. With an epsilon $\varepsilon$ the search stops as soon as
+//! the bounds $\ell \le p \le u$ satisfy $u \le \ell (1 + \varepsilon)^2$. The estimate
+//! $\sqrt{\ell u}$ is then within a factor $1 + \varepsilon$ of the probability $p$: from
+//! $\ell \le p$ and $u \le \ell (1 + \varepsilon)^2$,
+//! $\sqrt{\ell u} \le \ell (1 + \varepsilon) \le p (1 + \varepsilon)$, and symmetrically
+//! $\sqrt{\ell u} \ge u / (1 + \varepsilon) \ge p / (1 + \varepsilon)$. A time limit may stop
+//! it earlier, with looser bounds.
 //!
 //! Statistics of the run are written to the data log when one is enabled
 //! ([`crate::diagnostics`]); the search never prints.
@@ -17,9 +21,8 @@
 //! - **A configuration and a function, as in aicad.** [`SearchConfig`] is built from the default
 //!   with the `with_*` methods and passed to [`solve`]; the solver itself is not public, so its
 //!   internals can change without breaking callers.
-//! - **Compilation is a setting.** With [`SearchConfig::with_compilation`] the search also builds
-//!   an arithmetic circuit and the solution is the circuit's value; the circuit itself is not
-//!   returned yet.
+//! - **Compilation has its own entry point**, [`crate::compilation::compile`], with its own
+//!   configuration; it returns the same [`Solution`].
 //!
 //! # Example
 //!
@@ -44,7 +47,7 @@
 
 use crate::caching::CachingScheme;
 use crate::components::ComponentExtractor;
-use crate::diagnostics::{self, data_log};
+use crate::diagnostics;
 use crate::error::{Error, Result};
 use crate::modelling::problem::Problem;
 use crate::propagator::Propagator;
@@ -66,7 +69,6 @@ pub struct SearchConfig {
     memory_limit: u64,
     lds: bool,
     approximate_subproblems: bool,
-    compilation: bool,
 }
 
 impl Default for SearchConfig {
@@ -79,7 +81,6 @@ impl Default for SearchConfig {
             memory_limit: u64::MAX,
             lds: false,
             approximate_subproblems: false,
-            compilation: false,
         }
     }
 }
@@ -97,8 +98,8 @@ impl SearchConfig {
         self
     }
 
-    /// Stops as soon as the estimate is within a factor `1 + epsilon` of the probability. 0, the
-    /// default, searches until the bounds meet.
+    /// Stops as soon as the estimate is within a factor $1 + \varepsilon$ of the probability,
+    /// with $\varepsilon$ = `epsilon`. 0, the default, searches until the bounds meet.
     pub fn with_epsilon(mut self, epsilon: f64) -> Self {
         self.epsilon = epsilon;
         self
@@ -128,12 +129,6 @@ impl SearchConfig {
         self.approximate_subproblems = approximate;
         self
     }
-
-    /// Also builds an arithmetic circuit during the search, and returns its value.
-    pub fn with_compilation(mut self, compilation: bool) -> Self {
-        self.compilation = compilation;
-        self
-    }
 }
 
 /// Bounds on the probability of a problem, found by [`solve`].
@@ -144,6 +139,14 @@ pub struct Solution {
 }
 
 impl Solution {
+    /// The solution with these bounds
+    pub(crate) fn new(lower_bound: f64, upper_bound: f64) -> Self {
+        Self {
+            lower_bound,
+            upper_bound,
+        }
+    }
+
     /// A lower bound on the probability
     pub fn lower_bound(&self) -> f64 {
         self.lower_bound
@@ -154,13 +157,14 @@ impl Solution {
         self.upper_bound
     }
 
-    /// The geometric mean of the bounds
+    /// The geometric mean of the bounds, $\sqrt{\ell u}$
     pub fn estimate(&self) -> f64 {
         (self.lower_bound * self.upper_bound).sqrt()
     }
 
-    /// The smallest epsilon such that the estimate is within a factor `1 + epsilon` of any value
-    /// between the bounds: `sqrt(upper / lower) - 1`, infinite when the lower bound is 0.
+    /// The smallest $\varepsilon$ such that the estimate is within a factor $1 + \varepsilon$ of
+    /// any value between the bounds $\ell$ and $u$: $\sqrt{u / \ell} - 1$, infinite when
+    /// $\ell = 0$.
     pub fn epsilon(&self) -> f64 {
         if self.lower_bound > 0.0 {
             (self.upper_bound / self.lower_bound).sqrt() - 1.0
@@ -176,12 +180,7 @@ impl Solution {
 ///
 /// [`Error::InvalidArgument`] if the epsilon of `config` is negative or not finite.
 pub fn solve(problem: &Arc<Problem>, config: &SearchConfig) -> Result<Solution> {
-    if !(config.epsilon.is_finite() && config.epsilon >= 0.0) {
-        return Err(Error::invalid_argument(format!(
-            "epsilon: must be a finite number at least 0, got {}",
-            config.epsilon
-        )));
-    }
+    check_epsilon(config.epsilon)?;
     let mut state = SearchState::new(problem);
     let propagator = Propagator::new(&mut state);
     let component_extractor =
@@ -192,7 +191,7 @@ pub fn solve(problem: &Arc<Problem>, config: &SearchConfig) -> Result<Solution> 
         component_extractor,
         propagator,
         config.branching,
-        config.compilation,
+        false,
         diagnostics::is_enabled(),
     );
     let parameters = SolverParameters::new(
@@ -205,28 +204,23 @@ pub fn solve(problem: &Arc<Problem>, config: &SearchConfig) -> Result<Solution> 
     let solution = match solver {
         GenericSolver::Search(mut solver) => solver.search(&parameters),
         GenericSolver::LogSearch(mut solver) => solver.search(&parameters),
-        GenericSolver::Compiler(mut solver) => compile(solver.compile(&parameters), &parameters),
-        GenericSolver::LogCompiler(mut solver) => compile(solver.compile(&parameters), &parameters),
+        GenericSolver::Compiler(_) | GenericSolver::LogCompiler(_) => {
+            unreachable!("a compiler was built for a search")
+        }
     };
     let (lower_bound, upper_bound) = solution.bounds();
-    Ok(Solution {
-        lower_bound,
-        upper_bound,
-    })
+    Ok(Solution::new(lower_bound, upper_bound))
 }
 
-/// Evaluates a compiled circuit and records the `compilation` event
-fn compile(
-    mut circuit: crate::ac::ac::Dac,
-    parameters: &SolverParameters,
-) -> crate::common::Solution {
-    circuit.evaluate();
-    data_log!(
-        "compilation",
-        nodes = circuit.number_nodes(),
-        elapsed_s = parameters.elapsed().as_secs_f64(),
-    );
-    circuit.solution()
+/// Refuses an epsilon that is negative or not finite
+pub(crate) fn check_epsilon(epsilon: f64) -> Result<()> {
+    if epsilon.is_finite() && epsilon >= 0.0 {
+        Ok(())
+    } else {
+        Err(Error::invalid_argument(format!(
+            "epsilon: must be a finite number at least 0, got {epsilon}"
+        )))
+    }
 }
 
 #[cfg(test)]
@@ -234,19 +228,12 @@ mod tests {
     use super::*;
     use crate::modelling::problem::examples::two_paths;
 
-    fn solution(lower_bound: f64, upper_bound: f64) -> Solution {
-        Solution {
-            lower_bound,
-            upper_bound,
-        }
-    }
-
     #[test]
     fn the_estimate_is_the_geometric_mean_of_the_bounds() {
-        let s = solution(0.25, 1.0);
+        let s = Solution::new(0.25, 1.0);
         assert!((s.estimate() - 0.5).abs() < 1e-12);
         assert!((s.epsilon() - 1.0).abs() < 1e-12);
-        assert_eq!(f64::INFINITY, solution(0.0, 0.5).epsilon());
+        assert_eq!(f64::INFINITY, Solution::new(0.0, 0.5).epsilon());
     }
 
     #[test]
@@ -258,15 +245,14 @@ mod tests {
             .with_time_limit(10)
             .with_memory_limit(100)
             .with_lds(true)
-            .with_approximate_subproblems(true)
-            .with_compilation(true);
+            .with_approximate_subproblems(true);
         assert!(matches!(config.branching, Branching::MinOutDegree));
         assert!(matches!(config.caching, Caching::OmitBinary));
         assert_eq!(
             (0.5, 10, 100),
             (config.epsilon, config.time_limit, config.memory_limit)
         );
-        assert!(config.lds && config.approximate_subproblems && config.compilation);
+        assert!(config.lds && config.approximate_subproblems);
     }
 
     #[test]
@@ -282,17 +268,27 @@ mod tests {
     }
 
     #[test]
-    fn search_and_compilation_give_the_probability() {
+    fn the_search_gives_the_probability() {
         // two_paths: the formula holds iff 6 <- 5, 3 does not fire, that is iff not (5 and 3).
         // 5 holds iff 1, or 2 and 4. With 3, the value 4 of the same distribution is false, so
         // 5 and 3 holds iff 1 and 3: P = 1 - P(1) * P(3) = 1 - 0.6 * 0.7 = 0.58.
         let problem = Arc::new(two_paths());
-        for compilation in [false, true] {
-            let config = SearchConfig::default().with_compilation(compilation);
-            let s = solve(&problem, &config).unwrap();
-            assert!((s.lower_bound() - 0.58).abs() < 1e-9, "{s:?}");
-            assert!((s.upper_bound() - 0.58).abs() < 1e-9, "{s:?}");
-        }
+        let s = solve(&problem, &SearchConfig::default()).unwrap();
+        assert!((s.lower_bound() - 0.58).abs() < 1e-9, "{s:?}");
+        assert!((s.upper_bound() - 0.58).abs() < 1e-9, "{s:?}");
+    }
+
+    #[test]
+    fn a_reweighted_problem_has_the_probability_of_its_new_weights() {
+        // As above with P(1) = 0.3 and P(3) = 0.2, given in increasing order so that the problem
+        // reorders them: P = 1 - 0.3 * 0.2 = 0.94.
+        let problem = Arc::new(
+            two_paths()
+                .with_weights(&[vec![0.3, 0.7], vec![0.2, 0.8]])
+                .unwrap(),
+        );
+        let s = solve(&problem, &SearchConfig::default()).unwrap();
+        assert!((s.estimate() - 0.94).abs() < 1e-9, "{s:?}");
     }
 
     #[test]

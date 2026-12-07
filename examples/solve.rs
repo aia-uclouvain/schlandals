@@ -7,10 +7,49 @@
 //!
 //! Prints the bounds and the estimate on one line; the statistics of the run go to the data log.
 
-use clap::Parser;
+use clap::{Parser, ValueEnum};
+use schlandals::compilation::{self, CompilationConfig};
 use schlandals::search::{self, Branching, Caching, SearchConfig};
 use std::path::PathBuf;
 use std::sync::Arc;
+
+/// The branching heuristics, named on the command line
+#[derive(Clone, Copy, ValueEnum)]
+enum BranchingArg {
+    MinInDegree,
+    MinOutDegree,
+    Dlcs,
+    DlcsVar,
+}
+
+impl From<BranchingArg> for Branching {
+    fn from(arg: BranchingArg) -> Self {
+        match arg {
+            BranchingArg::MinInDegree => Branching::MinInDegree,
+            BranchingArg::MinOutDegree => Branching::MinOutDegree,
+            BranchingArg::Dlcs => Branching::DLCS,
+            BranchingArg::DlcsVar => Branching::DLCSVar,
+        }
+    }
+}
+
+/// The caching strategies, named on the command line
+#[derive(Clone, Copy, ValueEnum)]
+enum CachingArg {
+    Hybrid,
+    OmitBinary,
+    OmitImplicit,
+}
+
+impl From<CachingArg> for Caching {
+    fn from(arg: CachingArg) -> Self {
+        match arg {
+            CachingArg::Hybrid => Caching::Hybrid,
+            CachingArg::OmitBinary => Caching::OmitBinary,
+            CachingArg::OmitImplicit => Caching::OmitImplicit,
+        }
+    }
+}
 
 #[derive(Parser)]
 #[command(about = "Solve one problem with schlandals")]
@@ -22,18 +61,18 @@ struct Cli {
     #[arg(long)]
     query: Option<String>,
     /// The branching heuristic
-    #[arg(short, long, value_enum, default_value_t = Branching::MinInDegree)]
-    branching: Branching,
+    #[arg(short, long, value_enum, default_value_t = BranchingArg::MinInDegree)]
+    branching: BranchingArg,
     /// How the sub-problems are identified in the cache
-    #[arg(short, long, value_enum, default_value_t = Caching::Hybrid)]
-    caching: Caching,
+    #[arg(short, long, value_enum, default_value_t = CachingArg::Hybrid)]
+    caching: CachingArg,
     /// Stop when the estimate is within a factor 1 + epsilon of the probability
     #[arg(short, long, default_value_t = 0.0)]
     epsilon: f64,
     /// Time limit, in seconds
     #[arg(short, long)]
     timeout: Option<u64>,
-    /// Memory limit, in megabytes
+    /// Memory limit, in megabytes (not applied when compiling)
     #[arg(short, long)]
     memory: Option<u64>,
     /// Use limited discrepancy search
@@ -42,7 +81,7 @@ struct Cli {
     /// Approximate the sub-problems
     #[arg(long)]
     approx_subproblems: bool,
-    /// Compile an arithmetic circuit during the search
+    /// Compile an arithmetic circuit and evaluate it, instead of searching
     #[arg(long)]
     compile: bool,
     /// Record the statistics of the run to this file, as JSON lines
@@ -56,20 +95,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         schlandals::diagnostics::enable(path)?;
     }
     let problem = Arc::new(schlandals::read_problem(&cli.input, cli.query.as_deref())?);
-    let mut config = SearchConfig::default()
-        .with_branching(cli.branching)
-        .with_caching(cli.caching)
-        .with_epsilon(cli.epsilon)
-        .with_lds(cli.lds)
-        .with_approximate_subproblems(cli.approx_subproblems)
-        .with_compilation(cli.compile);
-    if let Some(seconds) = cli.timeout {
-        config = config.with_time_limit(seconds);
-    }
-    if let Some(megabytes) = cli.memory {
-        config = config.with_memory_limit(megabytes);
-    }
-    let solution = search::solve(&problem, &config)?;
+    let solution = if cli.compile {
+        let mut config = CompilationConfig::default()
+            .with_branching(cli.branching.into())
+            .with_caching(cli.caching.into())
+            .with_epsilon(cli.epsilon)
+            .with_lds(cli.lds)
+            .with_approximate_subproblems(cli.approx_subproblems);
+        if let Some(seconds) = cli.timeout {
+            config = config.with_time_limit(seconds);
+        }
+        compilation::compile(&problem, &config)?
+    } else {
+        let mut config = SearchConfig::default()
+            .with_branching(cli.branching.into())
+            .with_caching(cli.caching.into())
+            .with_epsilon(cli.epsilon)
+            .with_lds(cli.lds)
+            .with_approximate_subproblems(cli.approx_subproblems);
+        if let Some(seconds) = cli.timeout {
+            config = config.with_time_limit(seconds);
+        }
+        if let Some(megabytes) = cli.memory {
+            config = config.with_memory_limit(megabytes);
+        }
+        search::solve(&problem, &config)?
+    };
     schlandals::diagnostics::disable();
     println!(
         "lower bound {} | upper bound {} | estimate {}",

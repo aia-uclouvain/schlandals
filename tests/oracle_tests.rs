@@ -18,6 +18,7 @@
 //! satisfiable iff the least model of the definite clauses falsifies at least one literal of
 //! every negative clause.
 
+use schlandals::compilation::{self, CompilationConfig};
 use schlandals::modelling::ProblemBuilder;
 use schlandals::search::{self, Branching, SearchConfig};
 use std::io::Write;
@@ -201,12 +202,17 @@ fn solve_file(instance: &Instance, branching: Branching, compile: bool) -> Optio
     let mut file = tempfile::NamedTempFile::new().unwrap();
     file.write_all(instance.to_dimacs().as_bytes()).unwrap();
     let problem = Arc::new(schlandals::read_problem(file.path(), None).unwrap());
-    let config = SearchConfig::default()
-        .with_branching(branching)
-        .with_compilation(compile);
-    catch_unwind(AssertUnwindSafe(|| search::solve(&problem, &config)))
-        .ok()
-        .map(|solution| solution.unwrap().estimate())
+    catch_unwind(AssertUnwindSafe(|| {
+        if compile {
+            let config = CompilationConfig::default().with_branching(branching);
+            compilation::compile(&problem, &config)
+        } else {
+            let config = SearchConfig::default().with_branching(branching);
+            search::solve(&problem, &config)
+        }
+    }))
+    .ok()
+    .map(|solution| solution.unwrap().estimate())
 }
 
 fn assert_exact(instance: &Instance, branching: Branching, compile: bool, context: &str) {

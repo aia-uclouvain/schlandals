@@ -269,6 +269,54 @@ impl Problem {
         self.distributions.len()
     }
 
+    /// The weights of each distribution, in the order of the input: entry `d` holds the weights
+    /// of the values of distribution `d`, in the order in which they were given (the problem
+    /// stores them by decreasing weight). Only meaningful for a problem built by a
+    /// [`ProblemBuilder`](super::ProblemBuilder) or read from a file, not for a reduced one.
+    pub fn weights(&self) -> Vec<Vec<f64>> {
+        self.distributions
+            .iter()
+            .map(|distribution| {
+                let mut weights = vec![0.0; distribution.iter_variables().count()];
+                for v in distribution.iter_variables() {
+                    let value = self[v].index_in_distribution().unwrap();
+                    weights[value] = rational_to_f64(&self[v].weight().unwrap());
+                }
+                weights
+            })
+            .collect()
+    }
+
+    /// The clauses, written as in the input: signed variable numbers from 1, the values of the
+    /// distributions numbered in the order in which they were given. As `weights`, only for a
+    /// problem that is not reduced.
+    pub(crate) fn input_clauses(&self) -> Vec<Vec<isize>> {
+        self.clauses
+            .iter()
+            .map(|clause| {
+                clause
+                    .iter()
+                    .map(|literal| {
+                        let variable = literal.to_variable();
+                        let number = match self[variable].distribution() {
+                            Some(d) => {
+                                self[d].start().0
+                                    + self[variable].index_in_distribution().unwrap()
+                                    + 1
+                            }
+                            None => variable.0 + 1,
+                        } as isize;
+                        if literal.is_positive() {
+                            number
+                        } else {
+                            -number
+                        }
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
     // --- ITERATORS --- //
 
     /// Returns an iterator on all (constrained and unconstrained) the clauses of the problem
@@ -351,6 +399,28 @@ pub(crate) mod examples {
 mod tests {
     use super::examples::*;
     use super::*;
+    use crate::modelling::builder::ProblemBuilder;
+
+    #[test]
+    fn the_weights_and_clauses_are_given_back_in_the_order_of_the_input() {
+        // The second distribution is given by increasing weight, so the problem stores its values
+        // in the other order; the input order must come back.
+        let mut builder = ProblemBuilder::new();
+        builder.add_distribution(vec![0.6, 0.4]).unwrap();
+        builder.add_distribution(vec![0.3, 0.7]).unwrap();
+        let clauses = vec![vec![5, -1], vec![6, -5, -3], vec![5, -2, -4], vec![-6]];
+        for clause in clauses.iter() {
+            builder.add_clause(clause.clone()).unwrap();
+        }
+        let problem = builder.build();
+        assert_eq!(vec![vec![0.6, 0.4], vec![0.3, 0.7]], problem.weights());
+        let mut got = problem.input_clauses();
+        let mut expected = clauses;
+        for clause in got.iter_mut().chain(expected.iter_mut()) {
+            clause.sort();
+        }
+        assert_eq!(expected, got);
+    }
 
     fn clauses(indexes: &[usize]) -> Vec<ClauseIndex> {
         indexes.iter().copied().map(ClauseIndex).collect()

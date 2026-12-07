@@ -18,17 +18,18 @@ import sys
 
 # Lowest layer first. A group may import from itself and from everything above it in this list.
 LAYERS = [
-    ["common", "sparse_set", "error", "diagnostics"],
-    ["modelling", "args"],
+    ["common", "sparse_set", "error", "diagnostics", "parallel"],
+    ["modelling"],
     ["search_state"],
     ["caching"],
     ["components"],
     ["parsers", "propagator", "ac", "logger"],
     ["branching", "preprocess"],
     ["solver"],
-    ["search", "learner"],
-    ["run"],
-    ["lib", "main"],  # crate root: module declarations and re-exports, and the binary
+    ["search"],
+    ["compilation"],
+    ["learning"],
+    ["lib"],  # crate root: module declarations and re-exports
 ]
 
 # (importer, imported) pairs that violate the order today. Remove entries as they are fixed.
