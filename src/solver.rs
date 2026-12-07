@@ -4,7 +4,9 @@ use search_trail::SaveAndRestore;
 use std::sync::Arc;
 
 use crate::ac::ac::{Dac, Leaf, NodeIndex};
-use crate::branching::{BranchingDecision, DLCSVar, Dlcs, MinInDegree, MinOutDegree};
+use crate::branching::{
+    BranchingDecision, MinDomain, MinInDegree, MinMaxOccurrences, MinOutDegree,
+};
 use crate::caching::CacheKey;
 use crate::common::*;
 use crate::components::{ComponentExtractor, ComponentIndex};
@@ -814,8 +816,8 @@ pub(crate) fn generic_solver(
     let branching: Box<dyn BranchingDecision> = match branching {
         Branching::MinInDegree => Box::<MinInDegree>::default(),
         Branching::MinOutDegree => Box::<MinOutDegree>::default(),
-        Branching::DLCS => Box::<Dlcs>::default(),
-        Branching::DLCSVar => Box::<DLCSVar>::default(),
+        Branching::MinDomain => Box::<MinDomain>::default(),
+        Branching::MinMaxOccurrences => Box::<MinMaxOccurrences>::default(),
     };
     if !compile && !statistics {
         let solver =

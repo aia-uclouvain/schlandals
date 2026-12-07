@@ -30,7 +30,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 RECORD_TIMEOUT = 2  # seconds; `record` keeps only runs that finish within it
 CHECK_TIMEOUT = 120  # seconds; generous, a refactor must not make a recorded run time out
-HEURISTICS = ["min-in-degree", "min-out-degree", "dlcs", "dlcs-var"]
+HEURISTICS = ["min-in-degree", "min-out-degree", "min-domain", "min-max-occurrences"]
 
 
 def search_event(log):

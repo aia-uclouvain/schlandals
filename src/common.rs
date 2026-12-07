@@ -27,10 +27,11 @@ pub enum Branching {
     /// The first unfixed distribution of the clause with the smallest out-degree in the
     /// implication graph
     MinOutDegree,
-    /// A score of each distribution from the clauses of its values
-    DLCS,
-    /// A score of each distribution from the number of clauses of each of its values
-    DLCSVar,
+    /// The distribution with the fewest values left
+    MinDomain,
+    /// The distribution whose value in the most clauses is in the fewest: it minimises, over the
+    /// distributions, the largest number of clauses that one of its values left is in
+    MinMaxOccurrences,
 }
 
 /// How the sub-problems are identified in the cache.

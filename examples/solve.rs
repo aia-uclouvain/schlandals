@@ -15,11 +15,13 @@ use std::sync::Arc;
 
 /// The branching heuristics, named on the command line
 #[derive(Clone, Copy, ValueEnum)]
+// The variants give the names on the command line, which are those of `Branching`.
+#[allow(clippy::enum_variant_names)]
 enum BranchingArg {
     MinInDegree,
     MinOutDegree,
-    Dlcs,
-    DlcsVar,
+    MinDomain,
+    MinMaxOccurrences,
 }
 
 impl From<BranchingArg> for Branching {
@@ -27,8 +29,8 @@ impl From<BranchingArg> for Branching {
         match arg {
             BranchingArg::MinInDegree => Branching::MinInDegree,
             BranchingArg::MinOutDegree => Branching::MinOutDegree,
-            BranchingArg::Dlcs => Branching::DLCS,
-            BranchingArg::DlcsVar => Branching::DLCSVar,
+            BranchingArg::MinDomain => Branching::MinDomain,
+            BranchingArg::MinMaxOccurrences => Branching::MinMaxOccurrences,
         }
     }
 }

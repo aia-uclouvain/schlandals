@@ -247,12 +247,12 @@ macro_rules! random_query_tests {
 random_query_tests! {
     search_min_in_degree: MinInDegree, false;
     search_min_out_degree: MinOutDegree, false;
-    search_dlcs: DLCS, false, "parked: DLCS panics on distribution choice";
-    search_dlcs_var: DLCSVar, false, "parked: DLCS panics on distribution choice";
+    search_min_domain: MinDomain, false;
+    search_min_max_occurrences: MinMaxOccurrences, false;
     compile_min_in_degree: MinInDegree, true;
     compile_min_out_degree: MinOutDegree, true;
-    compile_dlcs: DLCS, true, "parked: DLCS panics on distribution choice";
-    compile_dlcs_var: DLCSVar, true, "parked: DLCS panics on distribution choice";
+    compile_min_domain: MinDomain, true;
+    compile_min_max_occurrences: MinMaxOccurrences, true;
 }
 
 #[test]
@@ -535,16 +535,18 @@ fn a_chain_of_implications_does_not_panic() {
 }
 
 #[test]
-#[ignore = "parked: DLCS panics on distribution choice"]
-fn dlcs_finds_a_distribution_to_branch_on() {
-    // DLCS only accepts a distribution whose score is strictly below the number of clauses and
-    // `unwrap`s the result, so it panics when none qualifies.
+fn min_domain_finds_a_distribution_to_branch_on() {
+    // MinDomain (named DLCS then) only accepted a distribution whose score is strictly below the number of clauses and
+    // `unwrap`ped the result, so it panicked when none qualified.
     let i = instance(
         vec![vec![0.4, 0.6], vec![0.4, 0.6]],
         3,
         vec![vec![5, -1, -4], vec![-5]],
     );
-    assert_exact(&i, Branching::DLCS, false, "reproducer");
+    for branching in [Branching::MinDomain, Branching::MinMaxOccurrences] {
+        assert_exact(&i, branching, false, "reproducer");
+        assert_exact(&i, branching, true, "reproducer");
+    }
 }
 
 #[test]
@@ -631,8 +633,8 @@ fn independent_components_do_not_panic() {
 const ALL_BRANCHINGS: [Branching; 4] = [
     Branching::MinInDegree,
     Branching::MinOutDegree,
-    Branching::DLCS,
-    Branching::DLCSVar,
+    Branching::MinDomain,
+    Branching::MinMaxOccurrences,
 ];
 
 #[test]
@@ -640,7 +642,7 @@ fn a_distribution_left_in_no_clause_keeps_its_remaining_mass() {
     // Reduced from the `child_10` network. The formula is falsified only by 2, 13, 16, 5 and 7
     // together, of mass 0.9 * 0.05102041 * 0.72 * 0.5 * 0.1, so the answer is 0.998346938716.
     // When a branch left a distribution in no clause after some of its values were set to false,
-    // the search counted it with mass 1 instead of the mass of its remaining values: DLCS gave
+    // the search counted it with mass 1 instead of the mass of its remaining values: MinDomain gave
     // the bounds [1, 0.99835].
     let i = instance(
         vec![
@@ -716,7 +718,7 @@ fn preprocessing_counts_the_mass_of_a_distribution_it_leaves_in_no_clause() {
         1,
         vec![vec![-1], vec![8, -4, -6], vec![-8]],
     );
-    for branching in [Branching::MinInDegree, Branching::MinOutDegree] {
+    for branching in ALL_BRANCHINGS {
         assert_exact(&i, branching, false, "reproducer");
         assert_exact(&i, branching, true, "reproducer");
     }
