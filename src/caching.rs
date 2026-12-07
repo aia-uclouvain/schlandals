@@ -18,17 +18,26 @@ impl CachingScheme {
         Self { strategy }
     }
 
+    /// The key of a sub-problem: `clauses` and `variables` are its clauses and unfixed variables,
+    /// given to the strategy, and `removed` the values set to false of its distributions. These
+    /// decide the mass of the sub-problem but may be in none of its clauses, so they are always in
+    /// the key, after the strategy's representation.
     pub(crate) fn get_key(
         &self,
         problem: &Problem,
         clauses: &[ClauseIndex],
         variables: &[VariableIndex],
+        removed: &[VariableIndex],
         hash: u64,
         state: &SearchState,
     ) -> CacheKey {
-        let repr = self
+        let mut repr = self
             .strategy
             .get_representation(problem, clauses, variables, state);
+        if !removed.is_empty() {
+            repr.push(usize::MAX);
+            repr.extend(removed.iter().map(|v| v.0));
+        }
         CacheKey { hash, repr }
     }
 

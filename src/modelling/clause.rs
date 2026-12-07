@@ -153,6 +153,7 @@ impl Clause {
         let has_probabilistic_head = literals
             .iter()
             .any(|l| l.is_positive() && is_probabilistic(l.to_variable()));
+        let is_binary = literals.len() == 2;
         let mut clause = Clause {
             id: self.id,
             literals,
@@ -161,7 +162,7 @@ impl Clause {
             hash: self.hash,
             number_deterministic_in_body,
             has_probabilistic_head,
-            is_binary: self.is_binary,
+            is_binary,
         };
         clause.rename_clauses(clauses_map);
         clause
@@ -237,5 +238,29 @@ mod tests {
         c.link_new_parent(ClauseIndex(5));
         assert_eq!(&[ClauseIndex(3)], c.children());
         assert_eq!(&[ClauseIndex(5)], c.parents());
+    }
+
+    #[test]
+    fn a_reduced_clause_is_binary_when_two_literals_are_left() {
+        // 5 <- 1, 3 loses the fixed variable 3 in the reduced problem: 5 <- 1 is binary
+        let clause = Clause::new(
+            0,
+            vec![lit(4, true), lit(0, false), lit(2, false)],
+            0,
+            false,
+            0,
+        );
+        assert!(!clause.is_binary());
+        let variables: FxHashMap<VariableIndex, VariableIndex> = [
+            (VariableIndex(0), VariableIndex(0)),
+            (VariableIndex(4), VariableIndex(1)),
+        ]
+        .into_iter()
+        .collect();
+        let clauses: FxHashMap<ClauseIndex, ClauseIndex> =
+            [(ClauseIndex(0), ClauseIndex(0))].into_iter().collect();
+        let reduced = clause.reduced(&variables, &clauses, |_| false);
+        assert_eq!(2, reduced.iter().count());
+        assert!(reduced.is_binary());
     }
 }

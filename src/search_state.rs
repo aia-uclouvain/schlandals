@@ -101,7 +101,10 @@ impl SearchState {
                 active: trail.manage_bool(true),
                 number_deterministic_in_body: trail
                     .manage_usize(problem[c].initial_number_deterministic_in_body()),
-                is_head_f_reachable: trail.manage_bool(problem[c].has_probabilistic_head()),
+                is_head_f_reachable: trail.manage_bool(
+                    problem[c].has_probabilistic_head()
+                        || !problem[c].iter().any(|l| l.is_positive()),
+                ),
                 modified: trail.manage_bool(false),
                 watched: [0, 0],
                 children: sparse_set_of(problem[c].children(), &mut trail),
@@ -229,11 +232,6 @@ impl SearchState {
         self.trail
             .get_usize(self.clauses[clause.0].number_deterministic_in_body)
             > 0
-    }
-
-    pub(crate) fn set_head_f_reachable(&mut self, clause: ClauseIndex) {
-        self.trail
-            .set_bool(self.clauses[clause.0].is_head_f_reachable, true);
     }
 
     pub(crate) fn is_head_f_reachable(&self, clause: ClauseIndex) -> bool {
@@ -540,13 +538,30 @@ mod tests {
     }
 
     #[test]
+    fn a_clause_starts_f_reachable_when_its_head_is_false_or_probabilistic() {
+        let problem = two_paths();
+        let state = SearchState::new(&problem);
+        // C0 = 5 <- 1 and C1 = 6 <- 5, 3 have a deterministic head, C3 = not 6 has none (its
+        // head is false), and C2 = 5 <- 2, 4 has a deterministic head too.
+        assert!(!state.is_head_f_reachable(c(0)));
+        assert!(!state.is_head_f_reachable(c(1)));
+        assert!(!state.is_head_f_reachable(c(2)));
+        assert!(state.is_head_f_reachable(c(3)));
+        // A clause whose head is a value of a distribution is f-reachable from the start
+        let problem = crate::modelling::problem::examples::two_paths_with(&[vec![1, -6]]);
+        let state = SearchState::new(&problem);
+        assert!(state.is_head_f_reachable(c(4)));
+    }
+
+    #[test]
     fn clause_updates_are_reverted_by_the_trail() {
         let problem = two_paths();
         let mut state = SearchState::new(&problem);
         state.save_state();
         state.deactivate(c(0));
         state.set_modified(c(0));
-        state.set_head_f_reachable(c(1));
+        // C1 is 6 <- 5, 3: setting 6 to false makes its head f-reachable
+        state.set_head_f_reachable_of_positive_occurrences(V6);
         state.remove_parent(c(1), c(0));
         state.remove_child(c(0), c(1));
         state.decrement_deterministic_in_body_of_negative_occurrences(V5);

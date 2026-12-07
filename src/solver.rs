@@ -3,7 +3,7 @@ use rustc_hash::FxHashMap;
 use search_trail::SaveAndRestore;
 use std::sync::Arc;
 
-use crate::ac::ac::{Dac, NodeIndex};
+use crate::ac::ac::{Dac, Leaf, NodeIndex};
 use crate::branching::{BranchingDecision, DLCSVar, Dlcs, MinInDegree, MinOutDegree};
 use crate::caching::CacheKey;
 use crate::common::*;
@@ -18,8 +18,10 @@ use crate::propagator::Propagator;
 use malachite::rational::Rational;
 use std::time::Instant;
 
-type DistributionChoice = (DistributionIndex, VariableIndex);
-type UnconstrainedDistribution = (DistributionIndex, Vec<VariableIndex>);
+/// A value that propagation set to true
+type DistributionChoice = Leaf;
+/// The values left in a distribution that propagation left in no clause
+type UnconstrainedDistribution = Vec<Leaf>;
 
 /// This structure represent a general solver in Schlandals. It stores a representation of the
 /// problem and various structure that are used when solving it.
@@ -52,9 +54,12 @@ pub(crate) struct Solver<const S: bool, const C: bool> {
     cache: FxHashMap<CacheKey, CacheEntry>,
     /// Statistics gathered during the solving
     statistics: Logger<S>,
-    /// Product of the weight of the variables set to true during propagation
+    /// Mass of all the assignments of the problem, before preprocessing
+    total_mass: Option<Rational>,
+    /// Product of the weights of the values that preprocessing set to true, and of the remaining
+    /// mass of the distributions that it left in no clause
     preproc_in: Option<Rational>,
-    /// Probability of removed interpretation during propagation
+    /// Mass of the assignments that preprocessing found to falsify the formula
     preproc_out: Option<Rational>,
     /// The caches present in the cache. Used during compilation to reconstruct the AC from the
     /// cache (follow the children of a node)
@@ -77,6 +82,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             propagator,
             cache: FxHashMap::default(),
             statistics: Logger::default(),
+            total_mass: None,
             preproc_in: None,
             preproc_out: None,
             cache_keys: vec![],
@@ -104,9 +110,8 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         self.restructure_after_preprocess(parameters);
 
         if self.problem.number_clauses() == 0 {
-            let lb = self.preproc_in.clone().unwrap();
-            let ub = max - self.preproc_out.clone().unwrap();
-            return Solution::new(lb, ub);
+            let p = max - self.preproc_out.clone().unwrap();
+            return Solution::new(p.clone(), p);
         }
         if !parameters.lds {
             let sol = self.do_discrepancy_iteration(usize::MAX, parameters.epsilon, parameters);
@@ -175,6 +180,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             .distributions_iter()
             .map(|d| rational(self.state.remaining(d)))
             .product::<Rational>();
+        self.total_mass = Some(max.clone());
         self.preproc_out = Some(max - max_after_preproc);
         None
     }
@@ -208,12 +214,6 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         // Init the various structures
         self.branching_heuristic.init(&self.problem, &self.state);
 
-        // A clause without head is f-reachable: its head is false
-        for clause in self.problem.clauses_iter() {
-            if !self.problem[clause].iter().any(|l| l.is_positive()) {
-                self.state.set_head_f_reachable(clause);
-            }
-        }
         data_log!(
             "preprocessing",
             probability_in = self.preproc_in.as_ref().map(rational_to_f64),
@@ -234,18 +234,18 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         eps: f64,
         parameters: &SolverParameters,
     ) -> Solution {
-        let max = self
-            .problem
-            .distributions_iter()
-            .map(|d| self.state.remaining(d))
-            .product::<f64>();
+        // The search found the mass `p_in` of models and `p_out` of non-models of the reduced
+        // problem. An assignment of the original problem that preprocessing did not falsify is the
+        // values it forced, a value of each distribution it left in no clause, and an assignment
+        // of the reduced problem; so its mass is `preproc_in` times that of the reduced
+        // assignment. Hence lb = preproc_in * p_in and, the non-models being those preprocessing
+        // found and the extensions of the reduced ones,
+        // ub = total_mass - (preproc_out + preproc_in * p_out).
         let result = self.pwmc(ComponentIndex(0), discrepancy, eps, parameters);
-        let p_in = result.bounds.0.clone();
-        let p_out = result.bounds.1.clone();
-        let lb = p_in * self.preproc_in.clone().unwrap();
-        let ub: Rational = rational(max)
-            - (self.preproc_out.clone().unwrap() + p_out * self.preproc_in.clone().unwrap());
-        //let ub: Rational = max - (self.preproc_out.clone().unwrap() + p_out * self.preproc_in.clone().unwrap());
+        let preproc_in = self.preproc_in.clone().unwrap();
+        let lb = result.bounds.0 * &preproc_in;
+        let ub = self.total_mass.clone().unwrap()
+            - (self.preproc_out.clone().unwrap() + result.bounds.1 * preproc_in);
         Solution::new(lb, ub)
     }
 
@@ -353,8 +353,12 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                             .filter(|d| self.state.is_constrained(*d))
                             .map(|d| rational(self.state.remaining(d)))
                             .product::<Rational>();
-                        let (forced_distribution_var, unconstrained_distribution_var) =
-                            self.forced_from_propagation();
+                        // The leaves of the branch, only needed to build a circuit
+                        let (forced_distribution_var, unconstrained_distribution_var) = if C {
+                            self.forced_from_propagation()
+                        } else {
+                            (vec![], vec![])
+                        };
                         let mut child_entry = CacheChildren::new(
                             forced_distribution_var,
                             unconstrained_distribution_var,
@@ -487,7 +491,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         // Adds the distributions in the circuit
         for distribution in self.problem.distributions_iter() {
             for v in self.problem[distribution].iter_variables() {
-                let _ = dac.distribution_value_node(&self.problem, distribution, v);
+                let _ = dac.leaf(&Leaf::of(&self.problem, v));
             }
         }
 
@@ -506,16 +510,16 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         let mut child_id = root.input_start();
 
         // Forced variables from the propagation
-        for (d, variable) in forced_by_propagation.0.iter().copied() {
-            let distribution_node = dac.distribution_value_node(&self.problem, d, variable);
+        for leaf in forced_by_propagation.0.iter() {
+            let distribution_node = dac.leaf(leaf);
             dac.add_input(child_id, distribution_node);
             child_id += 1;
         }
         // Unconstrained distribution variables
-        for (d, values) in forced_by_propagation.1.iter() {
+        for values in forced_by_propagation.1.iter() {
             let sum_node = dac.sum_node(values.len());
-            for (i, v) in values.iter().copied().enumerate() {
-                let distribution_node = dac.distribution_value_node(&self.problem, *d, v);
+            for (i, leaf) in values.iter().enumerate() {
+                let distribution_node = dac.leaf(leaf);
                 dac.add_input(sum_node.input_start() + i, distribution_node);
             }
             let sum_id = dac.add_node(sum_node);
@@ -557,18 +561,17 @@ impl<const S: bool, const C: bool> Solver<S, C> {
 
             let mut child_id = prod_node.input_start();
             // Adding to the new product node all the propagated variables, including the distribution value we branch on
-            for (d, v) in current.forced_choices(variable).iter().copied() {
-                let distribution_prop = dac.distribution_value_node(&self.problem, d, v);
+            for leaf in current.forced_choices(variable).iter() {
+                let distribution_prop = dac.leaf(leaf);
                 dac.add_input(child_id, distribution_prop);
                 child_id += 1;
             }
 
             // Adding to the new product node sum nodes for all the unconstrained distribution not summing to 1
-            for (d, values) in current.unconstrained_distribution_variables_of(variable) {
+            for values in current.unconstrained_distribution_variables_of(variable) {
                 let sum_node_unconstrained = dac.sum_node(values.len());
-                for (i, v) in values.iter().copied().enumerate() {
-                    let distribution_unconstrained =
-                        dac.distribution_value_node(&self.problem, *d, v);
+                for (i, leaf) in values.iter().enumerate() {
+                    let distribution_unconstrained = dac.leaf(leaf);
                     dac.add_input(
                         sum_node_unconstrained.input_start() + i,
                         distribution_unconstrained,
@@ -617,9 +620,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                     && literal.is_positive()
                     && self.problem[variable].weight().unwrap() != 1.0
                 {
-                    let distribution = self.problem[variable].distribution().unwrap();
-                    // This represent which "probability index" is send to the node
-                    forced_distribution_variables.push((distribution, variable));
+                    forced_distribution_variables.push(Leaf::of(&self.problem, variable));
                 }
             }
 
@@ -631,8 +632,9 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                     let values = self.problem[distribution]
                         .iter_variables()
                         .filter(|v| !self.state.is_fixed(*v))
-                        .collect::<Vec<VariableIndex>>();
-                    unconstrained_distribution_variables.push((distribution, values));
+                        .map(|v| Leaf::of(&self.problem, v))
+                        .collect::<Vec<Leaf>>();
+                    unconstrained_distribution_variables.push(values);
                 }
             }
         }

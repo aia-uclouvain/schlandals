@@ -249,8 +249,8 @@ random_query_tests! {
     search_min_out_degree: MinOutDegree, false;
     search_dlcs: DLCS, false, "parked: DLCS panics on distribution choice";
     search_dlcs_var: DLCSVar, false, "parked: DLCS panics on distribution choice";
-    compile_min_in_degree: MinInDegree, true, "parked: compile panics in the circuit builder";
-    compile_min_out_degree: MinOutDegree, true, "parked: compile panics in the circuit builder";
+    compile_min_in_degree: MinInDegree, true;
+    compile_min_out_degree: MinOutDegree, true;
     compile_dlcs: DLCS, true, "parked: DLCS panics on distribution choice";
     compile_dlcs_var: DLCSVar, true, "parked: DLCS panics on distribution choice";
 }
@@ -468,10 +468,10 @@ fn instance(
 }
 
 #[test]
-#[ignore = "parked: inconsistent bounds after propagation"]
 fn a_distribution_with_three_values_solved_by_propagation() {
     // 4 <- 1 and not 4: only the first value of the distribution is excluded, the answer is 0.6.
-    // Search returns the bounds [1.0, 0.6], compile returns 0.
+    // Search returned the bounds [1.0, 0.6] (no clause is left after preprocessing, and the lower
+    // bound ignored the mass of the distribution), compile returned 0.
     let i = instance(vec![vec![0.4, 0.3, 0.3]], 1, vec![vec![4, -1], vec![-4]]);
     assert_exact(&i, Branching::MinInDegree, false, "reproducer");
     assert_exact(&i, Branching::MinInDegree, true, "reproducer");
@@ -495,10 +495,10 @@ fn an_unsatisfiable_formula_has_probability_zero() {
 }
 
 #[test]
-#[ignore = "parked: negative clause with several literals"]
 fn a_negative_clause_with_two_literals() {
     // 8 <- 2, 9 <- 3, and 8 and 9 must not both hold: 1 - 0.5 * 0.6 = 0.7.
-    // Search gives 1, compile gives 0.
+    // Search gave 1 and compile 0: preprocessing did not see that the clause without head can be
+    // falsified, and removed every clause.
     let i = instance(
         vec![vec![0.5, 0.5], vec![0.6, 0.4], vec![0.4, 0.6]],
         3,
@@ -509,9 +509,9 @@ fn a_negative_clause_with_two_literals() {
 }
 
 #[test]
-#[ignore = "parked: negative unit clause on a probabilistic variable"]
 fn a_negative_unit_clause_on_a_probabilistic_variable() {
-    // Variable 1 must be false: probability 0.5. Panics.
+    // Variable 1 must be false: probability 0.5. Panicked before the search state was split from
+    // the problem.
     let i = instance(vec![vec![0.5, 0.5]], 1, vec![vec![-1]]);
     assert_exact(&i, Branching::MinInDegree, false, "reproducer");
 }
@@ -548,9 +548,9 @@ fn dlcs_finds_a_distribution_to_branch_on() {
 }
 
 #[test]
-#[ignore = "parked: compile panics in the circuit builder"]
 fn compilation_does_not_panic() {
-    // Panics with an index out of bounds in `ac/ac.rs`. The answer is 0.3; search gives it.
+    // Panicked with an index out of bounds in `ac/ac.rs`: the circuit named the values forced by
+    // preprocessing with the indexes of the problem before its reduction. The answer is 0.3.
     let i = instance(
         vec![
             vec![0.6, 0.4],
@@ -626,4 +626,98 @@ fn independent_components_do_not_panic() {
         ],
     );
     assert_exact(&i, Branching::MinInDegree, false, "reproducer");
+}
+
+const ALL_BRANCHINGS: [Branching; 4] = [
+    Branching::MinInDegree,
+    Branching::MinOutDegree,
+    Branching::DLCS,
+    Branching::DLCSVar,
+];
+
+#[test]
+fn a_distribution_left_in_no_clause_keeps_its_remaining_mass() {
+    // Reduced from the `child_10` network. The formula is falsified only by 2, 13, 16, 5 and 7
+    // together, of mass 0.9 * 0.05102041 * 0.72 * 0.5 * 0.1, so the answer is 0.998346938716.
+    // When a branch left a distribution in no clause after some of its values were set to false,
+    // the search counted it with mass 1 instead of the mass of its remaining values: DLCS gave
+    // the bounds [1, 0.99835].
+    let i = instance(
+        vec![
+            vec![0.1, 0.9],
+            vec![0.45, 0.05, 0.5],
+            vec![0.9, 0.1],
+            vec![
+                0.03061224, 0.33673469, 0.29591837, 0.23469388, 0.05102041, 0.05102041,
+            ],
+            vec![0.03, 0.25, 0.72],
+        ],
+        5,
+        vec![
+            vec![-2, 17],
+            vec![-21, -5, 18],
+            vec![-18, -7, 19],
+            vec![-17, -13, 20],
+            vec![-20, -16, 21],
+            vec![-19],
+        ],
+    );
+    for branching in ALL_BRANCHINGS {
+        assert_exact(&i, branching, false, "reproducer");
+    }
+    assert_exact(&i, Branching::MinInDegree, true, "reproducer");
+}
+
+#[test]
+fn sub_problems_that_differ_by_a_value_in_no_clause_are_not_confused_in_the_cache() {
+    // Reduced from the `child_1` network; the answer is 0.979160203875. Two sub-problems with
+    // the same clauses, one of whose distributions had a value set to false that is in none of
+    // them, had the same cache key, so the bounds of one were used for the other: MinOutDegree
+    // gave the bounds [0.97863, 0.97916].
+    let i = instance(
+        vec![
+            vec![0.1, 0.9],
+            vec![0.9, 0.1],
+            vec![0.2, 0.3, 0.25, 0.15, 0.05, 0.05],
+            vec![
+                0.03061224, 0.33673469, 0.29591837, 0.23469388, 0.05102041, 0.05102041,
+            ],
+            vec![0.1, 0.9],
+            vec![0.05, 0.95],
+        ],
+        7,
+        vec![
+            vec![-1, 21],
+            vec![-2, 22],
+            vec![-27, -4, 23],
+            vec![-21, -7, 24],
+            vec![-21, -8, 25],
+            vec![-22, -14, 25],
+            vec![-22, -15, 26],
+            vec![-24, -17, 27],
+            vec![-25, -18, 27],
+            vec![-26, -19, 27],
+            vec![-23],
+        ],
+    );
+    for branching in ALL_BRANCHINGS {
+        assert_exact(&i, branching, false, "reproducer");
+    }
+    assert_exact(&i, Branching::MinInDegree, true, "reproducer");
+}
+
+#[test]
+fn preprocessing_counts_the_mass_of_a_distribution_it_leaves_in_no_clause() {
+    // Not 1, 8 <- 4, 6 and not 8: preprocessing sets 1 to false and leaves the first
+    // distribution in no clause, with the mass 0.6 of its two other values. The answer is
+    // 0.6 * (1 - 0.5 * 0.3) = 0.51; the search gave the bounds [0.85, 0.45].
+    let i = instance(
+        vec![vec![0.4, 0.3, 0.3], vec![0.5, 0.5], vec![0.3, 0.7]],
+        1,
+        vec![vec![-1], vec![8, -4, -6], vec![-8]],
+    );
+    for branching in [Branching::MinInDegree, Branching::MinOutDegree] {
+        assert_exact(&i, branching, false, "reproducer");
+        assert_exact(&i, branching, true, "reproducer");
+    }
 }

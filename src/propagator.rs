@@ -138,14 +138,20 @@ impl Propagator {
         self.unconstrained_distributions.iter().copied()
     }
 
-    /// Computes the unconstrained probability of a distribution. When a distribution does not appear anymore in any constrained
-    /// clauses, the probability of branching on it can be pre-computed. This is what this function returns.
+    /// Accounts for a distribution that the propagation left in no clause. If none of its values
+    /// is true, any of its remaining values extends a model, so the propagated mass is multiplied
+    /// by its remaining mass and the compiler sums its remaining values. If a value is true, its
+    /// weight is already in the propagated mass.
     fn propagate_unconstrained_distribution(
         &mut self,
+        g: &Problem,
         distribution: DistributionIndex,
         state: &SearchState,
     ) {
-        if state.is_constrained(distribution) {
+        if !g[distribution]
+            .iter_variables()
+            .any(|v| state.value(v) == Some(true))
+        {
             self.unconstrained_distributions.push(distribution);
             self.propagation_prob *= rational(state.remaining(distribution));
         }
@@ -274,7 +280,7 @@ impl Propagator {
         self.propagate_unconstrained_clauses(g, state);
         for distribution in extractor.component_distribution_iter(component) {
             if !state.is_constrained(distribution) {
-                self.propagate_unconstrained_distribution(distribution, state);
+                self.propagate_unconstrained_distribution(g, distribution, state);
             }
         }
         PropagationResult::Ok(())
@@ -406,5 +412,53 @@ impl ClauseFlags {
 impl Default for ClauseFlags {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::caching::CachingScheme;
+    use crate::common::Caching;
+    use crate::modelling::builder::ProblemBuilder;
+
+    /// A = {1: 0.2, 2: 0.3, 3: 0.5}, B = {4: 0.6, 5: 0.4}, and the clauses 6 <- 1, not 6, and the
+    /// fact 4. The problem stores the values by decreasing weight: 1, 2, 3 are the indexes 2, 1,
+    /// 0, and 4, 5 are 3, 4; 6 is 5.
+    fn problem() -> Problem {
+        let mut builder = ProblemBuilder::new();
+        builder.add_distribution(vec![0.2, 0.3, 0.5]).unwrap();
+        builder.add_distribution(vec![0.6, 0.4]).unwrap();
+        for clause in [vec![6, -1], vec![-6], vec![4]] {
+            builder.add_clause(clause).unwrap();
+        }
+        builder.build()
+    }
+
+    #[test]
+    fn a_distribution_left_in_no_clause_keeps_its_remaining_mass() {
+        // not 6 sets 6 to false, so 6 <- 1 sets 1 to false: A keeps 2 and 3, a mass of 0.8, and
+        // is left in no clause. The fact 4 sets B to its value 4, of weight 0.6. Any assignment
+        // that extends the propagation is a model, of mass 0.6 * 0.8 = 0.48 in all.
+        let problem = problem();
+        let mut state = SearchState::new(&problem);
+        let mut propagator = Propagator::new(&mut state);
+        let mut extractor =
+            ComponentExtractor::new(&problem, CachingScheme::new(Caching::Hybrid), &mut state);
+        propagator.init(problem.number_clauses());
+        propagator.add_to_propagation_stack(VariableIndex(5), false);
+        propagator.add_to_propagation_stack(VariableIndex(3), true);
+        let result = propagator.propagate(&problem, &mut state, ComponentIndex(0), &mut extractor);
+        assert!(result.is_ok());
+        assert_eq!(Some(false), state.value(VariableIndex(2)));
+        let mass = crate::common::rational_to_f64(&propagator.get_propagation_prob());
+        assert!((mass - 0.48).abs() < 1e-12, "{mass}");
+        // Only A is summed by the compiler: B has a value set to true
+        assert_eq!(
+            vec![DistributionIndex(0)],
+            propagator
+                .unconstrained_distributions_iter()
+                .collect::<Vec<_>>()
+        );
     }
 }

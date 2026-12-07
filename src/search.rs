@@ -300,4 +300,33 @@ mod tests {
             solve(&problem, &config).unwrap()
         );
     }
+
+    /// A = {1: 0.4, 2: 0.3, 3: 0.3} times `a`, B = {4: 0.5, 5: 0.5} times `b`, C = {6: 0.3, 7: 0.7},
+    /// and the clauses not 1, 8 <- 4, 6 and not 8. Preprocessing sets 1 to false and leaves A in
+    /// no clause with two values. The formula holds iff A is not 1 and not both 4 and 6, so its
+    /// weighted count is a * 0.6 * b * (1 - 0.5 * 0.3) = 0.51 a b (the weights are used as they
+    /// are given, without normalising them).
+    fn preprocessed_distribution(a: f64, b: f64) -> Arc<Problem> {
+        let mut builder = crate::modelling::builder::ProblemBuilder::new();
+        builder
+            .add_distribution(vec![0.4 * a, 0.3 * a, 0.3 * a])
+            .unwrap();
+        builder.add_distribution(vec![0.5 * b, 0.5 * b]).unwrap();
+        builder.add_distribution(vec![0.3, 0.7]).unwrap();
+        for clause in [vec![-1], vec![8, -4, -6], vec![-8]] {
+            builder.add_clause(clause).unwrap();
+        }
+        Arc::new(builder.build())
+    }
+
+    #[test]
+    fn the_mass_of_a_distribution_preprocessing_left_in_no_clause_is_counted() {
+        for (a, b) in [(1.0, 1.0), (2.0, 3.0)] {
+            let problem = preprocessed_distribution(a, b);
+            let s = solve(&problem, &SearchConfig::default()).unwrap();
+            let expected = 0.51 * a * b;
+            assert!((s.lower_bound() - expected).abs() < 1e-9, "{a} {b}: {s:?}");
+            assert!((s.upper_bound() - expected).abs() < 1e-9, "{a} {b}: {s:?}");
+        }
+    }
 }

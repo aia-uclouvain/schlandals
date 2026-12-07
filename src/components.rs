@@ -63,6 +63,8 @@ pub(crate) struct ComponentExtractor {
     caching_scheme: CachingScheme,
     clauses_cache: Vec<ClauseIndex>,
     variables_cache: Vec<VariableIndex>,
+    /// The values set to false of the distributions of the component being explored
+    removed_cache: Vec<VariableIndex>,
 }
 
 /// A Component is identified by two integers. The first is the index in the vector of clauses at
@@ -109,6 +111,7 @@ impl ComponentExtractor {
             caching_scheme,
             clauses_cache: vec![],
             variables_cache: vec![],
+            removed_cache: vec![],
         };
         extractor.reset_layout(g, rational(1.0));
         extractor
@@ -127,6 +130,7 @@ impl ComponentExtractor {
         self.exploration_stack.clear();
         self.clauses_cache.clear();
         self.variables_cache.clear();
+        self.removed_cache.clear();
         self.reset_layout(g, max_probability);
         self.caching_scheme
             .init(g.number_clauses(), g.number_variables());
@@ -243,6 +247,12 @@ impl ComponentExtractor {
                                 *max_probability *= rational(state.remaining(distribution));
                                 *comp_number_distribution += 1;
                                 for v in g[distribution].iter_variables() {
+                                    // The values set to false are in the key: they decide the
+                                    // mass of the distribution, and may be in no clause.
+                                    if state.value(v) == Some(false) {
+                                        *hash ^= g[v].hash().rotate_left(32);
+                                        self.removed_cache.push(v);
+                                    }
                                     if !state.is_fixed(v) {
                                         for c in state.negative_occurrences(v) {
                                             self.exploration_stack.push(c);
@@ -301,6 +311,7 @@ impl ComponentExtractor {
                 self.exploration_stack.push(clause);
                 self.clauses_cache.clear();
                 self.variables_cache.clear();
+                self.removed_cache.clear();
                 self.explore_component(
                     g,
                     start,
@@ -314,10 +325,12 @@ impl ComponentExtractor {
                 if number_distribution > 0 {
                     self.clauses_cache.sort();
                     self.variables_cache.sort();
+                    self.removed_cache.sort();
                     let key = self.caching_scheme.get_key(
                         g,
                         &self.clauses_cache,
                         &self.variables_cache,
+                        &self.removed_cache,
                         hash,
                         state,
                     );
@@ -530,3 +543,53 @@ mod test_component_detection {
     }
 }
 */
+
+#[cfg(test)]
+mod cache_key_tests {
+    use super::*;
+    use crate::common::{Caching, rational_to_f64};
+    use crate::modelling::builder::ProblemBuilder;
+
+    /// A = {1: 0.5, 2: 0.3, 3: 0.2}, B = {4: 0.5, 5: 0.5}, and the clauses 6 <- 1, 4 and not 6:
+    /// the values 2, 3 and 5 are in no clause. The values keep their numbers (the weights are
+    /// given by decreasing weight): 1..6 are the indexes 0..5.
+    fn problem() -> Problem {
+        let mut builder = ProblemBuilder::new();
+        builder.add_distribution(vec![0.5, 0.3, 0.2]).unwrap();
+        builder.add_distribution(vec![0.5, 0.5]).unwrap();
+        for clause in [vec![6, -1, -4], vec![-6]] {
+            builder.add_clause(clause).unwrap();
+        }
+        builder.build()
+    }
+
+    /// The key and the mass of the component that holds the two clauses
+    fn component(problem: &Problem, state: &mut SearchState) -> (CacheKey, f64) {
+        let mut extractor =
+            ComponentExtractor::new(problem, CachingScheme::new(Caching::Hybrid), state);
+        assert!(extractor.detect_components(problem, state, ComponentIndex(0)));
+        let found = extractor.components_iter(state).collect::<Vec<_>>();
+        assert_eq!(1, found.len());
+        let component = &extractor[found[0]];
+        (
+            component.get_cache_key(),
+            rational_to_f64(&component.max_probability()),
+        )
+    }
+
+    #[test]
+    fn the_key_tells_apart_sub_problems_that_differ_by_a_value_in_no_clause() {
+        // Value 3 of A is in no clause; setting it to false leaves the same clauses and the same
+        // variables in them, but the mass of the sub-problem goes from 1 to 0.8, so its bounds
+        // differ: the two keys must differ too.
+        let problem = problem();
+        let mut state = SearchState::new(&problem);
+        let (full, full_mass) = component(&problem, &mut state);
+        let mut state = SearchState::new(&problem);
+        state.set_variable(&problem, VariableIndex(2), false);
+        let (reduced, reduced_mass) = component(&problem, &mut state);
+        assert!((full_mass - 1.0).abs() < 1e-12);
+        assert!((reduced_mass - 0.8).abs() < 1e-12);
+        assert!(full != reduced);
+    }
+}

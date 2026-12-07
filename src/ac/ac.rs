@@ -16,7 +16,7 @@ use crate::common::*;
 use rustc_hash::FxHashMap;
 
 use crate::common::Solution;
-use crate::modelling::index::{DistributionIndex, VariableIndex};
+use crate::modelling::index::VariableIndex;
 use crate::modelling::problem::Problem;
 
 use super::node::*;
@@ -24,6 +24,28 @@ use malachite::rational::Rational;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct NodeIndex(pub(crate) usize);
+
+/// A leaf of the circuit: the value `value` of the distribution `distribution`, both numbered as
+/// in the input, and its weight. A leaf names the value independently of any problem, so the
+/// leaves taken from the problem before preprocessing and from the reduced one are the same.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Leaf {
+    distribution: usize,
+    value: usize,
+    weight: Rational,
+}
+
+impl Leaf {
+    /// The leaf of the probabilistic `variable` of `problem`
+    pub(crate) fn of(problem: &Problem, variable: VariableIndex) -> Self {
+        let distribution = problem[variable].distribution().unwrap();
+        Self {
+            distribution: problem[distribution].old_index(),
+            value: problem[variable].index_in_distribution().unwrap(),
+            weight: problem[variable].weight().unwrap(),
+        }
+    }
+}
 
 /// Structure representing the arithmetic circuit.
 pub(crate) struct Dac {
@@ -108,28 +130,19 @@ impl Dac {
         self.inputs[index]
     }
 
-    /// Returns, for a given distribution index and its value, the corresponding node index in the dac
-    pub(crate) fn distribution_value_node(
-        &mut self,
-        problem: &Problem,
-        distribution: DistributionIndex,
-        variable: VariableIndex,
-    ) -> NodeIndex {
-        let distribution_index = problem[distribution].old_index();
-        let value_index = problem[variable].index_in_distribution().unwrap();
-        let weight = problem[variable].weight().unwrap();
-        if let Some(x) = self
-            .distribution_mapping
-            .get(&(distribution_index, value_index))
-        {
+    /// The node of the leaf, created the first time it is asked for
+    pub(crate) fn leaf(&mut self, leaf: &Leaf) -> NodeIndex {
+        let key = (leaf.distribution, leaf.value);
+        if let Some(x) = self.distribution_mapping.get(&key) {
             *x
         } else {
-            self.nodes
-                .push(Node::distribution(distribution_index, value_index, weight));
-            self.distribution_mapping.insert(
-                (distribution_index, value_index),
-                NodeIndex(self.nodes.len() - 1),
-            );
+            self.nodes.push(Node::distribution(
+                leaf.distribution,
+                leaf.value,
+                leaf.weight.clone(),
+            ));
+            self.distribution_mapping
+                .insert(key, NodeIndex(self.nodes.len() - 1));
             NodeIndex(self.nodes.len() - 1)
         }
     }
@@ -246,5 +259,35 @@ impl std::ops::IndexMut<NodeIndex> for Dac {
 impl Default for Dac {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::modelling::builder::ProblemBuilder;
+
+    #[test]
+    fn a_leaf_is_named_by_the_input_numbering_and_created_once() {
+        // The weights are given by increasing weight, so the problem stores the value 1 (weight
+        // 0.3) second: its leaf is still value 0 of distribution 0.
+        let mut builder = ProblemBuilder::new();
+        builder.add_distribution(vec![0.3, 0.7]).unwrap();
+        builder.add_clause(vec![-1]).unwrap();
+        let problem = builder.build();
+        let leaf = Leaf::of(&problem, VariableIndex(1));
+        assert_eq!(
+            Leaf {
+                distribution: 0,
+                value: 0,
+                weight: rational(0.3),
+            },
+            leaf
+        );
+        let mut dac = Dac::new();
+        let node = dac.leaf(&leaf);
+        assert_eq!(node, dac.leaf(&leaf.clone()));
+        assert_ne!(node, dac.leaf(&Leaf::of(&problem, VariableIndex(0))));
+        assert_eq!(2, dac.number_nodes());
     }
 }
