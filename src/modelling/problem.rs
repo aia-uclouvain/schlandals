@@ -16,7 +16,8 @@ use malachite::rational::Rational;
 
 use rustc_hash::FxHashMap;
 
-/// Data structure representing the Problem.
+/// A problem: distributions, and Horn clauses over their values and deterministic variables. See
+/// the [module documentation](super).
 #[derive(Debug)]
 pub struct Problem {
     /// Vector containing the nodes of the problem
@@ -25,8 +26,6 @@ pub struct Problem {
     clauses: Vec<Clause>,
     /// Vector containing the distributions of the problem
     distributions: Vec<Distribution>,
-    /// Number of clauses in the problem
-    number_clauses_problem: usize,
     /// Used by `add_clause` to link each existing clause at most once as a child (first) and as a
     /// parent (second) of the new clause: holds the index of the last new clause it was linked to,
     /// plus one.
@@ -37,15 +36,12 @@ impl Problem {
     // --- PROBLEM CREATION --- //
 
     /// Creates a new empty implication problem
-    pub(super) fn new(n_var: usize, n_clause: usize, hashes: &mut HashGenerator) -> Self {
-        let variables = (0..n_var)
-            .map(|i| Variable::new(i, None, None, None, hashes.next()))
-            .collect();
+    pub(super) fn new(n_var: usize, hashes: &mut HashGenerator) -> Self {
+        let variables = (0..n_var).map(|_| Variable::new(hashes.next())).collect();
         Self {
             variables,
             clauses: vec![],
             distributions: vec![],
-            number_clauses_problem: n_clause,
             link_marks: vec![],
         }
     }
@@ -193,7 +189,7 @@ impl Problem {
     /// renamed by them (`crate::preprocess::reduce` decides what is kept). The kept variables of
     /// a distribution must stay contiguous; they become its values. The entities keep their ids
     /// in the input.
-    pub fn reduced(
+    pub(crate) fn reduced(
         &self,
         variables_map: &FxHashMap<VariableIndex, VariableIndex>,
         distributions_map: &FxHashMap<DistributionIndex, DistributionIndex>,
@@ -235,7 +231,6 @@ impl Problem {
             })
             .collect();
         Problem {
-            number_clauses_problem: clauses.len(),
             variables,
             clauses,
             distributions,
@@ -248,15 +243,6 @@ impl Problem {
     /// Returns the number of clause in the problem
     pub fn number_clauses(&self) -> usize {
         self.clauses.len()
-    }
-
-    pub fn last_clause_subproblem(&self) -> ClauseIndex {
-        ClauseIndex(self.clauses.len() - 1)
-    }
-
-    /// Returns the number of unlearned clauses (i.e., the number of clauses in the initial problem
-    pub fn number_clauses_problem(&self) -> usize {
-        self.number_clauses_problem
     }
 
     /// Returns the number of variable in the problem
@@ -320,16 +306,16 @@ impl Problem {
     // --- ITERATORS --- //
 
     /// Returns an iterator on all (constrained and unconstrained) the clauses of the problem
-    pub fn clauses_iter(&self) -> impl Iterator<Item = ClauseIndex> + use<> {
+    pub(crate) fn clauses_iter(&self) -> impl Iterator<Item = ClauseIndex> + use<> {
         (0..self.clauses.len()).map(ClauseIndex)
     }
 
     /// Returns an iterator on the distributions of the problem
-    pub fn distributions_iter(&self) -> impl Iterator<Item = DistributionIndex> + use<> {
+    pub(crate) fn distributions_iter(&self) -> impl Iterator<Item = DistributionIndex> + use<> {
         (0..self.distributions.len()).map(DistributionIndex)
     }
 
-    pub fn variables_iter(&self) -> impl Iterator<Item = VariableIndex> + use<> {
+    pub(crate) fn variables_iter(&self) -> impl Iterator<Item = VariableIndex> + use<> {
         (0..self.variables.len()).map(VariableIndex)
     }
 }

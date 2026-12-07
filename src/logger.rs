@@ -3,11 +3,11 @@ use peak_alloc::PeakAlloc;
 
 /// The allocator of the crate, which records the peak memory reported in the statistics.
 #[global_allocator]
-pub static PEAK_ALLOC: PeakAlloc = PeakAlloc;
+pub(crate) static PEAK_ALLOC: PeakAlloc = PeakAlloc;
 
 /// Implements a bunch of statistics that are collected during the search
 #[derive(Default)]
-pub struct Logger<const B: bool> {
+pub(crate) struct Logger<const B: bool> {
     cache_miss: usize,
     cache_access: usize,
     number_or_nodes: usize,
@@ -20,31 +20,31 @@ pub struct Logger<const B: bool> {
 }
 
 impl<const B: bool> Logger<B> {
-    pub fn cache_miss(&mut self) {
+    pub(crate) fn cache_miss(&mut self) {
         if B {
             self.cache_miss += 1;
         }
     }
 
-    pub fn cache_access(&mut self) {
+    pub(crate) fn cache_access(&mut self) {
         if B {
             self.cache_access += 1;
         }
     }
 
-    pub fn or_node(&mut self) {
+    pub(crate) fn or_node(&mut self) {
         if B {
             self.number_or_nodes += 1;
         }
     }
 
-    pub fn and_node(&mut self) {
+    pub(crate) fn and_node(&mut self) {
         if B {
             self.number_and_nodes += 1;
         }
     }
 
-    pub fn decomposition(&mut self, number_components: usize) {
+    pub(crate) fn decomposition(&mut self, number_components: usize) {
         if B {
             self.total_and_decompositions += number_components;
             if number_components > 1 {
@@ -53,25 +53,25 @@ impl<const B: bool> Logger<B> {
         }
     }
 
-    pub fn unsat(&mut self) {
+    pub(crate) fn unsat(&mut self) {
         if B {
             self.number_unsat += 1;
         }
     }
 
-    pub fn peak_memory(&mut self, peak_memory: f32) {
+    pub(crate) fn peak_memory(&mut self, peak_memory: f32) {
         if B {
             self.peak_memory = peak_memory;
         }
     }
 
-    pub fn lower_bound(&mut self, lower_bound: f64) {
+    pub(crate) fn lower_bound(&mut self, lower_bound: f64) {
         if B {
             self.lower_bound = lower_bound;
         }
     }
 
-    pub fn upper_bound(&mut self, upper_bound: f64) {
+    pub(crate) fn upper_bound(&mut self, upper_bound: f64) {
         if B {
             self.upper_bound = upper_bound;
         }
@@ -79,7 +79,7 @@ impl<const B: bool> Logger<B> {
 
     /// Records the `search` event of the data log (see `crate::diagnostics`) with the statistics
     /// collected so far, `elapsed` being the time since the start of the run.
-    pub fn log_search(&self, elapsed: std::time::Duration) {
+    pub(crate) fn log_search(&self, elapsed: std::time::Duration) {
         if B {
             let cache_hit_rate =
                 100f64 - (self.cache_miss as f64 / self.cache_access as f64) * 100.0;

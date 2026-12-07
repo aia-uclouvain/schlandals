@@ -38,13 +38,13 @@ impl CPTConstraint {
     }
 }
 
-pub struct UaiParser {
+pub(crate) struct UaiParser {
     input: PathBuf,
     evidence: OsString,
 }
 
 impl UaiParser {
-    pub fn new(input: PathBuf, evidence: OsString) -> Self {
+    pub(crate) fn new(input: PathBuf, evidence: OsString) -> Self {
         Self { input, evidence }
     }
 

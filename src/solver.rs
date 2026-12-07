@@ -38,7 +38,7 @@ type UnconstrainedDistribution = (DistributionIndex, Vec<VariableIndex>);
 /// Finally, the compiler is able to create an arithmetic circuit for any semi-ring. Currently
 /// implemented are the probability semi-ring (the default) and tensor semi-ring, which uses torch
 /// tensors (useful for automatic differentiation in learning).
-pub struct Solver<const S: bool, const C: bool> {
+pub(crate) struct Solver<const S: bool, const C: bool> {
     /// Implication problem of the (Horn) clauses in the input
     problem: Arc<Problem>,
     /// Manages (save/restore) the states (e.g., reversible primitive types)
@@ -62,7 +62,7 @@ pub struct Solver<const S: bool, const C: bool> {
 }
 
 impl<const S: bool, const C: bool> Solver<S, C> {
-    pub fn new(
+    pub(crate) fn new(
         problem: Arc<Problem>,
         state: SearchState,
         component_extractor: ComponentExtractor,
@@ -90,14 +90,14 @@ impl<const S: bool, const C: bool> Solver<S, C> {
     }
 
     /// Solves the problem represented by this solver using a DPLL-search based method.
-    pub fn search(&mut self, parameters: &SolverParameters) -> Solution {
+    pub(crate) fn search(&mut self, parameters: &SolverParameters) -> Solution {
         let max = self
             .problem
             .distributions_iter()
             .map(|d| rational(self.state.remaining(d)))
             .product::<Rational>();
         self.state.save_state();
-        if let Some(sol) = self.preprocess(&max, parameters) {
+        if let Some(sol) = self.preprocess(&max) {
             self.statistics.log_search(parameters.start.elapsed());
             return sol;
         }
@@ -106,7 +106,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         if self.problem.number_clauses() == 0 {
             let lb = self.preproc_in.clone().unwrap();
             let ub = max - self.preproc_out.clone().unwrap();
-            return Solution::new(lb, ub, parameters.start.elapsed().as_secs());
+            return Solution::new(lb, ub);
         }
         if !parameters.lds {
             let sol = self.do_discrepancy_iteration(usize::MAX, parameters.epsilon, parameters);
@@ -157,7 +157,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
 
     /// Preprocess the problem, if the problem is solved during the preprocess, return a solution.
     /// Returns None otherwise
-    fn preprocess(&mut self, max: &Rational, parameters: &SolverParameters) -> Option<Solution> {
+    fn preprocess(&mut self, max: &Rational) -> Option<Solution> {
         self.propagator.init(self.problem.number_clauses());
         let mut preprocessor = Preprocessor::new(
             &self.problem,
@@ -167,11 +167,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         );
         let preproc = preprocessor.preprocess();
         if preproc.is_none() {
-            return Some(Solution::new(
-                rational(0.0),
-                rational(0.0),
-                parameters.start.elapsed().as_secs(),
-            ));
+            return Some(Solution::new(rational(0.0), rational(0.0)));
         }
         self.preproc_in = Some(preproc.unwrap());
         let max_after_preproc = self
@@ -232,7 +228,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         );
     }
 
-    pub fn do_discrepancy_iteration(
+    pub(crate) fn do_discrepancy_iteration(
         &mut self,
         discrepancy: usize,
         eps: f64,
@@ -250,7 +246,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         let ub: Rational = rational(max)
             - (self.preproc_out.clone().unwrap() + p_out * self.preproc_in.clone().unwrap());
         //let ub: Rational = max - (self.preproc_out.clone().unwrap() + p_out * self.preproc_in.clone().unwrap());
-        Solution::new(lb, ub, parameters.start.elapsed().as_secs())
+        Solution::new(lb, ub)
     }
 
     fn pwmc(
@@ -428,15 +424,14 @@ impl<const S: bool, const C: bool> Solver<S, C> {
 }
 
 impl<const S: bool, const C: bool> Solver<S, C> {
-    pub fn compile(&mut self, parameters: &SolverParameters) -> Dac {
-        let start = Instant::now();
+    pub(crate) fn compile(&mut self, parameters: &SolverParameters) -> Dac {
         let max = self
             .problem
             .distributions_iter()
             .map(|d| rational(self.state.remaining(d)))
             .product::<Rational>();
         self.state.save_state();
-        let preproc_result = self.preprocess(&max, parameters);
+        let preproc_result = self.preprocess(&max);
         // Create the DAC and add elements from the preprocessing
         let forced_by_propagation = self.forced_from_propagation();
         self.restructure_after_preprocess(parameters);
@@ -445,9 +440,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         }
         // Perform the actual search that will fill the cache
         if self.problem.number_clauses() == 0 {
-            let mut ac = self.build_ac(true, &forced_by_propagation);
-            ac.set_compile_time(start.elapsed().as_secs());
-            return ac;
+            return self.build_ac(&forced_by_propagation);
         }
         if !parameters.lds {
             let sol = self.do_discrepancy_iteration(usize::MAX, parameters.epsilon, parameters);
@@ -455,9 +448,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             self.statistics.lower_bound(sol.bounds().0);
             self.statistics.upper_bound(sol.bounds().1);
             self.statistics.log_search(parameters.start.elapsed());
-            let mut ac = self.build_ac(sol.has_converged(0.0), &forced_by_propagation);
-            ac.set_compile_time(start.elapsed().as_secs());
-            ac
+            self.build_ac(&forced_by_propagation)
         } else {
             let mut discrepancy = 1;
             let mut complete_sol = None;
@@ -467,12 +458,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                 if parameters.start.elapsed().as_secs() < parameters.timeout
                     || complete_sol.as_ref().is_none()
                 {
-                    complete_ac =
-                        Some(self.build_ac(solution.has_converged(0.0), &forced_by_propagation));
-                    complete_ac
-                        .as_mut()
-                        .unwrap()
-                        .set_compile_time(start.elapsed().as_secs());
+                    complete_ac = Some(self.build_ac(&forced_by_propagation));
                     complete_sol = Some(solution);
                 }
                 if parameters.start.elapsed().as_secs() >= parameters.timeout
@@ -493,12 +479,11 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         }
     }
 
-    pub fn build_ac(
+    pub(crate) fn build_ac(
         &self,
-        complete: bool,
         forced_by_propagation: &(Vec<DistributionChoice>, Vec<UnconstrainedDistribution>),
     ) -> Dac {
-        let mut dac = Dac::new(complete);
+        let mut dac = Dac::new();
         // Adds the distributions in the circuit
         for distribution in self.problem.distributions_iter() {
             for v in self.problem[distribution].iter_variables() {
@@ -548,7 +533,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         dac
     }
 
-    pub fn explore_cache(
+    pub(crate) fn explore_cache(
         &self,
         dac: &mut Dac,
         cache_key_index: usize,
@@ -661,7 +646,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
 /// An entry in the cache for the search. It contains the bounds computed when the sub-problem was
 /// explored as well as various informations used by the solvers.
 #[derive(Clone)]
-pub struct CacheEntry {
+pub(crate) struct CacheEntry {
     /// The current bounds on the sub-problem
     bounds: Bounds,
     /// Maximum discrepancy used for that node
@@ -675,7 +660,7 @@ pub struct CacheEntry {
 
 impl CacheEntry {
     /// Returns a new cache entry
-    pub fn new(
+    pub(crate) fn new(
         bounds: Bounds,
         discrepancy: usize,
         distribution: Option<DistributionIndex>,
@@ -692,11 +677,11 @@ impl CacheEntry {
         }
     }
 
-    pub fn forced_choices(&self, variable: VariableIndex) -> &Vec<DistributionChoice> {
+    pub(crate) fn forced_choices(&self, variable: VariableIndex) -> &Vec<DistributionChoice> {
         &self.children.get(&variable).unwrap().forced_choices
     }
 
-    pub fn unconstrained_distribution_variables_of(
+    pub(crate) fn unconstrained_distribution_variables_of(
         &self,
         variable: VariableIndex,
     ) -> &Vec<UnconstrainedDistribution> {
@@ -707,22 +692,22 @@ impl CacheEntry {
             .unconstrained_distributions
     }
 
-    pub fn number_children(&self) -> usize {
+    pub(crate) fn number_children(&self) -> usize {
         self.children.len()
     }
 
-    pub fn variable_number_children(&self, variable: VariableIndex) -> usize {
+    pub(crate) fn variable_number_children(&self, variable: VariableIndex) -> usize {
         let entry = self.children.get(&variable).unwrap();
         entry.children_keys.len()
             + entry.forced_choices.len()
             + entry.unconstrained_distributions.len()
     }
 
-    pub fn children_variables(&self) -> Vec<VariableIndex> {
+    pub(crate) fn children_variables(&self) -> Vec<VariableIndex> {
         self.children.keys().copied().collect()
     }
 
-    pub fn child_keys(&self, variable: VariableIndex) -> Vec<usize> {
+    pub(crate) fn child_keys(&self, variable: VariableIndex) -> Vec<usize> {
         self.children.get(&variable).unwrap().children_keys.clone()
     }
 
@@ -736,14 +721,14 @@ impl CacheEntry {
 }
 
 #[derive(Default, Clone)]
-pub struct CacheChildren {
+pub(crate) struct CacheChildren {
     children_keys: Vec<usize>,
     forced_choices: Vec<DistributionChoice>,
     unconstrained_distributions: Vec<UnconstrainedDistribution>,
 }
 
 impl CacheChildren {
-    pub fn new(
+    pub(crate) fn new(
         forced_choices: Vec<DistributionChoice>,
         unconstrained_distributions: Vec<UnconstrainedDistribution>,
     ) -> Self {
@@ -754,7 +739,7 @@ impl CacheChildren {
         }
     }
 
-    pub fn add_key(&mut self, key: usize) {
+    pub(crate) fn add_key(&mut self, key: usize) {
         self.children_keys.push(key);
     }
 }
@@ -765,7 +750,7 @@ struct SearchResult {
     complete: bool,
 }
 
-pub struct SolverParameters {
+pub(crate) struct SolverParameters {
     /// Memory limit for the solving, in megabytes. When reached, the cache is cleared. Note that
     /// this parameter should not be used for compilation.
     memory_limit: u64,
@@ -784,7 +769,7 @@ pub struct SolverParameters {
 impl SolverParameters {
     /// The parameters of a run that starts now. `memory_limit` is in megabytes and `timeout` in
     /// seconds.
-    pub fn new(
+    pub(crate) fn new(
         memory_limit: u64,
         epsilon: f64,
         timeout: u64,
@@ -802,12 +787,12 @@ impl SolverParameters {
     }
 
     /// The time since the run started
-    pub fn elapsed(&self) -> std::time::Duration {
+    pub(crate) fn elapsed(&self) -> std::time::Duration {
         self.start.elapsed()
     }
 }
 
-pub enum GenericSolver {
+pub(crate) enum GenericSolver {
     Search(Solver<false, false>),
     LogSearch(Solver<true, false>),
     Compiler(Solver<false, true>),
@@ -815,7 +800,7 @@ pub enum GenericSolver {
 }
 
 /// The solver for the given heuristic and mode. Statistics are collected only if `statistics`.
-pub fn generic_solver(
+pub(crate) fn generic_solver(
     problem: Arc<Problem>,
     state: SearchState,
     component_extractor: ComponentExtractor,

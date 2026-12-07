@@ -1,6 +1,6 @@
-pub mod cnf;
-pub mod pg;
-pub mod uai;
+pub(crate) mod cnf;
+pub(crate) mod pg;
+pub(crate) mod uai;
 
 use crate::modelling::builder::ProblemBuilder;
 use crate::modelling::problem::Problem;
@@ -14,12 +14,12 @@ use cnf::*;
 use pg::*;
 use uai::*;
 
-pub trait Parser {
+pub(crate) trait Parser {
     fn problem_from_file(&self) -> crate::error::Result<Problem>;
     fn distributions_from_file(&self) -> Vec<Vec<Rational>>;
 }
 
-pub fn parser_from_input(
+pub(crate) fn parser_from_input(
     filepath: PathBuf,
     evidence: Option<OsString>,
 ) -> Box<dyn Parser + 'static> {
@@ -46,7 +46,7 @@ pub fn parser_from_input(
     }
 }
 
-pub fn evidence_from_os_string(evidence: &OsString) -> String {
+pub(crate) fn evidence_from_os_string(evidence: &OsString) -> String {
     match Path::new(evidence).try_exists() {
         Ok(v) => {
             if v {
@@ -83,7 +83,7 @@ pub fn read_problem(path: impl AsRef<Path>, query: Option<&str>) -> crate::error
 
 /// Builds the problem with the given distributions and clauses (see
 /// `crate::modelling::builder::ProblemBuilder` for the encoding).
-pub fn create_problem(
+pub(crate) fn create_problem(
     distributions: &[Vec<Rational>],
     clauses: &[Vec<isize>],
 ) -> crate::error::Result<Problem> {

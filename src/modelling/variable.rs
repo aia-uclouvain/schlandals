@@ -10,9 +10,7 @@ use rustc_hash::FxHashMap;
 
 /// Data structure that actually holds the data of a  variable of the input problem
 #[derive(Debug)]
-pub struct Variable {
-    /// The id of the variable in the input problem
-    id: usize,
+pub(crate) struct Variable {
     /// The weight of the variable. None if the variable is deterministic
     weight: Option<Rational>,
     /// Index of the variable in the distribution (from the initial problem, after sorting them by
@@ -31,18 +29,13 @@ pub struct Variable {
 }
 
 impl Variable {
-    pub(super) fn new(
-        id: usize,
-        weight: Option<Rational>,
-        index_in_distribution: Option<usize>,
-        distribution: Option<DistributionIndex>,
-        hash: u64,
-    ) -> Self {
+    /// A deterministic variable, in no clause, with the given hash. The problem then sets the
+    /// weight and the distribution of the probabilistic ones.
+    pub(super) fn new(hash: u64) -> Self {
         Self {
-            id,
-            weight,
-            index_in_distribution,
-            distribution,
+            weight: None,
+            index_in_distribution: None,
+            distribution: None,
             clauses_positive: vec![],
             clauses_negative: vec![],
             hash,
@@ -65,27 +58,22 @@ impl Variable {
     }
 
     /// Returns the distribution of the variable
-    pub fn distribution(&self) -> Option<DistributionIndex> {
+    pub(crate) fn distribution(&self) -> Option<DistributionIndex> {
         self.distribution
     }
 
     /// Returns true iff the variable is probabilistic
-    pub fn is_probabilitic(&self) -> bool {
+    pub(crate) fn is_probabilitic(&self) -> bool {
         self.weight.is_some()
     }
 
     /// Returns the weight of the variable
-    pub fn weight(&self) -> Option<Rational> {
+    pub(crate) fn weight(&self) -> Option<Rational> {
         self.weight.clone()
     }
 
-    pub fn index_in_distribution(&self) -> Option<usize> {
+    pub(crate) fn index_in_distribution(&self) -> Option<usize> {
         self.index_in_distribution
-    }
-
-    /// Returns the initial index of the variable in the problem
-    pub fn old_index(&self) -> usize {
-        self.id
     }
 
     /// Adds the clause in the positive occurence list
@@ -99,12 +87,12 @@ impl Variable {
     }
 
     /// Returns the clauses in which the variable appears with a positive polarity
-    pub fn clauses_positive(&self) -> &[ClauseIndex] {
+    pub(crate) fn clauses_positive(&self) -> &[ClauseIndex] {
         &self.clauses_positive
     }
 
     /// Returns the clauses in which the variable appears with a negative polarity
-    pub fn clauses_negative(&self) -> &[ClauseIndex] {
+    pub(crate) fn clauses_negative(&self) -> &[ClauseIndex] {
         &self.clauses_negative
     }
 
@@ -114,7 +102,7 @@ impl Variable {
     }
 
     /// Returns the hash of the variable
-    pub fn hash(&self) -> u64 {
+    pub(crate) fn hash(&self) -> u64 {
         self.hash
     }
 
@@ -125,7 +113,6 @@ impl Variable {
         clauses_map: &FxHashMap<ClauseIndex, ClauseIndex>,
     ) -> Variable {
         let mut variable = Variable {
-            id: self.id,
             weight: self.weight.clone(),
             index_in_distribution: self.index_in_distribution,
             distribution: self.distribution.map(|d| distributions_map[&d]),
@@ -144,26 +131,20 @@ impl Variable {
     }
 }
 
-impl std::fmt::Display for Variable {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "V{}", self.id + 1)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn a_variable_without_weight_is_deterministic() {
-        let v = Variable::new(0, None, None, None, 0);
+        let v = Variable::new(0);
         assert!(!v.is_probabilitic());
         assert_eq!(None, v.distribution());
     }
 
     #[test]
     fn occurrences_keep_their_order_without_duplicates() {
-        let mut v = Variable::new(0, None, None, None, 0);
+        let mut v = Variable::new(0);
         for c in [0, 2, 2, 5] {
             v.add_clause_positive_occurence(ClauseIndex(c));
         }
@@ -178,7 +159,7 @@ mod tests {
 
     #[test]
     fn renaming_the_clauses_renames_both_polarities() {
-        let mut v = Variable::new(0, None, None, None, 0);
+        let mut v = Variable::new(0);
         v.add_clause_positive_occurence(ClauseIndex(1));
         v.add_clause_positive_occurence(ClauseIndex(3));
         v.add_clause_negative_occurence(ClauseIndex(2));

@@ -24,12 +24,14 @@
 //! search), `caching`, `components`, `parsers` and `propagator`, `branching` and `preprocess`,
 //! then `solver`, which `search`, `compilation` and `learning` drive.
 
-pub mod ac;
+#![cfg_attr(not(test), warn(unreachable_pub))]
+
+mod ac;
 mod branching;
 mod caching;
-pub mod common;
+mod common;
 pub mod compilation;
-pub mod components;
+mod components;
 pub mod diagnostics;
 pub mod error;
 pub mod learning;
@@ -40,12 +42,10 @@ mod parsers;
 mod preprocess;
 mod propagator;
 pub mod search;
-pub mod search_state;
+mod search_state;
 mod solver;
 mod sparse_set;
 
-pub use common::*;
 pub use error::{Error, Result};
-pub use logger::PEAK_ALLOC;
 pub use parallel::{default_num_threads, num_threads, set_num_threads};
 pub use parsers::read_problem;

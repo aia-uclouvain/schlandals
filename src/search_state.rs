@@ -68,7 +68,7 @@ struct DistributionState {
     remaining: ReversibleF64,
 }
 
-pub struct SearchState {
+pub(crate) struct SearchState {
     trail: StateManager,
     variables: Vec<VariableState>,
     clauses: Vec<ClauseState>,
@@ -85,7 +85,7 @@ fn sparse_set_of(elements: &[ClauseIndex], trail: &mut StateManager) -> SparseSe
 impl SearchState {
     /// Creates the initial search state of the problem: no variable is fixed, every clause is
     /// active and every distribution has all its mass.
-    pub fn new(problem: &Problem) -> Self {
+    pub(crate) fn new(problem: &Problem) -> Self {
         let mut trail = StateManager::default();
         let variables = problem
             .variables_iter()
@@ -142,30 +142,30 @@ impl SearchState {
     }
 
     /// The trail, for the reversible values of the other search structures
-    pub fn trail(&self) -> &StateManager {
+    pub(crate) fn trail(&self) -> &StateManager {
         &self.trail
     }
 
     /// The trail, for the reversible values of the other search structures
-    pub fn trail_mut(&mut self) -> &mut StateManager {
+    pub(crate) fn trail_mut(&mut self) -> &mut StateManager {
         &mut self.trail
     }
 
     // --- VARIABLES --- //
 
     /// Returns the value of the variable
-    pub fn value(&self, variable: VariableIndex) -> Option<bool> {
+    pub(crate) fn value(&self, variable: VariableIndex) -> Option<bool> {
         self.trail.get_option_bool(self.variables[variable.0].value)
     }
 
     /// Returns true iff the variable is fixed
-    pub fn is_fixed(&self, variable: VariableIndex) -> bool {
+    pub(crate) fn is_fixed(&self, variable: VariableIndex) -> bool {
         self.value(variable).is_some()
     }
 
     /// Sets a variable to true or false. If it is probabilistic and set to false, its weight is
     /// removed from the remaining mass of its distribution.
-    pub fn set_variable(&mut self, problem: &Problem, variable: VariableIndex, value: bool) {
+    pub(crate) fn set_variable(&mut self, problem: &Problem, variable: VariableIndex, value: bool) {
         self.trail
             .set_option_bool(self.variables[variable.0].value, value);
 
@@ -178,7 +178,7 @@ impl SearchState {
 
     /// Returns an iterator on the constrained clauses in which the variable appears with a positive
     /// polarity
-    pub fn positive_occurrences(
+    pub(crate) fn positive_occurrences(
         &self,
         variable: VariableIndex,
     ) -> impl Iterator<Item = ClauseIndex> + '_ {
@@ -189,7 +189,7 @@ impl SearchState {
 
     /// Returns an iterator on the constrained clauses in which the variable appears with a negative
     /// polarity
-    pub fn negative_occurrences(
+    pub(crate) fn negative_occurrences(
         &self,
         variable: VariableIndex,
     ) -> impl Iterator<Item = ClauseIndex> + '_ {
@@ -199,7 +199,7 @@ impl SearchState {
     }
 
     /// Returns the number of constrained clauses in which the variable appears
-    pub fn number_clauses(&self, variable: VariableIndex) -> usize {
+    pub(crate) fn number_clauses(&self, variable: VariableIndex) -> usize {
         let state = &self.variables[variable.0];
         state.clauses_positive.len(&self.trail) + state.clauses_negative.len(&self.trail)
     }
@@ -207,69 +207,69 @@ impl SearchState {
     // --- CLAUSES --- //
 
     /// Returns true iff the clause is constrained
-    pub fn is_active(&self, clause: ClauseIndex) -> bool {
+    pub(crate) fn is_active(&self, clause: ClauseIndex) -> bool {
         self.trail.get_bool(self.clauses[clause.0].active)
     }
 
     /// Set the clause as unconstrained. This operation is reverted when the trail is restored.
-    pub fn deactivate(&mut self, clause: ClauseIndex) {
+    pub(crate) fn deactivate(&mut self, clause: ClauseIndex) {
         self.trail.set_bool(self.clauses[clause.0].active, false);
     }
 
-    pub fn set_modified(&mut self, clause: ClauseIndex) {
+    pub(crate) fn set_modified(&mut self, clause: ClauseIndex) {
         self.trail.set_bool(self.clauses[clause.0].modified, true);
     }
 
-    pub fn is_modified(&self, clause: ClauseIndex) -> bool {
+    pub(crate) fn is_modified(&self, clause: ClauseIndex) -> bool {
         self.trail.get_bool(self.clauses[clause.0].modified)
     }
 
     /// Returns true iff the clause stil has unfixed deterministic variables in its body
-    pub fn has_deterministic_in_body(&self, clause: ClauseIndex) -> bool {
+    pub(crate) fn has_deterministic_in_body(&self, clause: ClauseIndex) -> bool {
         self.trail
             .get_usize(self.clauses[clause.0].number_deterministic_in_body)
             > 0
     }
 
-    pub fn set_head_f_reachable(&mut self, clause: ClauseIndex) {
+    pub(crate) fn set_head_f_reachable(&mut self, clause: ClauseIndex) {
         self.trail
             .set_bool(self.clauses[clause.0].is_head_f_reachable, true);
     }
 
-    pub fn is_head_f_reachable(&self, clause: ClauseIndex) -> bool {
+    pub(crate) fn is_head_f_reachable(&self, clause: ClauseIndex) -> bool {
         self.trail
             .get_bool(self.clauses[clause.0].is_head_f_reachable)
     }
 
     /// Returns an iterator on the (constrained) parents of the clause
-    pub fn parents(&self, clause: ClauseIndex) -> impl Iterator<Item = ClauseIndex> + '_ {
+    pub(crate) fn parents(&self, clause: ClauseIndex) -> impl Iterator<Item = ClauseIndex> + '_ {
         self.clauses[clause.0].parents.iter(&self.trail)
     }
 
     /// Returns an iterator on the (constrained) children of the clause
-    pub fn children(&self, clause: ClauseIndex) -> impl Iterator<Item = ClauseIndex> + '_ {
+    pub(crate) fn children(&self, clause: ClauseIndex) -> impl Iterator<Item = ClauseIndex> + '_ {
         self.clauses[clause.0].children.iter(&self.trail)
     }
 
     /// Returns the number of constrained parent of the clause
-    pub fn number_constrained_parents(&self, clause: ClauseIndex) -> usize {
+    pub(crate) fn number_constrained_parents(&self, clause: ClauseIndex) -> usize {
         self.clauses[clause.0].parents.len(&self.trail)
     }
 
     /// Returns the number of constrained children of the clause
-    pub fn number_constrained_children(&self, clause: ClauseIndex) -> usize {
+    pub(crate) fn number_constrained_children(&self, clause: ClauseIndex) -> usize {
         self.clauses[clause.0].children.len(&self.trail)
     }
 
     /// Remove a parent from the parents of the clause. Reverted when the trail is restored.
-    pub fn remove_parent(&mut self, clause: ClauseIndex, parent: ClauseIndex) {
+    pub(crate) fn remove_parent(&mut self, clause: ClauseIndex, parent: ClauseIndex) {
         self.clauses[clause.0]
             .parents
             .remove(parent, &mut self.trail);
     }
 
     /// Remove a child from the children of the clause. Reverted when the trail is restored.
-    pub fn remove_child(&mut self, clause: ClauseIndex, child: ClauseIndex) {
+    pub(crate) fn remove_child(&mut self, clause: ClauseIndex, child: ClauseIndex) {
         self.clauses[clause.0]
             .children
             .remove(child, &mut self.trail);
@@ -278,7 +278,7 @@ impl SearchState {
     /// Returns true iff the clause is unit: active, with its first watched literal unfixed and the
     /// second one fixed (the second watch is only left on a fixed literal when no other literal is
     /// unfixed, see `notify_variable_value`)
-    pub fn is_unit(&self, problem: &Problem, clause: ClauseIndex) -> bool {
+    pub(crate) fn is_unit(&self, problem: &Problem, clause: ClauseIndex) -> bool {
         if !self.is_active(clause) {
             return false;
         }
@@ -292,7 +292,7 @@ impl SearchState {
     }
 
     /// Returns the last unfixed literal in the unit clause
-    pub fn unit_literal(&self, problem: &Problem, clause: ClauseIndex) -> Literal {
+    pub(crate) fn unit_literal(&self, problem: &Problem, clause: ClauseIndex) -> Literal {
         debug_assert!(self.is_unit(problem, clause));
         problem[clause].literals()[self.clauses[clause.0].watched[0]]
     }
@@ -300,12 +300,12 @@ impl SearchState {
     // --- WATCHED LITERALS --- //
 
     /// Returns the number of clauses in which the variable is watched
-    pub fn number_watchers(&self, variable: VariableIndex) -> usize {
+    pub(crate) fn number_watchers(&self, variable: VariableIndex) -> usize {
         self.watchers[variable.0].len()
     }
 
     /// Returns the i-th clause in which the variable is watched
-    pub fn watched_clause(&self, variable: VariableIndex, i: usize) -> ClauseIndex {
+    pub(crate) fn watched_clause(&self, variable: VariableIndex, i: usize) -> ClauseIndex {
         self.watchers[variable.0][i]
     }
 
@@ -314,7 +314,7 @@ impl SearchState {
     /// the clause moves from the watchers of `variable` (at position `i` in its list) to the
     /// watchers of that literal's variable. Otherwise `variable` stays watched, in second position.
     /// Returns the variable watched in second position.
-    pub fn notify_variable_value(
+    pub(crate) fn notify_variable_value(
         &mut self,
         problem: &Problem,
         clause: ClauseIndex,
@@ -342,7 +342,7 @@ impl SearchState {
 
     /// If the clause still has unfixed probabilistic variables, returns the distribution of the
     /// first of them, in the order of the clause's literals. Else, returns None.
-    pub fn constrained_distribution(
+    pub(crate) fn constrained_distribution(
         &self,
         problem: &Problem,
         clause: ClauseIndex,
@@ -360,18 +360,18 @@ impl SearchState {
     // --- DISTRIBUTIONS --- //
 
     /// Returns the number of unfixed variables in the distribution
-    pub fn size(&self, distribution: DistributionIndex) -> usize {
+    pub(crate) fn size(&self, distribution: DistributionIndex) -> usize {
         self.trail
             .get_usize(self.distributions[distribution.0].size)
     }
 
     /// Returns the sum of the weights of the unfixed variables of the distribution
-    pub fn remaining(&self, distribution: DistributionIndex) -> f64 {
+    pub(crate) fn remaining(&self, distribution: DistributionIndex) -> f64 {
         self.trail
             .get_f64(self.distributions[distribution.0].remaining)
     }
 
-    pub fn set_remaining(&mut self, distribution: DistributionIndex, value: Rational) {
+    pub(crate) fn set_remaining(&mut self, distribution: DistributionIndex, value: Rational) {
         let remaining = f64::rounding_from(value, Nearest).0;
         self.trail
             .set_f64(self.distributions[distribution.0].remaining, remaining);
@@ -386,17 +386,17 @@ impl SearchState {
         self.trail.set_usize(state.size, old_size - 1);
     }
 
-    pub fn is_constrained(&self, distribution: DistributionIndex) -> bool {
+    pub(crate) fn is_constrained(&self, distribution: DistributionIndex) -> bool {
         self.distributions[distribution.0].clauses.len(&self.trail) != 0
     }
 
-    pub fn set_unconstrained(&mut self, distribution: DistributionIndex) {
+    pub(crate) fn set_unconstrained(&mut self, distribution: DistributionIndex) {
         self.distributions[distribution.0]
             .clauses
             .remove_all(&mut self.trail);
     }
 
-    pub fn remove_clause(&mut self, distribution: DistributionIndex, clause: ClauseIndex) {
+    pub(crate) fn remove_clause(&mut self, distribution: DistributionIndex, clause: ClauseIndex) {
         self.distributions[distribution.0]
             .clauses
             .remove(clause, &mut self.trail);
@@ -406,7 +406,7 @@ impl SearchState {
 
     /// Deactivates the active clauses in which the variable appears with the given polarity and
     /// appends them to `deactivated`.
-    pub fn deactivate_occurrences(
+    pub(crate) fn deactivate_occurrences(
         &mut self,
         variable: VariableIndex,
         positive: bool,
@@ -429,7 +429,7 @@ impl SearchState {
     }
 
     /// Sets the head of the clauses in which the variable appears positively as f-reachable
-    pub fn set_head_f_reachable_of_positive_occurrences(&mut self, variable: VariableIndex) {
+    pub(crate) fn set_head_f_reachable_of_positive_occurrences(&mut self, variable: VariableIndex) {
         let state = &self.variables[variable.0];
         for clause in state.clauses_positive.iter(&self.trail) {
             self.trail
@@ -439,7 +439,7 @@ impl SearchState {
 
     /// Decrements the number of deterministic variables in the body of the clauses in which the
     /// variable appears negatively
-    pub fn decrement_deterministic_in_body_of_negative_occurrences(
+    pub(crate) fn decrement_deterministic_in_body_of_negative_occurrences(
         &mut self,
         variable: VariableIndex,
     ) {

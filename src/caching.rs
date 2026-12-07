@@ -4,12 +4,12 @@ use crate::modelling::problem::Problem;
 use crate::search_state::SearchState;
 use std::hash::Hash;
 
-pub struct CachingScheme {
+pub(crate) struct CachingScheme {
     strategy: Box<dyn CachingStrategy + Sync + Send>,
 }
 
 impl CachingScheme {
-    pub fn new(caching: Caching) -> Self {
+    pub(crate) fn new(caching: Caching) -> Self {
         let strategy: Box<dyn CachingStrategy + Sync + Send> = match caching {
             Caching::Hybrid => Box::<Hybrid>::default(),
             Caching::OmitBinary => Box::<OmitBinary>::default(),
@@ -18,7 +18,7 @@ impl CachingScheme {
         Self { strategy }
     }
 
-    pub fn get_key(
+    pub(crate) fn get_key(
         &self,
         problem: &Problem,
         clauses: &[ClauseIndex],
@@ -32,7 +32,7 @@ impl CachingScheme {
         CacheKey { hash, repr }
     }
 
-    pub fn init(&mut self, number_clauses: usize, number_vars: usize) {
+    pub(crate) fn init(&mut self, number_clauses: usize, number_vars: usize) {
         self.strategy.init(number_clauses, number_vars);
     }
 }
@@ -46,16 +46,12 @@ impl CachingScheme {
 /// two different sub-problems have different hash.
 /// Hence, we also provide an unique representation of the sub-problem, using 64 bits words, in case of hash collision.
 #[derive(Default, Clone)]
-pub struct CacheKey {
+pub(crate) struct CacheKey {
     hash: u64,
     repr: Vec<usize>,
 }
 
-impl CacheKey {
-    pub fn new(hash: u64, repr: Vec<usize>) -> Self {
-        Self { hash, repr }
-    }
-}
+impl CacheKey {}
 
 impl Hash for CacheKey {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
@@ -71,7 +67,7 @@ impl PartialEq for CacheKey {
 
 impl Eq for CacheKey {}
 
-pub trait CachingStrategy {
+pub(crate) trait CachingStrategy {
     fn get_representation(
         &self,
         problem: &Problem,
@@ -83,7 +79,7 @@ pub trait CachingStrategy {
 }
 
 #[derive(Default)]
-pub struct Hybrid {}
+pub(crate) struct Hybrid {}
 
 impl CachingStrategy for Hybrid {
     fn get_representation(
@@ -104,7 +100,7 @@ impl CachingStrategy for Hybrid {
 }
 
 #[derive(Default)]
-pub struct OmitBinary {}
+pub(crate) struct OmitBinary {}
 
 impl CachingStrategy for OmitBinary {
     fn get_representation(
@@ -130,7 +126,7 @@ impl CachingStrategy for OmitBinary {
 }
 
 #[derive(Default)]
-pub struct OmitImplicit {}
+pub(crate) struct OmitImplicit {}
 
 impl CachingStrategy for OmitImplicit {
     fn get_representation(

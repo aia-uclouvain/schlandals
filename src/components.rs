@@ -22,7 +22,7 @@ use search_trail::{ReversibleUsize, UsizeManager};
 
 /// Abstraction used as a typesafe way of retrieving a `Component`
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
-pub struct ComponentIndex(pub usize);
+pub(crate) struct ComponentIndex(pub(crate) usize);
 
 /// This structure is an extractor of component that works by doing a DFS on the component to
 /// extract sub-components. It keeps all the `ClauseIndex` in a single vector (the `clauses`
@@ -40,7 +40,7 @@ pub struct ComponentIndex(pub usize);
 /// first four indexes. Thus (assuming 0 and 1 are in the same component and 2 and 4 in another),
 /// this is a valid representation of the new vector [0, 1 | 2, 4 | 5, 7] while this is not
 /// [2, 4 | 5, 7 | 0, 1].
-pub struct ComponentExtractor {
+pub(crate) struct ComponentExtractor {
     /// The vector containing the clauses. All clauses in a component are in a contiguous part of this
     /// vector
     clauses: Vec<ClauseIndex>,
@@ -67,7 +67,7 @@ pub struct ComponentExtractor {
 
 /// A Component is identified by two integers. The first is the index in the vector of clauses at
 /// which the component starts, and the second is the size of the component.
-pub struct Component {
+pub(crate) struct Component {
     /// First index of the component
     start: usize,
     /// Size of the component
@@ -76,8 +76,6 @@ pub struct Component {
     distribution_start: usize,
     /// Number of distribution in the component
     number_distribution: usize,
-    /// Hash of the component, computed during its detection
-    hash: u64,
     /// Maximum probability of the sub-problem represented by the component (i.e., all remaining
     /// valid interpretation are models)
     max_probability: Rational,
@@ -86,22 +84,18 @@ pub struct Component {
 }
 
 impl Component {
-    pub fn max_probability(&self) -> Rational {
+    pub(crate) fn max_probability(&self) -> Rational {
         self.max_probability.clone()
     }
 
-    pub fn get_cache_key(&self) -> CacheKey {
+    pub(crate) fn get_cache_key(&self) -> CacheKey {
         self.key.clone()
-    }
-
-    pub fn number_distribution(&self) -> usize {
-        self.number_distribution
     }
 }
 
 impl ComponentExtractor {
     /// Creates a new component extractor for the implication problem `g`
-    pub fn new(g: &Problem, caching_scheme: CachingScheme, state: &mut SearchState) -> Self {
+    pub(crate) fn new(g: &Problem, caching_scheme: CachingScheme, state: &mut SearchState) -> Self {
         let mut extractor = Self {
             clauses: vec![],
             clause_positions: vec![],
@@ -122,7 +116,12 @@ impl ComponentExtractor {
 
     /// Starts again on a new problem and search state (after preprocessing reduced the problem),
     /// with the given maximum probability for the root component.
-    pub fn reset(&mut self, g: &Problem, state: &mut SearchState, max_probability: Rational) {
+    pub(crate) fn reset(
+        &mut self,
+        g: &Problem,
+        state: &mut SearchState,
+        max_probability: Rational,
+    ) {
         self.base = state.trail_mut().manage_usize(0);
         self.limit = state.trail_mut().manage_usize(1);
         self.exploration_stack.clear();
@@ -147,7 +146,6 @@ impl ComponentExtractor {
             size: g.number_clauses(),
             distribution_start: 0,
             number_distribution: g.number_distributions(),
-            hash: 0,
             max_probability,
             key: CacheKey::default(),
         }];
@@ -271,7 +269,7 @@ impl ComponentExtractor {
     /// This function is responsible of updating the data structure with the new connected
     /// components in `g` given its current assignments.
     /// Returns true iff at least one component has been detected and it contains one distribution
-    pub fn detect_components(
+    pub(crate) fn detect_components(
         &mut self,
         g: &Problem,
         state: &mut SearchState,
@@ -328,7 +326,6 @@ impl ComponentExtractor {
                         size,
                         distribution_start,
                         number_distribution,
-                        hash,
                         max_probability,
                         key,
                     });
@@ -349,14 +346,14 @@ impl ComponentExtractor {
     /// Note that this code is safe with the recursive nature of the solver. Since the components are
     /// added in the vector at the end, we never overwrite the components information by subsequent calls.
     /// It is only overwrite when backtracking in the search tree.
-    pub fn components_iter(&self, state: &SearchState) -> ComponentIterator {
+    pub(crate) fn components_iter(&self, state: &SearchState) -> ComponentIterator {
         let start = state.trail().get_usize(self.base);
         let limit = state.trail().get_usize(self.limit);
         ComponentIterator { limit, next: start }
     }
 
     /// Returns an iterator on the clauses of the given component
-    pub fn component_iter(
+    pub(crate) fn component_iter(
         &self,
         component: ComponentIndex,
     ) -> impl Iterator<Item = ClauseIndex> + '_ {
@@ -366,16 +363,12 @@ impl ComponentExtractor {
     }
 
     /// Returns the number of components
-    pub fn number_components(&self, state: &SearchState) -> usize {
+    pub(crate) fn number_components(&self, state: &SearchState) -> usize {
         state.trail().get_usize(self.limit) - state.trail().get_usize(self.base)
     }
 
-    pub fn get_comp_hash(&self, component: ComponentIndex) -> u64 {
-        self.components[component.0].hash
-    }
-
     /// Returns an iterator on the distribution of a component
-    pub fn component_distribution_iter(
+    pub(crate) fn component_distribution_iter(
         &self,
         component: ComponentIndex,
     ) -> impl Iterator<Item = DistributionIndex> + '_ {
@@ -399,7 +392,7 @@ impl std::ops::IndexMut<ComponentIndex> for ComponentExtractor {
     }
 }
 
-pub struct ComponentIterator {
+pub(crate) struct ComponentIterator {
     limit: usize,
     next: usize,
 }

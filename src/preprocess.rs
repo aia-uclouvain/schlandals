@@ -7,7 +7,7 @@ use crate::search_state::SearchState;
 use malachite::rational::Rational;
 use rustc_hash::FxHashMap;
 
-pub struct Preprocessor<'b> {
+pub(crate) struct Preprocessor<'b> {
     /// Implication problem of the input CNF formula
     problem: &'b Problem,
     /// State manager that allows to retrieve previous values when backtracking in the search tree
@@ -19,7 +19,7 @@ pub struct Preprocessor<'b> {
 }
 
 impl<'b> Preprocessor<'b> {
-    pub fn new(
+    pub(crate) fn new(
         problem: &'b Problem,
         state: &'b mut SearchState,
         propagator: &'b mut Propagator,
@@ -33,7 +33,7 @@ impl<'b> Preprocessor<'b> {
         }
     }
 
-    pub fn preprocess(&mut self) -> Option<Rational> {
+    pub(crate) fn preprocess(&mut self) -> Option<Rational> {
         let mut p = rational(1.0);
 
         for variable in self.problem.variables_iter() {
@@ -80,17 +80,17 @@ impl<'b> Preprocessor<'b> {
 
 /// The problem left after preprocessing, and which distribution of the old problem each of its
 /// distributions is.
-pub struct Reduction {
-    pub problem: Problem,
+pub(crate) struct Reduction {
+    pub(crate) problem: Problem,
     /// For each distribution of the reduced problem, its index in the old problem
-    pub old_distributions: Vec<DistributionIndex>,
+    pub(crate) old_distributions: Vec<DistributionIndex>,
 }
 
 /// Returns the problem without what preprocessing made useless: the clauses no longer active, the
 /// distributions no longer constrained, and the variables that are fixed or appear neither in a
 /// kept clause nor in a kept distribution. If no clause is left, the variables and distributions
 /// are all kept, unchanged.
-pub fn reduce(problem: &Problem, state: &SearchState) -> Reduction {
+pub(crate) fn reduce(problem: &Problem, state: &SearchState) -> Reduction {
     fn numbered<I: Copy + Eq + std::hash::Hash>(
         kept: impl Iterator<Item = I>,
         new: fn(usize) -> I,
@@ -202,8 +202,7 @@ mod tests {
         let first = &reduced[DistributionIndex(0)];
         assert_eq!(1, first.domain_size);
         assert_eq!(VariableIndex(0), first.start());
-        // The kept value is input variable 2, which keeps its id and index in the distribution.
-        assert_eq!(1, reduced[VariableIndex(0)].old_index());
+        // The kept value is input variable 2, which keeps its index in the distribution.
         assert_eq!(Some(1), reduced[VariableIndex(0)].index_in_distribution());
         assert_eq!(VariableIndex(1), reduced[DistributionIndex(1)].start());
     }

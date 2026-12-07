@@ -150,7 +150,7 @@ impl ProblemBuilder {
             .unwrap_or(0)
             .max(number_probabilistic);
         let mut hashes = HashGenerator::new(self.seed);
-        let mut problem = Problem::new(number_variables, self.clauses.len(), &mut hashes);
+        let mut problem = Problem::new(number_variables, &mut hashes);
         let variable_mapping = problem.add_distributions(&self.distributions);
         for clause in self.clauses.iter() {
             let literals = clause

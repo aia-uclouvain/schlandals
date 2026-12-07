@@ -3,7 +3,7 @@ use crate::modelling::index::DistributionIndex;
 use crate::modelling::problem::Problem;
 use crate::search_state::SearchState;
 
-pub trait BranchingDecision {
+pub(crate) trait BranchingDecision {
     fn branch_on(
         &mut self,
         g: &Problem,
@@ -17,7 +17,7 @@ pub trait BranchingDecision {
 /// This heuristic selects the clause with the minimum in degree.
 /// Then, it selects the first unfixed distribution from the clause.
 #[derive(Default)]
-pub struct MinInDegree {}
+pub(crate) struct MinInDegree {}
 
 impl BranchingDecision for MinInDegree {
     fn branch_on(
@@ -47,7 +47,7 @@ impl BranchingDecision for MinInDegree {
 }
 
 #[derive(Default)]
-pub struct MinOutDegree {}
+pub(crate) struct MinOutDegree {}
 
 impl BranchingDecision for MinOutDegree {
     fn branch_on(
@@ -77,7 +77,7 @@ impl BranchingDecision for MinOutDegree {
 }
 
 #[derive(Default)]
-pub struct Dlcs {}
+pub(crate) struct Dlcs {}
 
 impl BranchingDecision for Dlcs {
     fn branch_on(
@@ -103,7 +103,7 @@ impl BranchingDecision for Dlcs {
 }
 
 #[derive(Default)]
-pub struct DLCSVar {}
+pub(crate) struct DLCSVar {}
 
 impl BranchingDecision for DLCSVar {
     fn branch_on(

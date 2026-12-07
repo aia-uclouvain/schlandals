@@ -13,19 +13,17 @@ use rustc_hash::FxHashMap;
 
 /// A distribution of the input problem
 #[derive(Debug)]
-pub struct Distribution {
+pub(crate) struct Distribution {
     /// Id of the distribution in the problem
     id: usize,
     /// First variable in the distribution
     first: VariableIndex,
-    pub domain_size: usize,
+    pub(crate) domain_size: usize,
     /// The clauses in which a variable of the distribution appears, in the order in which they
     /// were added. We assume that the distribution do not appear twice in the same clause.
     clauses: Vec<ClauseIndex>,
     /// Sum of the weights of the variables of the distribution
     total_mass: f64,
-    /// Initial first variable of the distribution in the problem
-    old_first: VariableIndex,
 }
 
 impl Distribution {
@@ -36,7 +34,6 @@ impl Distribution {
             domain_size: size,
             clauses: vec![],
             total_mass,
-            old_first: first,
         }
     }
 
@@ -49,27 +46,22 @@ impl Distribution {
     }
 
     /// Returns the clauses in which a variable of the distribution appears
-    pub fn clauses(&self) -> &[ClauseIndex] {
+    pub(crate) fn clauses(&self) -> &[ClauseIndex] {
         &self.clauses
     }
 
     /// Returns the sum of the weights of the variables of the distribution
-    pub fn total_mass(&self) -> f64 {
+    pub(crate) fn total_mass(&self) -> f64 {
         self.total_mass
     }
 
     /// Returns the initial index of the distribution in the problem
-    pub fn old_index(&self) -> usize {
+    pub(crate) fn old_index(&self) -> usize {
         self.id
     }
 
-    /// Returns the initial first variable of the distribution in the problem
-    pub fn old_first(&self) -> VariableIndex {
-        self.old_first
-    }
-
     /// Returns the start of the distribution in the vector of variables in the problem.
-    pub fn start(&self) -> VariableIndex {
+    pub(crate) fn start(&self) -> VariableIndex {
         self.first
     }
 
@@ -93,7 +85,6 @@ impl Distribution {
             domain_size: self.domain_size,
             clauses: self.clauses.clone(),
             total_mass: self.total_mass,
-            old_first: self.old_first,
         };
         distribution.rename_clauses(clauses_map);
         distribution
@@ -107,14 +98,8 @@ impl Distribution {
     // --- ITERATOR --- //
 
     /// Returns an iterator on the variables of the distribution
-    pub fn iter_variables(&self) -> impl Iterator<Item = VariableIndex> + use<> {
+    pub(crate) fn iter_variables(&self) -> impl Iterator<Item = VariableIndex> + use<> {
         (self.first.0..(self.first.0 + self.domain_size)).map(VariableIndex)
-    }
-}
-
-impl std::fmt::Display for Distribution {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "D{}", self.id + 1)
     }
 }
 
@@ -136,7 +121,6 @@ mod tests {
             vec![VariableIndex(0), VariableIndex(1)],
             d.iter_variables().collect::<Vec<VariableIndex>>()
         );
-        assert_eq!(VariableIndex(3), d.old_first());
     }
 
     #[test]

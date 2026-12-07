@@ -34,13 +34,13 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 
-pub struct CnfParser {
+pub(crate) struct CnfParser {
     input: PathBuf,
     evidence: OsString,
 }
 
 impl CnfParser {
-    pub fn new(input: PathBuf, evidence: OsString) -> Self {
+    pub(crate) fn new(input: PathBuf, evidence: OsString) -> Self {
         Self { input, evidence }
     }
 }

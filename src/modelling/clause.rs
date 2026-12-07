@@ -11,7 +11,7 @@ use super::literal::Literal;
 use rustc_hash::FxHashMap;
 
 #[derive(Debug)]
-pub struct Clause {
+pub(crate) struct Clause {
     /// id of the clause in the input problem
     id: usize,
     /// The literals of the clause
@@ -81,44 +81,44 @@ impl Clause {
     }
 
     /// Returns the hash of the clause
-    pub fn hash(&self) -> u64 {
+    pub(crate) fn hash(&self) -> u64 {
         self.hash
     }
 
     /// Returns the children of the clause in the initial problem
-    pub fn children(&self) -> &[ClauseIndex] {
+    pub(crate) fn children(&self) -> &[ClauseIndex] {
         &self.children
     }
 
     /// Returns the parents of the clause in the initial problem
-    pub fn parents(&self) -> &[ClauseIndex] {
+    pub(crate) fn parents(&self) -> &[ClauseIndex] {
         &self.parents
     }
 
     /// Returns the number of deterministic variables in the body when the clause was created
-    pub fn initial_number_deterministic_in_body(&self) -> usize {
+    pub(crate) fn initial_number_deterministic_in_body(&self) -> usize {
         self.number_deterministic_in_body
     }
 
     /// Returns true iff the head of the clause is a probabilistic variable
-    pub fn has_probabilistic_head(&self) -> bool {
+    pub(crate) fn has_probabilistic_head(&self) -> bool {
         self.has_probabilistic_head
     }
 
     /// Returns the literals of the clause
-    pub fn literals(&self) -> &[Literal] {
+    pub(crate) fn literals(&self) -> &[Literal] {
         &self.literals
     }
 
     // --- ITERATORRS --- //
 
     /// Returns an interator on the literals of the clause
-    pub fn iter(&self) -> impl Iterator<Item = Literal> + use<'_> {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = Literal> + use<'_> {
         self.literals.iter().copied()
     }
 
     /// Returns an iterator on the variables represented by the literals of the clause
-    pub fn iter_variables(&self) -> impl Iterator<Item = VariableIndex> + '_ {
+    pub(crate) fn iter_variables(&self) -> impl Iterator<Item = VariableIndex> + '_ {
         self.literals.iter().map(|l| l.to_variable())
     }
 
@@ -167,24 +167,8 @@ impl Clause {
         clause
     }
 
-    pub fn is_binary(&self) -> bool {
+    pub(crate) fn is_binary(&self) -> bool {
         self.is_binary
-    }
-}
-
-// Writes a clause as C{id}: l1 l2 ... ln
-impl std::fmt::Display for Clause {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "C{}: {}",
-            self.id + 1,
-            self.literals
-                .iter()
-                .map(|l| format!("{}", l))
-                .collect::<Vec<String>>()
-                .join(" ")
-        )
     }
 }
 

@@ -41,7 +41,7 @@ use std::hash::Hash;
 /// We require that the type T can be used as key in a hashmap for storing the indexes.
 /// The set is created with all its elements (`from_distinct`); the search then removes elements
 /// and restores them by restoring the trail.
-pub struct SparseSet<T>
+pub(crate) struct SparseSet<T>
 where
     T: Hash + Eq + Copy,
 {
@@ -60,7 +60,7 @@ where
 {
     /// Creates a reversible sparse-set holding the given elements, in their order. The elements
     /// must be distinct.
-    pub fn from_distinct(elements: &[T], state: &mut StateManager) -> Self {
+    pub(crate) fn from_distinct(elements: &[T], state: &mut StateManager) -> Self {
         let mut indexes = FxHashMap::<T, usize>::default();
         indexes.reserve(elements.len());
         for (i, elem) in elements.iter().copied().enumerate() {
@@ -75,7 +75,7 @@ where
     }
 
     /// Removes element `elem` from the sparse-set
-    pub fn remove(&mut self, elem: T, state: &mut StateManager) {
+    pub(crate) fn remove(&mut self, elem: T, state: &mut StateManager) {
         let cur_idx = *self.indexes.get(&elem).unwrap();
         if cur_idx >= self.len(state) {
             return;
@@ -87,17 +87,17 @@ where
         state.increment_usize(self.removed);
     }
 
-    pub fn remove_all(&self, state: &mut StateManager) {
+    pub(crate) fn remove_all(&self, state: &mut StateManager) {
         state.set_usize(self.removed, self.plain.len());
     }
 
     /// Iterates over the current elements of the sparse-set
-    pub fn iter(&self, state: &StateManager) -> impl Iterator<Item = T> + '_ {
+    pub(crate) fn iter(&self, state: &StateManager) -> impl Iterator<Item = T> + '_ {
         self.plain[0..self.len(state)].iter().copied()
     }
 
     /// Returns the current size of the sparse-set
-    pub fn len(&self, state: &StateManager) -> usize {
+    pub(crate) fn len(&self, state: &StateManager) -> usize {
         self.plain.len() - state.get_usize(self.removed)
     }
 }
@@ -117,7 +117,7 @@ mod test_sparse_set {
     }
 
     #[test]
-    pub fn an_empty_set() {
+    pub(crate) fn an_empty_set() {
         let mut state = StateManager::default();
         let set = SparseSet::<usize>::from_distinct(&[], &mut state);
         assert!(set.plain.is_empty());
@@ -126,7 +126,7 @@ mod test_sparse_set {
     }
 
     #[test]
-    pub fn the_elements_keep_their_order() {
+    pub(crate) fn the_elements_keep_their_order() {
         let mut state = StateManager::default();
         let set = SparseSet::<usize>::from_distinct(&[10, 5, 43, 55], &mut state);
         assert_eq!(4, set.len(&state));
@@ -139,7 +139,7 @@ mod test_sparse_set {
     }
 
     #[test]
-    pub fn a_removed_element_is_swapped_with_the_last_one() {
+    pub(crate) fn a_removed_element_is_swapped_with_the_last_one() {
         let mut state = StateManager::default();
         let mut set = SparseSet::<usize>::from_distinct(&[10, 5, 43, 55], &mut state);
         set.remove(5, &mut state);
@@ -152,7 +152,7 @@ mod test_sparse_set {
     }
 
     #[test]
-    pub fn restoring_the_trail_restores_the_removed_elements() {
+    pub(crate) fn restoring_the_trail_restores_the_removed_elements() {
         let mut state = StateManager::default();
         let mut set = SparseSet::<usize>::from_distinct(&[10, 5, 43, 55], &mut state);
         state.save_state();
@@ -164,7 +164,7 @@ mod test_sparse_set {
     }
 
     #[test]
-    pub fn remove_all_empties_the_set_until_the_trail_is_restored() {
+    pub(crate) fn remove_all_empties_the_set_until_the_trail_is_restored() {
         let mut state = StateManager::default();
         let set = SparseSet::<usize>::from_distinct(&[10, 5, 43], &mut state);
         state.save_state();

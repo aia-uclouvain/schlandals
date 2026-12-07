@@ -32,13 +32,13 @@ impl EdgeConstraint {
     }
 }
 
-pub struct PgParser {
+pub(crate) struct PgParser {
     input: PathBuf,
     evidence: OsString,
 }
 
 impl PgParser {
-    pub fn new(input: PathBuf, evidence: OsString) -> Self {
+    pub(crate) fn new(input: PathBuf, evidence: OsString) -> Self {
         Self { input, evidence }
     }
 }

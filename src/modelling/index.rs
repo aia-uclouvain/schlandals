@@ -5,15 +5,15 @@
 
 /// Abstraction used as a typesafe way of retrieving a `Variable` in the `Problem` structure
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
-pub struct VariableIndex(pub usize);
+pub(crate) struct VariableIndex(pub(crate) usize);
 
 /// Abstraction used as a typesafe way of retrieving a `Clause` in the `Problem` structure
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Hash)]
-pub struct ClauseIndex(pub usize);
+pub(crate) struct ClauseIndex(pub(crate) usize);
 
 /// Abstraction used as a typesafe way of retrieving a `Distribution` in the `Problem` structure
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub struct DistributionIndex(pub usize);
+pub(crate) struct DistributionIndex(pub(crate) usize);
 
 // --- Operator on the indexes for the vectors --- //
 
