@@ -37,6 +37,9 @@ pub enum Error {
     /// An argument is not one the function accepts. The message names the argument and says
     /// what is wrong with it.
     InvalidArgument(String),
+    /// The time limit was reached before the function could give its result. The message says
+    /// which limit and what was not done.
+    TimeLimit(String),
     /// A file could not be read or written.
     Io {
         /// What was being done, for instance "read the problem".
@@ -62,6 +65,11 @@ impl Error {
         Self::InvalidArgument(message.into())
     }
 
+    /// An [`Error::TimeLimit`] with `message`.
+    pub fn time_limit(message: impl Into<String>) -> Self {
+        Self::TimeLimit(message.into())
+    }
+
     /// An [`Error::Io`]: `action` on `path` failed with `source`.
     pub fn io(action: impl Into<String>, path: impl Into<PathBuf>, source: std::io::Error) -> Self {
         Self::Io {
@@ -77,6 +85,7 @@ impl fmt::Display for Error {
         match self {
             Error::InvalidProblem(message) => write!(f, "invalid problem: {message}"),
             Error::InvalidArgument(message) => write!(f, "invalid argument: {message}"),
+            Error::TimeLimit(message) => write!(f, "time limit reached: {message}"),
             Error::Io {
                 action,
                 path,
@@ -109,6 +118,10 @@ mod tests {
         assert_eq!(
             "invalid argument: epsilon: must be at least 0, got -1",
             Error::invalid_argument("epsilon: must be at least 0, got -1").to_string()
+        );
+        assert_eq!(
+            "time limit reached: compilation stopped after 1 s",
+            Error::time_limit("compilation stopped after 1 s").to_string()
         );
     }
 

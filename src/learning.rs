@@ -43,11 +43,8 @@
 //! $$\frac{\partial L}{\partial \theta_{dk}} = \sum_q \ell^{\prime}(f_q, t_q) \sum_v
 //! \frac{\partial f_q}{\partial p_{dv}} \frac{\partial p_{dv}}{\partial \theta_{dk}}.$$
 //!
-//! - $\partial f_q / \partial p_{dv}$ is the sum, over the paths from the root to the leaf, of
-//!   the product of the values of the other inputs of the product nodes on the path. It is
-//!   computed top-down: each node holds the derivative of the root with respect to itself (its
-//!   path value), a sum node passes its path value to its inputs, and a product node passes its
-//!   path value times the product of its other inputs.
+//! - $\partial f_q / \partial p_{dv}$ is the gradient of the circuit of the query, computed in
+//!   two passes over it ([`ArithmeticCircuit::gradient`], derived in [`crate::ac`]).
 //! - $\partial p_{dv} / \partial \theta_{dk} = p_{dv} (\delta_{vk} - p_{dk})$. With
 //!   $Z = \sum_w \exp(\theta_{dw})$, so that $p_{dv} = \exp(\theta_{dv}) / Z$ and
 //!   $\partial Z / \partial \theta_{dk} = \exp(\theta_{dk})$, the quotient rule gives
@@ -93,8 +90,7 @@
 //! # Ok::<(), schlandals::Error>(())
 //! ```
 
-use crate::ac::ac::Dac;
-use crate::ac::node::NodeType;
+use crate::ac::ArithmeticCircuit;
 use crate::common::{rational, rational_to_f64};
 use crate::compilation::{CompilationConfig, compile_circuit};
 use crate::diagnostics::data_log;
@@ -147,8 +143,8 @@ impl Stop {
 /// `LearningConfig::default().with_epochs(100).with_loss(Loss::MSE)`. The defaults are those of
 /// the solver's command line: 6000 epochs, a learning rate of 0.3 multiplied by 0.75 every 100
 /// epochs, the [`Loss::MAE`] loss, early stopping below a mean loss of 1e-4 or after 5 epochs
-/// whose mean loss changed by less than 1e-5, no time limit, [`Initialisation::FromProblem`], no
-/// recompilation, and an exact compilation.
+/// whose mean loss changed by less than 1e-5, no time limit, [`Initialisation::FromProblem`], and
+/// the default [`CompilationConfig`].
 #[derive(Debug, Clone)]
 pub struct LearningConfig {
     compilation: CompilationConfig,
@@ -162,7 +158,6 @@ pub struct LearningConfig {
     patience: usize,
     time_limit: u64,
     initialisation: Initialisation,
-    recompilation: bool,
 }
 
 impl Default for LearningConfig {
@@ -179,7 +174,6 @@ impl Default for LearningConfig {
             patience: 5,
             time_limit: u64::MAX,
             initialisation: Initialisation::FromProblem,
-            recompilation: false,
         }
     }
 }
@@ -241,16 +235,8 @@ impl LearningConfig {
         self
     }
 
-    /// Compiles the queries again after each epoch, with the current weights. Only useful with a
-    /// partial compilation, whose circuits depend on the weights.
-    pub fn with_recompilation(mut self, recompilation: bool) -> Self {
-        self.recompilation = recompilation;
-        self
-    }
-
     /// Refuses the settings that no training accepts
     fn check(&self) -> Result<()> {
-        self.compilation.check()?;
         let invalid = |message: String| Err(Error::invalid_argument(message));
         if self.epochs == 0 {
             return invalid("epochs: must be at least 1, got 0".to_string());
@@ -322,7 +308,9 @@ impl Learned {
 /// [`Error::InvalidArgument`] if there is no query, if `targets` has not one value per query, if
 /// a target is not a probability, if the queries do not all have the distributions of the first
 /// one, if [`Initialisation::FromProblem`] is asked and a distribution of the first query has no
-/// positive weight, or if a setting of `config` is invalid (see the `with_*` methods).
+/// positive weight, or if a setting of `config` is invalid (see the `with_*` methods);
+/// [`Error::TimeLimit`] if the compilation of a query reaches the time limit of its
+/// [`CompilationConfig`].
 pub fn train(
     queries: &[Arc<Problem>],
     targets: &[f64],
@@ -332,7 +320,7 @@ pub fn train(
     check_queries(queries, targets, config.initialisation)?;
     let start = Instant::now();
     let time_limit = Duration::from_secs(config.time_limit);
-    let mut learner = Learner::new(queries, targets, config);
+    let mut learner = Learner::new(queries, targets, config)?;
 
     let mut previous_loss = 1.0;
     let mut epochs_without_change = 0;
@@ -343,8 +331,10 @@ pub fn train(
         epochs = epoch + 1;
         let learning_rate =
             config.learning_rate * config.decay.powf(((1 + epoch) / config.decay_every) as f64);
-        // Forward pass, loss and gradient of the loss of each query
-        let predictions = learner.evaluate();
+        // Forward pass (the probability of each query and its derivatives with respect to the
+        // weights), loss and gradient of the loss of each query
+        let (predictions, derivatives): (Vec<Rational>, Vec<Vec<Vec<Rational>>>) =
+            learner.forward().into_iter().unzip();
         let losses = (0..predictions.len())
             .map(|q| loss_of(config.loss, &predictions[q], &learner.targets[q]))
             .collect::<Vec<Rational>>();
@@ -353,7 +343,7 @@ pub fn train(
             .collect::<Vec<Rational>>();
         loss = losses.iter().map(rational_to_f64).sum::<f64>() / losses.len() as f64;
         // Backward pass and gradient step
-        learner.compute_gradients(&gradient_loss);
+        learner.compute_gradients(&derivatives, &gradient_loss);
         learner.update_parameters(learning_rate);
         data_log!(
             "train_epoch",
@@ -385,9 +375,6 @@ pub fn train(
         if start.elapsed() > time_limit {
             stop = Stop::TimeLimit;
             break;
-        }
-        if config.recompilation && epoch + 1 != config.epochs {
-            learner.recompile(&config.compilation)?;
         }
     }
     data_log!(
@@ -497,10 +484,8 @@ fn softmax(x: &[f64]) -> Vec<f64> {
 
 /// The circuits of the queries and the parameters being learned
 struct Learner {
-    /// The queries, kept to compile them again
-    queries: Vec<Arc<Problem>>,
     /// The circuit of each query
-    circuits: Vec<Dac>,
+    circuits: Vec<ArithmeticCircuit>,
     /// The target of each query
     targets: Vec<Rational>,
     /// The parameters $\theta$ of each distribution, whose softmax is its weights
@@ -511,7 +496,7 @@ struct Learner {
 
 impl Learner {
     /// Compiles the queries and starts the parameters. The arguments must have been checked.
-    fn new(queries: &[Arc<Problem>], targets: &[f64], config: &LearningConfig) -> Self {
+    fn new(queries: &[Arc<Problem>], targets: &[f64], config: &LearningConfig) -> Result<Self> {
         // ln of the weights, whose softmax is the weights normalised:
         // exp(ln w_v) / Σ_u exp(ln w_u) = w_v / Σ_u w_u; or 0 everywhere, whose softmax is uniform
         let parameters = queries[0]
@@ -526,15 +511,12 @@ impl Learner {
             .iter()
             .map(|p| vec![rational(0.0); p.len()])
             .collect();
-        let queries = queries.to_vec();
-        let circuits = compile_all(&queries, &config.compilation);
-        Self {
-            queries,
-            circuits,
+        Ok(Self {
+            circuits: compile_all(queries, &config.compilation)?,
             targets: targets.iter().map(|t| rational(*t)).collect(),
             parameters,
             gradients,
-        }
+        })
     }
 
     /// The current weights of each distribution
@@ -542,90 +524,72 @@ impl Learner {
         self.parameters.iter().map(|p| softmax(p)).collect()
     }
 
-    /// The probability of each query for the current weights
-    fn evaluate(&mut self) -> Vec<Rational> {
-        let probabilities = self
-            .probabilities()
+    /// The current weights of each distribution, as rationals that sum to 1 exactly: the largest
+    /// weight of each distribution is 1 minus the others. The circuits have, for a distribution
+    /// left in no clause, the sum of its values, which is then exactly 1; with weights that sum to
+    /// 1 only up to rounding, it is a rational close to 1 whose denominator grows the size of
+    /// every product it is in, and the time of the evaluation with it.
+    fn rational_probabilities(&self) -> Vec<Vec<Rational>> {
+        self.probabilities()
             .iter()
-            .map(|d| d.iter().map(|p| rational(*p)).collect())
-            .collect::<Vec<Vec<Rational>>>();
-        worker_pool().install(|| {
-            self.circuits.par_iter_mut().for_each(|circuit| {
-                circuit.reset_distributions(&probabilities);
-                circuit.evaluate();
+            .map(|d| {
+                let mut weights = d.iter().map(|p| rational(*p)).collect::<Vec<Rational>>();
+                let largest = (0..d.len()).max_by(|a, b| d[*a].total_cmp(&d[*b])).unwrap();
+                let others = (0..d.len())
+                    .filter(|v| *v != largest)
+                    .fold(rational(0.0), |acc, v| acc + &weights[v]);
+                weights[largest] = rational(1.0) - others;
+                weights
             })
-        });
-        self.circuits
-            .iter()
-            .map(|c| c.circuit_probability())
             .collect()
     }
 
-    /// Compiles the queries again with the current weights
-    fn recompile(&mut self, compilation: &CompilationConfig) -> Result<()> {
-        let probabilities = self.probabilities();
-        let reweighted = self
-            .queries
-            .iter()
-            .map(|q| q.with_weights(&probabilities).map(Arc::new))
-            .collect::<Result<Vec<Arc<Problem>>>>()?;
-        self.circuits = compile_all(&reweighted, compilation);
-        Ok(())
+    /// The probability of each query for the current weights, and its derivative with respect to
+    /// each weight (see `crate::ac`), computed on the worker pool
+    fn forward(&self) -> Vec<(Rational, Vec<Vec<Rational>>)> {
+        let probabilities = self.rational_probabilities();
+        worker_pool().install(|| {
+            self.circuits
+                .par_iter()
+                .map(|circuit| circuit.gradient_rational(&probabilities, true))
+                .collect()
+        })
     }
 
-    /// Computes $\partial L / \partial \theta$ into `gradients`, from `gradient_loss[q]`, the derivative of the loss of
-    /// query `q` in its probability (see the derivation in the module documentation). The circuits
-    /// must have been evaluated for the current weights.
-    fn compute_gradients(&mut self, gradient_loss: &[Rational]) {
-        let probabilities = self
-            .probabilities()
-            .iter()
-            .map(|d| d.iter().map(|p| rational(*p)).collect())
-            .collect::<Vec<Vec<Rational>>>();
+    /// The probability of each query for the current weights
+    #[cfg(test)]
+    fn evaluate(&self) -> Vec<Rational> {
+        self.forward().into_iter().map(|(f, _)| f).collect()
+    }
+
+    /// Computes $\partial L / \partial \theta$ into `gradients`, from the derivatives
+    /// $\partial f_q / \partial p_{dv}$ of each query and `gradient_loss[q]`, the derivative of the
+    /// loss of query `q` in its probability (see the derivation in the module documentation).
+    fn compute_gradients(
+        &mut self,
+        derivatives: &[Vec<Vec<Rational>>],
+        gradient_loss: &[Rational],
+    ) {
+        let probabilities = self.rational_probabilities();
         for gradient in self.gradients.iter_mut() {
             gradient.iter_mut().for_each(|g| *g = rational(0.0));
         }
-        for (circuit, gradient_loss) in self.circuits.iter_mut().zip(gradient_loss) {
-            circuit.zero_paths();
-            // Top-down: the path value of a node is the derivative of the root in the node
-            for node in circuit.iter_rev() {
-                let start = circuit[node].input_start();
-                let end = start + circuit[node].number_inputs();
-                let value = circuit[node].value().clone();
-                let path_value = circuit[node].path_value();
-                let is_product = circuit[node].is_product();
-                for child_index in start..end {
-                    let child = circuit.input_at(child_index);
-                    match circuit[node].get_type() {
-                        NodeType::Product => {
-                            // The product of the other inputs, the value of the node divided by
-                            // that of the child (0 if the child is 0)
-                            let mut contribution = rational(0.0);
-                            if *circuit[child].value() != 0.0 {
-                                contribution = path_value.clone() * &value / circuit[child].value();
-                            }
-                            circuit[child].add_to_path_value(contribution);
-                        }
-                        NodeType::Sum => circuit[child].add_to_path_value(path_value.clone()),
-                        NodeType::Distribution { .. } => {}
+        for (derivative, gradient_loss) in derivatives.iter().zip(gradient_loss) {
+            for (d, values) in derivative.iter().enumerate() {
+                for (v, df) in values.iter().enumerate() {
+                    if *df == 0 {
+                        continue;
                     }
-                    if let NodeType::Distribution { d, v } = circuit[child].get_type() {
-                        // g = ℓ' ∂f/∂p_dv, through this node
-                        let mut g = path_value.clone() * gradient_loss;
-                        if is_product {
-                            g *= &value;
-                            g /= &probabilities[d][v];
-                        }
-                        // Through the softmax: g p_dv (1 - p_dv) to θ_dv, -g p_dv p_dk to θ_dk
-                        let p_v = &probabilities[d][v];
-                        let mut sum_others = rational(0.0);
-                        for (k, p_k) in probabilities[d].iter().enumerate().filter(|(k, _)| *k != v)
-                        {
-                            self.gradients[d][k] -= g.clone() * p_k * p_v;
-                            sum_others += p_k;
-                        }
-                        self.gradients[d][v] += g * p_v * sum_others;
+                    // g = ℓ' ∂f/∂p_dv, then through the softmax: g p_dv (1 - p_dv) to θ_dv, with
+                    // 1 - p_dv written as the sum of the other weights, and -g p_dv p_dk to θ_dk
+                    let g = df * gradient_loss;
+                    let p_v = &probabilities[d][v];
+                    let mut sum_others = rational(0.0);
+                    for (k, p_k) in probabilities[d].iter().enumerate().filter(|(k, _)| *k != v) {
+                        self.gradients[d][k] -= g.clone() * p_k * p_v;
+                        sum_others += p_k;
                     }
+                    self.gradients[d][v] += g * p_v * sum_others;
                 }
             }
         }
@@ -642,7 +606,10 @@ impl Learner {
 }
 
 /// The circuit of each query, compiled on the worker pool
-fn compile_all(queries: &[Arc<Problem>], compilation: &CompilationConfig) -> Vec<Dac> {
+fn compile_all(
+    queries: &[Arc<Problem>],
+    compilation: &CompilationConfig,
+) -> Result<Vec<ArithmeticCircuit>> {
     worker_pool().install(|| {
         queries
             .par_iter()
@@ -683,7 +650,7 @@ mod tests {
     const START: [[f64; 2]; 2] = [[0.6, 0.4], [0.3, 0.7]];
 
     fn learner(targets: &[f64], config: &LearningConfig) -> Learner {
-        Learner::new(&two_queries(START), targets, config)
+        Learner::new(&two_queries(START), targets, config).unwrap()
     }
 
     /// The sum over the queries of the squared errors, the loss whose gradient is computed
@@ -748,7 +715,7 @@ mod tests {
     #[test]
     fn the_circuits_give_the_probability_of_the_queries() {
         // 1 - 0.6 * 0.3 = 0.82 and 0.4 * 0.3 = 0.12
-        let mut learner = learner(&[0.5, 0.5], &LearningConfig::default());
+        let learner = learner(&[0.5, 0.5], &LearningConfig::default());
         let predictions = learner
             .evaluate()
             .iter()
@@ -761,11 +728,11 @@ mod tests {
     fn the_gradient_is_the_derivative_of_the_loss() {
         // Central differences: dL/dθ ≈ (L(θ + h) - L(θ - h)) / 2h, with an error in h².
         let mut learner = learner(&[0.3, 0.9], &LearningConfig::default());
-        let predictions = learner.evaluate();
+        let (predictions, derivatives): (Vec<_>, Vec<_>) = learner.forward().into_iter().unzip();
         let gradient_loss = (0..predictions.len())
             .map(|q| loss_gradient(Loss::MSE, &predictions[q], &learner.targets[q]))
             .collect::<Vec<_>>();
-        learner.compute_gradients(&gradient_loss);
+        learner.compute_gradients(&derivatives, &gradient_loss);
         let h = 1e-6;
         for d in 0..2 {
             for v in 0..2 {
@@ -812,19 +779,6 @@ mod tests {
             .with_early_stopping(0.0, 1.0, 3);
         let learned = train(&two_queries(START), &[0.3, 0.9], &config).unwrap();
         assert_eq!((3, Stop::Converged), (learned.epochs(), learned.stop()));
-    }
-
-    #[test]
-    fn recompiling_an_exact_circuit_does_not_change_the_learning() {
-        let config = no_early_stopping().with_epochs(5);
-        let queries = two_queries(START);
-        let without = train(&queries, &[0.3, 0.9], &config).unwrap();
-        let with = train(&queries, &[0.3, 0.9], &config.with_recompilation(true)).unwrap();
-        assert!(approx(
-            &without.weights().concat(),
-            &with.weights().concat(),
-            1e-12
-        ));
     }
 
     #[test]
@@ -888,7 +842,6 @@ mod tests {
             d().with_early_stopping(-1.0, 0.0, 1),
             d().with_early_stopping(0.0, f64::INFINITY, 1),
             d().with_early_stopping(0.0, 0.0, 0),
-            d().with_compilation(CompilationConfig::default().with_epsilon(-1.0)),
         ] {
             assert!(
                 matches!(

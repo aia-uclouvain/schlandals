@@ -8,7 +8,7 @@
 //! Prints the bounds and the estimate on one line; the statistics of the run go to the data log.
 
 use clap::{Parser, ValueEnum};
-use schlandals::compilation::{self, CompilationConfig};
+use schlandals::compilation::{self, Compilation, CompilationConfig};
 use schlandals::search::{self, Branching, Caching, SearchConfig};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -83,9 +83,13 @@ struct Cli {
     /// Approximate the sub-problems
     #[arg(long)]
     approx_subproblems: bool,
-    /// Compile an arithmetic circuit and evaluate it, instead of searching
+    /// Compile an arithmetic circuit and evaluate it, instead of searching (exact only: no
+    /// epsilon, LDS or approximated sub-problems)
     #[arg(long)]
     compile: bool,
+    /// With --compile, write the circuit to this file in the DOT language of Graphviz
+    #[arg(long)]
+    dot: Option<PathBuf>,
     /// Record the statistics of the run to this file, as JSON lines
     #[arg(long)]
     data_log: Option<PathBuf>,
@@ -97,18 +101,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         schlandals::diagnostics::enable(path)?;
     }
     let problem = Arc::new(schlandals::read_problem(&cli.input, cli.query.as_deref())?);
-    let solution = if cli.compile {
+    if cli.compile {
+        if cli.epsilon != 0.0 || cli.lds || cli.approx_subproblems {
+            return Err(
+                "--compile compiles exactly: --epsilon, --lds and --approx-subproblems \
+                        are for the search"
+                    .into(),
+            );
+        }
         let mut config = CompilationConfig::default()
             .with_branching(cli.branching.into())
-            .with_caching(cli.caching.into())
-            .with_epsilon(cli.epsilon)
-            .with_lds(cli.lds)
-            .with_approximate_subproblems(cli.approx_subproblems);
+            .with_caching(cli.caching.into());
         if let Some(seconds) = cli.timeout {
             config = config.with_time_limit(seconds);
         }
-        compilation::compile(&problem, &config)?
-    } else {
+        let circuit = match compilation::compile(&problem, &config)? {
+            Compilation::Exact(circuit) => circuit,
+            _ => unreachable!("an exact compilation"),
+        };
+        schlandals::diagnostics::disable();
+        if let Some(path) = &cli.dot {
+            std::fs::write(path, circuit.to_dot())?;
+        }
+        println!(
+            "value {} | nodes {}",
+            circuit.value(),
+            circuit.number_nodes()
+        );
+        return Ok(());
+    }
+    let solution = {
         let mut config = SearchConfig::default()
             .with_branching(cli.branching.into())
             .with_caching(cli.caching.into())

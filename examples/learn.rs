@@ -55,12 +55,9 @@ struct Cli {
     /// Start from uniform distributions instead of the weights of the problem
     #[arg(long)]
     uniform: bool,
-    /// Epsilon of the compilation of the queries (partial compilation)
-    #[arg(short, long, default_value_t = 0.0)]
-    epsilon: f64,
-    /// Compile the queries again after each epoch
+    /// Time limit of the compilation of each query, in seconds
     #[arg(long)]
-    recompile: bool,
+    compile_timeout: Option<u64>,
     /// Time limit of the training, in seconds
     #[arg(short, long)]
     timeout: Option<u64>,
@@ -106,16 +103,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         schlandals::diagnostics::enable(path)?;
     }
     let (queries, targets) = read_queries(&cli.input, &cli.queries)?;
+    let mut compilation = CompilationConfig::default();
+    if let Some(seconds) = cli.compile_timeout {
+        compilation = compilation.with_time_limit(seconds);
+    }
     let mut config = LearningConfig::default()
-        .with_compilation(CompilationConfig::default().with_epsilon(cli.epsilon))
+        .with_compilation(compilation)
         .with_epochs(cli.epochs)
         .with_learning_rate(cli.lr)
         .with_learning_rate_decay(cli.lr_drop, cli.lr_every)
         .with_loss(match cli.loss {
             LossArg::Mae => Loss::MAE,
             LossArg::Mse => Loss::MSE,
-        })
-        .with_recompilation(cli.recompile);
+        });
     if cli.uniform {
         config = config.with_initialisation(Initialisation::Uniform);
     }

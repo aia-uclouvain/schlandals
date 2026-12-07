@@ -12,6 +12,10 @@
 //! mass of each distribution, so non-probabilistic weights are accepted. They are converted
 //! exactly to rationals.
 //!
+//! A weight of 0 means that the value is impossible: preprocessing sets it to false, so it is in
+//! neither the search nor a compiled circuit, which keeps them smaller. A circuit evaluated or
+//! trained with other weights still excludes it.
+//!
 //! # Example
 //!
 //! ```

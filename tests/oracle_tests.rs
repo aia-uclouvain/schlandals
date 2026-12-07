@@ -18,7 +18,7 @@
 //! satisfiable iff the least model of the definite clauses falsifies at least one literal of
 //! every negative clause.
 
-use schlandals::compilation::{self, CompilationConfig};
+use schlandals::compilation::{self, Compilation, CompilationConfig};
 use schlandals::modelling::ProblemBuilder;
 use schlandals::search::{self, Branching, SearchConfig};
 use std::io::Write;
@@ -81,8 +81,32 @@ impl Instance {
 
     /// Probability that the formula is satisfiable, by enumeration of the choices.
     fn brute_force(&self) -> f64 {
-        let n_prob = self.n_vars() - self.n_deterministic;
         let mut total = 0.0;
+        self.for_each_model(|_, weight| total += weight);
+        total
+    }
+
+    /// The weight of the models, and for each value of each distribution the weight of the
+    /// models that choose it, by enumeration of the choices.
+    fn brute_force_marginals(&self) -> (f64, Vec<Vec<f64>>) {
+        let mut total = 0.0;
+        let mut by_value: Vec<Vec<f64>> = self
+            .distributions
+            .iter()
+            .map(|d| vec![0.0; d.len()])
+            .collect();
+        self.for_each_model(|choice, weight| {
+            total += weight;
+            for (d, c) in choice.iter().enumerate() {
+                by_value[d][*c] += weight;
+            }
+        });
+        (total, by_value)
+    }
+
+    /// Calls `f` with the choice (one value per distribution) and the weight of every model.
+    fn for_each_model(&self, mut f: impl FnMut(&[usize], f64)) {
+        let n_prob = self.n_vars() - self.n_deterministic;
         let mut choice = vec![0usize; self.distributions.len()];
         loop {
             let mut weight = 1.0;
@@ -118,13 +142,13 @@ impl Instance {
                 .filter(|c| c.iter().all(|l| *l < 0))
                 .all(|c| c.iter().any(|l| !model[(-*l) as usize]));
             if satisfiable {
-                total += weight;
+                f(&choice, weight);
             }
             // Next choice
             let mut i = 0;
             loop {
                 if i == choice.len() {
-                    return total;
+                    return;
                 }
                 choice[i] += 1;
                 if choice[i] < self.distributions[i].len() {
@@ -205,14 +229,16 @@ fn solve_file(instance: &Instance, branching: Branching, compile: bool) -> Optio
     catch_unwind(AssertUnwindSafe(|| {
         if compile {
             let config = CompilationConfig::default().with_branching(branching);
-            compilation::compile(&problem, &config)
+            match compilation::compile(&problem, &config).unwrap() {
+                Compilation::Exact(circuit) => circuit.value(),
+                _ => unreachable!("an exact compilation"),
+            }
         } else {
             let config = SearchConfig::default().with_branching(branching);
-            search::solve(&problem, &config)
+            search::solve(&problem, &config).unwrap().estimate()
         }
     }))
     .ok()
-    .map(|solution| solution.unwrap().estimate())
 }
 
 fn assert_exact(instance: &Instance, branching: Branching, compile: bool, context: &str) {
@@ -478,17 +504,17 @@ fn a_distribution_with_three_values_solved_by_propagation() {
 }
 
 #[test]
-#[ignore = "parked: compile returns 0 for a trivially true formula"]
 fn compiling_a_formula_without_constraint() {
     // The only clause is the fact `3`: every choice satisfies the formula, the answer is 1.
-    // Search gives 1, compile gives 0.
+    // Search gave 1, compile 0: the root of the circuit was a product without input, which was
+    // evaluated to 0.
     let i = instance(vec![vec![0.5, 0.5]], 1, vec![vec![3]]);
     assert_exact(&i, Branching::MinInDegree, true, "reproducer");
 }
 
 #[test]
-#[ignore = "parked: unsatisfiable formula panics"]
 fn an_unsatisfiable_formula_has_probability_zero() {
+    // Compile panicked: it reduced the problem after preprocessing had found a conflict.
     let i = instance(vec![vec![0.5, 0.5]], 1, vec![vec![3], vec![-3]]);
     assert_exact(&i, Branching::MinInDegree, false, "reproducer");
     assert_exact(&i, Branching::MinInDegree, true, "reproducer");
@@ -721,5 +747,54 @@ fn preprocessing_counts_the_mass_of_a_distribution_it_leaves_in_no_clause() {
     for branching in ALL_BRANCHINGS {
         assert_exact(&i, branching, false, "reproducer");
         assert_exact(&i, branching, true, "reproducer");
+    }
+}
+
+#[test]
+fn the_circuit_gives_the_gradient_and_the_marginals() {
+    // For random queries, the marginals of the circuit are the share of the models that choose
+    // each value, by enumeration, and its gradient matches central differences of its value.
+    for seed in 0..100 {
+        let (instance, _) = Instance::random_query(seed);
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        file.write_all(instance.to_dimacs().as_bytes()).unwrap();
+        let problem = Arc::new(schlandals::read_problem(file.path(), None).unwrap());
+        let circuit = match compilation::compile(&problem, &CompilationConfig::default()).unwrap() {
+            Compilation::Exact(circuit) => circuit,
+            _ => unreachable!("an exact compilation"),
+        };
+        let weights = instance.distributions.clone();
+        let (total, by_value) = instance.brute_force_marginals();
+        let marginals = circuit.marginals(&weights).unwrap();
+        for d in 0..weights.len() {
+            for v in 0..weights[d].len() {
+                let expected = by_value[d][v] / total;
+                assert!(
+                    (marginals[d][v] - expected).abs() < 1e-9,
+                    "seed {seed}, value {v} of {d}: {} {expected}\n{}",
+                    marginals[d][v],
+                    instance.to_dimacs()
+                );
+            }
+        }
+        let (value, gradient) = circuit.gradient(&weights).unwrap();
+        assert!((value - total).abs() < 1e-9, "seed {seed}");
+        let h = 1e-6;
+        for d in 0..weights.len() {
+            for v in 0..weights[d].len() {
+                let mut above = weights.clone();
+                above[d][v] += h;
+                let mut below = weights.clone();
+                below[d][v] -= h;
+                let numeric = (circuit.evaluate(&above).unwrap()
+                    - circuit.evaluate(&below).unwrap())
+                    / (2.0 * h);
+                assert!(
+                    (numeric - gradient[d][v]).abs() < 1e-6,
+                    "seed {seed}, value {v} of {d}: {numeric} {}",
+                    gradient[d][v]
+                );
+            }
+        }
     }
 }

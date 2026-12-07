@@ -166,14 +166,14 @@
  "bayesian_networks/alarm_18.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.043227333423413415,
-  "or_nodes": 196,
+  "or_nodes": 195,
   "status": "ok",
   "ub": 0.0432273334234134
  },
  "bayesian_networks/alarm_19.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.8647675205970862,
-  "or_nodes": 196,
+  "or_nodes": 195,
   "status": "ok",
   "ub": 0.8647675205970862
  },
@@ -208,14 +208,14 @@
  "bayesian_networks/alarm_20.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.0573068269108149,
-  "or_nodes": 196,
+  "or_nodes": 195,
   "status": "ok",
   "ub": 0.05730682691081489
  },
  "bayesian_networks/alarm_21.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.03469811906869513,
-  "or_nodes": 196,
+  "or_nodes": 195,
   "status": "ok",
   "ub": 0.034698119068695125
  },
@@ -229,21 +229,21 @@
  "bayesian_networks/alarm_23.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.062398044734469166,
-  "or_nodes": 140,
+  "or_nodes": 139,
   "status": "ok",
   "ub": 0.06239804473446912
  },
  "bayesian_networks/alarm_24.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.031364368562325336,
-  "or_nodes": 140,
+  "or_nodes": 139,
   "status": "ok",
   "ub": 0.031364368562325294
  },
  "bayesian_networks/alarm_25.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.19105247273477968,
-  "or_nodes": 140,
+  "or_nodes": 139,
   "status": "ok",
   "ub": 0.19105247273477963
  },
@@ -2251,7 +2251,7 @@
  "bayesian_networks/hailfinder_49.cnf|min-out-degree": {
   "and_nodes": 0,
   "lb": 0.47238524909999874,
-  "or_nodes": 45035,
+  "or_nodes": 42827,
   "status": "ok",
   "ub": 0.4723852490999986
  },
@@ -2452,9 +2452,9 @@
   "ub": 0.4177140676365202
  },
  "bayesian_networks/hepar2_12.cnf|min-max-occurrences": {
-  "and_nodes": 20,
+  "and_nodes": 14,
   "lb": 0.4177140676365203,
-  "or_nodes": 114347,
+  "or_nodes": 113862,
   "status": "ok",
   "ub": 0.4177140676365202
  },
@@ -2466,23 +2466,23 @@
   "ub": 0.5822855623634887
  },
  "bayesian_networks/hepar2_13.cnf|min-max-occurrences": {
-  "and_nodes": 32,
+  "and_nodes": 31,
   "lb": 0.5822855623634888,
-  "or_nodes": 40409,
+  "or_nodes": 39300,
   "status": "ok",
   "ub": 0.5822855623634887
  },
  "bayesian_networks/hepar2_14.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.38140315274878667,
-  "or_nodes": 441,
+  "or_nodes": 424,
   "status": "ok",
   "ub": 0.3814031527487866
  },
  "bayesian_networks/hepar2_15.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.6185964772512225,
-  "or_nodes": 441,
+  "or_nodes": 424,
   "status": "ok",
   "ub": 0.6185964772512224
  },
@@ -2902,21 +2902,21 @@
  "bayesian_networks/hepar2_62.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.05154285697116459,
-  "or_nodes": 6259,
+  "or_nodes": 6497,
   "status": "ok",
   "ub": 0.0515428569711645
  },
  "bayesian_networks/hepar2_63.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.19870352405835895,
-  "or_nodes": 6259,
+  "or_nodes": 6497,
   "status": "ok",
   "ub": 0.19870352405835887
  },
  "bayesian_networks/hepar2_64.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.7497532489704856,
-  "or_nodes": 6259,
+  "or_nodes": 6497,
   "status": "ok",
   "ub": 0.7497532489704855
  },
@@ -3063,7 +3063,7 @@
  "bayesian_networks/hepar2_79.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.753981767959711,
-  "or_nodes": 414,
+  "or_nodes": 402,
   "status": "ok",
   "ub": 0.7539817679597108
  },
@@ -3098,14 +3098,14 @@
  "bayesian_networks/hepar2_80.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.1362829407357501,
-  "or_nodes": 414,
+  "or_nodes": 402,
   "status": "ok",
   "ub": 0.1362829407357501
  },
  "bayesian_networks/hepar2_81.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.10973492130454801,
-  "or_nodes": 414,
+  "or_nodes": 402,
   "status": "ok",
   "ub": 0.10973492130454802
  },
@@ -3231,28 +3231,28 @@
  "bayesian_networks/insurance_13.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.9688255435332244,
-  "or_nodes": 3114,
+  "or_nodes": 3156,
   "status": "ok",
   "ub": 0.9688255435332243
  },
  "bayesian_networks/insurance_14.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.015631305686276062,
-  "or_nodes": 3249,
+  "or_nodes": 3326,
   "status": "ok",
   "ub": 0.015631305686275916
  },
  "bayesian_networks/insurance_15.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.009325872316360676,
-  "or_nodes": 3249,
+  "or_nodes": 3326,
   "status": "ok",
   "ub": 0.00932587231636053
  },
  "bayesian_networks/insurance_16.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.006217277714138636,
-  "or_nodes": 3249,
+  "or_nodes": 3326,
   "status": "ok",
   "ub": 0.006217277714138491
  },
@@ -4007,7 +4007,7 @@
  "bayesian_networks/win95pts_15.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.7052474034335074,
-  "or_nodes": 60153,
+  "or_nodes": 60328,
   "status": "ok",
   "ub": 0.7052474034335073
  },
@@ -4021,7 +4021,7 @@
  "bayesian_networks/win95pts_16.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.2947525965664926,
-  "or_nodes": 59776,
+  "or_nodes": 60168,
   "status": "ok",
   "ub": 0.2947525965664926
  },
@@ -4091,7 +4091,7 @@
  "bayesian_networks/win95pts_19.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.8842265312208522,
-  "or_nodes": 6365,
+  "or_nodes": 5985,
   "status": "ok",
   "ub": 0.884226531220852
  },
@@ -4105,7 +4105,7 @@
  "bayesian_networks/win95pts_20.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.11577346877914792,
-  "or_nodes": 6152,
+  "or_nodes": 6120,
   "status": "ok",
   "ub": 0.11577346877914783
  },
@@ -4196,7 +4196,7 @@
  "bayesian_networks/win95pts_24.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.052095066712619535,
-  "or_nodes": 3849,
+  "or_nodes": 3881,
   "status": "ok",
   "ub": 0.05209506671261946
  },
@@ -4476,7 +4476,7 @@
  "bayesian_networks/win95pts_4.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.9143752749999999,
-  "or_nodes": 370,
+  "or_nodes": 388,
   "status": "ok",
   "ub": 0.914375275
  },
@@ -4721,7 +4721,7 @@
  "water_supply_network/Net1_9_23.cnf|min-out-degree": {
   "and_nodes": 0,
   "lb": 0.2896161153912544,
-  "or_nodes": 11,
+  "or_nodes": 10,
   "status": "ok",
   "ub": 0.2896161153912544
  },
@@ -4875,7 +4875,7 @@
  "water_supply_network/Net3_167_219.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.7525865656403681,
-  "or_nodes": 66,
+  "or_nodes": 61,
   "status": "ok",
   "ub": 0.7525865656403681
  },
@@ -4903,7 +4903,7 @@
  "water_supply_network/Net3_167_225.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.7525865656403681,
-  "or_nodes": 66,
+  "or_nodes": 61,
   "status": "ok",
   "ub": 0.7525865656403681
  },
@@ -4931,7 +4931,7 @@
  "water_supply_network/Net3_167_231.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.6509703336712335,
-  "or_nodes": 68,
+  "or_nodes": 63,
   "status": "ok",
   "ub": 0.6509703336712335
  },
@@ -4959,7 +4959,7 @@
  "water_supply_network/Net3_167_243.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.7525865656403681,
-  "or_nodes": 66,
+  "or_nodes": 61,
   "status": "ok",
   "ub": 0.7525865656403681
  },
@@ -4987,7 +4987,7 @@
  "water_supply_network/Net3_167_251.cnf|min-in-degree": {
   "and_nodes": 2,
   "lb": 0.7026402805973698,
-  "or_nodes": 76,
+  "or_nodes": 71,
   "status": "ok",
   "ub": 0.7026402805973698
  },
@@ -5015,7 +5015,7 @@
  "water_supply_network/Net3_167_253.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.8105740893184068,
-  "or_nodes": 70,
+  "or_nodes": 65,
   "status": "ok",
   "ub": 0.8105740893184068
  },
@@ -5344,7 +5344,7 @@
  "water_supply_network/Net3_35_231.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.6947521890188012,
-  "or_nodes": 122,
+  "or_nodes": 121,
   "status": "ok",
   "ub": 0.6947521890188012
  },
@@ -5358,7 +5358,7 @@
  "water_supply_network/Net3_35_231.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.6947521890188012,
-  "or_nodes": 122,
+  "or_nodes": 121,
   "status": "ok",
   "ub": 0.6947521890188012
  },
@@ -5400,7 +5400,7 @@
  "water_supply_network/Net3_35_251.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.7399407208665822,
-  "or_nodes": 200,
+  "or_nodes": 199,
   "status": "ok",
   "ub": 0.7399407208665822
  },
@@ -5414,7 +5414,7 @@
  "water_supply_network/Net3_35_251.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.7399407208665822,
-  "or_nodes": 200,
+  "or_nodes": 199,
   "status": "ok",
   "ub": 0.7399407208665822
  },

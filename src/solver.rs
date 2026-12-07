@@ -3,7 +3,8 @@ use rustc_hash::FxHashMap;
 use search_trail::SaveAndRestore;
 use std::sync::Arc;
 
-use crate::ac::ac::{Dac, Leaf, NodeIndex};
+use crate::ac::ArithmeticCircuit;
+use crate::ac::circuit::{Leaf, NodeIndex};
 use crate::branching::{
     BranchingDecision, MinDomain, MinInDegree, MinMaxOccurrences, MinOutDegree,
 };
@@ -63,6 +64,8 @@ pub(crate) struct Solver<const S: bool, const C: bool> {
     preproc_in: Option<Rational>,
     /// Mass of the assignments that preprocessing found to falsify the formula
     preproc_out: Option<Rational>,
+    /// Whether the last discrepancy iteration explored the whole problem
+    last_complete: bool,
     /// The caches present in the cache. Used during compilation to reconstruct the AC from the
     /// cache (follow the children of a node)
     cache_keys: Vec<CacheKey>,
@@ -87,6 +90,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             total_mass: None,
             preproc_in: None,
             preproc_out: None,
+            last_complete: true,
             cache_keys: vec![],
         }
     }
@@ -244,6 +248,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         // found and the extensions of the reduced ones,
         // ub = total_mass - (preproc_out + preproc_in * p_out).
         let result = self.pwmc(ComponentIndex(0), discrepancy, eps, parameters);
+        self.last_complete = result.complete;
         let preproc_in = self.preproc_in.clone().unwrap();
         let lb = result.bounds.0 * &preproc_in;
         let ub = self.total_mass.clone().unwrap()
@@ -286,7 +291,9 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                 component,
             );
         }
-        let mut complete = cache_entry.discrepancy < discrepancy;
+        // A sub-problem already explored completely is complete, also when it was explored with
+        // the current discrepancy (a cache hit in the same iteration)
+        let mut complete = cache_entry.is_complete() || cache_entry.discrepancy < discrepancy;
         if cache_entry.discrepancy < discrepancy && !cache_entry.is_complete() {
             let mut new_p_in = rational(0.0);
             let mut new_p_out = rational(0.0);
@@ -430,23 +437,26 @@ impl<const S: bool, const C: bool> Solver<S, C> {
 }
 
 impl<const S: bool, const C: bool> Solver<S, C> {
-    pub(crate) fn compile(&mut self, parameters: &SolverParameters) -> Dac {
+    /// The circuit of the problem, and whether it is complete (the search explored the whole
+    /// problem, not stopped by the time limit, the epsilon or the discrepancy)
+    pub(crate) fn compile(&mut self, parameters: &SolverParameters) -> (ArithmeticCircuit, bool) {
         let max = self
             .problem
             .distributions_iter()
             .map(|d| rational(self.state.remaining(d)))
             .product::<Rational>();
         self.state.save_state();
-        let preproc_result = self.preprocess(&max);
+        // Preprocessing that finds the formula unsatisfiable leaves nothing to reduce: the
+        // circuit is empty, of value 0 whatever the weights
+        if self.preprocess(&max).is_some() {
+            return (ArithmeticCircuit::default(), true);
+        }
         // Create the DAC and add elements from the preprocessing
         let forced_by_propagation = self.forced_from_propagation();
         self.restructure_after_preprocess(parameters);
-        if preproc_result.is_some() {
-            return Dac::default();
-        }
         // Perform the actual search that will fill the cache
         if self.problem.number_clauses() == 0 {
-            return self.build_ac(&forced_by_propagation);
+            return (self.build_ac(&forced_by_propagation), true);
         }
         if !parameters.lds {
             let sol = self.do_discrepancy_iteration(usize::MAX, parameters.epsilon, parameters);
@@ -454,17 +464,19 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             self.statistics.lower_bound(sol.bounds().0);
             self.statistics.upper_bound(sol.bounds().1);
             self.statistics.log_search(parameters.start.elapsed());
-            self.build_ac(&forced_by_propagation)
+            (self.build_ac(&forced_by_propagation), self.last_complete)
         } else {
             let mut discrepancy = 1;
             let mut complete_sol = None;
             let mut complete_ac = None;
+            let mut complete = false;
             loop {
                 let solution = self.do_discrepancy_iteration(discrepancy, 0.0, parameters);
                 if parameters.start.elapsed().as_secs() < parameters.timeout
                     || complete_sol.as_ref().is_none()
                 {
                     complete_ac = Some(self.build_ac(&forced_by_propagation));
+                    complete = self.last_complete;
                     complete_sol = Some(solution);
                 }
                 if parameters.start.elapsed().as_secs() >= parameters.timeout
@@ -478,7 +490,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                     self.statistics.lower_bound(sol.bounds().0);
                     self.statistics.upper_bound(sol.bounds().1);
                     self.statistics.log_search(parameters.start.elapsed());
-                    return complete_ac.unwrap();
+                    return (complete_ac.unwrap(), complete);
                 }
                 discrepancy += 1;
             }
@@ -488,14 +500,8 @@ impl<const S: bool, const C: bool> Solver<S, C> {
     pub(crate) fn build_ac(
         &self,
         forced_by_propagation: &(Vec<DistributionChoice>, Vec<UnconstrainedDistribution>),
-    ) -> Dac {
-        let mut dac = Dac::new();
-        // Adds the distributions in the circuit
-        for distribution in self.problem.distributions_iter() {
-            for v in self.problem[distribution].iter_variables() {
-                let _ = dac.leaf(&Leaf::of(&self.problem, v));
-            }
-        }
+    ) -> ArithmeticCircuit {
+        let mut dac = ArithmeticCircuit::new();
 
         let mut has_node_search = false;
         let mut root_number_children = if self
@@ -507,7 +513,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         } else {
             0
         };
-        root_number_children += forced_by_propagation.0.len() + forced_by_propagation.1.len();
+        root_number_children += forced_by_propagation.0.len();
         let root = dac.prod_node(root_number_children);
         let mut child_id = root.input_start();
 
@@ -517,16 +523,9 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             dac.add_input(child_id, distribution_node);
             child_id += 1;
         }
-        // Unconstrained distribution variables
+        // The distributions that preprocessing left in no clause multiply the whole circuit
         for values in forced_by_propagation.1.iter() {
-            let sum_node = dac.sum_node(values.len());
-            for (i, leaf) in values.iter().enumerate() {
-                let distribution_node = dac.leaf(leaf);
-                dac.add_input(sum_node.input_start() + i, distribution_node);
-            }
-            let sum_id = dac.add_node(sum_node);
-            dac.add_input(child_id, sum_id);
-            child_id += 1;
+            dac.add_free_distribution(values);
         }
 
         let mut map: FxHashMap<usize, NodeIndex> = FxHashMap::default();
@@ -541,7 +540,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
 
     pub(crate) fn explore_cache(
         &self,
-        dac: &mut Dac,
+        dac: &mut ArithmeticCircuit,
         cache_key_index: usize,
         c: &mut FxHashMap<usize, NodeIndex>,
     ) -> NodeIndex {
@@ -569,17 +568,10 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                 child_id += 1;
             }
 
-            // Adding to the new product node sum nodes for all the unconstrained distribution not summing to 1
+            // Adding to the new product node the sum of the remaining values of each distribution
+            // that the propagation left in no clause
             for values in current.unconstrained_distribution_variables_of(variable) {
-                let sum_node_unconstrained = dac.sum_node(values.len());
-                for (i, leaf) in values.iter().enumerate() {
-                    let distribution_unconstrained = dac.leaf(leaf);
-                    dac.add_input(
-                        sum_node_unconstrained.input_start() + i,
-                        distribution_unconstrained,
-                    );
-                }
-                let id = dac.add_node(sum_node_unconstrained);
+                let id = dac.leaf_sum(values);
                 dac.add_input(child_id, id);
                 child_id += 1;
             }
@@ -617,27 +609,25 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             // First, we look at the assignments
             for literal in self.propagator.assignments_iter(&self.state) {
                 let variable = literal.to_variable();
-                // Only take probabilistic variables set to true
-                if self.problem[variable].is_probabilitic()
-                    && literal.is_positive()
-                    && self.problem[variable].weight().unwrap() != 1.0
-                {
+                // Only take probabilistic variables set to true. A value of weight 1 is kept too:
+                // the circuit may be evaluated for other weights (learning).
+                if self.problem[variable].is_probabilitic() && literal.is_positive() {
                     forced_distribution_variables.push(Leaf::of(&self.problem, variable));
                 }
             }
 
-            // Then, for each unconstrained distribution, we create a sum_node, but only if the
-            // distribution has at least one value set to false.
-            // Otherwise it would always send 1.0 to the product node.
+            // Then, for each distribution that the propagation left in no clause, the sum of its
+            // remaining values. It is added even when its value is 1 (no value removed and weights
+            // that sum to 1), so that the circuit has a leaf of every distribution in every model
+            // and is right for any weights (see the documentation of `ac`): the sum is built once
+            // per set of values.
             for distribution in self.propagator.unconstrained_distributions_iter() {
-                if self.state.remaining(distribution) != 1.0 {
-                    let values = self.problem[distribution]
-                        .iter_variables()
-                        .filter(|v| !self.state.is_fixed(*v))
-                        .map(|v| Leaf::of(&self.problem, v))
-                        .collect::<Vec<Leaf>>();
-                    unconstrained_distribution_variables.push(values);
-                }
+                let values = self.problem[distribution]
+                    .iter_variables()
+                    .filter(|v| !self.state.is_fixed(*v))
+                    .map(|v| Leaf::of(&self.problem, v))
+                    .collect::<Vec<Leaf>>();
+                unconstrained_distribution_variables.push(values);
             }
         }
         (

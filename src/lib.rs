@@ -14,6 +14,7 @@
 //! - [`search`]: [`search::solve`] a problem with a [`search::SearchConfig`].
 //! - [`compilation`]: [`compilation::compile`] a problem into an arithmetic circuit with a
 //!   [`compilation::CompilationConfig`].
+//! - [`ac`]: the [`ac::ArithmeticCircuit`], evaluated, differentiated and queried for any weights.
 //! - [`learning`]: [`learning::train`] the weights of the distributions from queries with a
 //!   [`learning::LearningConfig`].
 //! - [`diagnostics`]: record statistics of the runs to a JSON-lines file.
@@ -26,7 +27,7 @@
 
 #![cfg_attr(not(test), warn(unreachable_pub))]
 
-mod ac;
+pub mod ac;
 mod branching;
 mod caching;
 mod common;
