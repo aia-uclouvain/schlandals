@@ -66,6 +66,17 @@ pub(crate) struct Solver<const S: bool, const C: bool> {
     preproc_out: Option<Rational>,
     /// Whether the last discrepancy iteration explored the whole problem
     last_complete: bool,
+    /// The sub-problems being explored, from the root, when the search stops on the global
+    /// bounds (see `Frame`)
+    frames: Vec<Frame>,
+    /// Whether the global bounds are within the epsilon: every sub-problem being explored then
+    /// stops at its next value
+    stopped: bool,
+    /// When compiling, the explorations cut by the end of the search that did not replace an
+    /// earlier one in the cache, by their index in `cache_keys`
+    cut_explorations: FxHashMap<usize, CacheEntry>,
+    /// The global bounds when the search stopped on them, of the problem left by preprocessing
+    stop_bounds: Option<(f64, f64)>,
     /// The caches present in the cache. Used during compilation to reconstruct the AC from the
     /// cache (follow the children of a node)
     cache_keys: Vec<CacheKey>,
@@ -91,6 +102,10 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             preproc_in: None,
             preproc_out: None,
             last_complete: true,
+            frames: vec![],
+            stopped: false,
+            stop_bounds: None,
+            cut_explorations: FxHashMap::default(),
             cache_keys: vec![],
         }
     }
@@ -250,9 +265,19 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         let result = self.pwmc(ComponentIndex(0), discrepancy, eps, parameters);
         self.last_complete = result.complete;
         let preproc_in = self.preproc_in.clone().unwrap();
-        let lb = result.bounds.0 * &preproc_in;
+        let lb = result.bounds.0.clone() * &preproc_in;
         let ub = self.total_mass.clone().unwrap()
-            - (self.preproc_out.clone().unwrap() + result.bounds.1 * preproc_in);
+            - (self.preproc_out.clone().unwrap() + result.bounds.1.clone() * &preproc_in);
+        // The search returns the global bounds it stopped on, or tighter ones, in the problem
+        // left by preprocessing
+        if let Some((lower, upper)) = self.stop_bounds {
+            let mass = self.component_extractor[ComponentIndex(0)].max_probability();
+            let (l, u) = (
+                rational_to_f64(&result.bounds.0),
+                rational_to_f64(&(mass - &result.bounds.1)),
+            );
+            debug_assert!(lower <= l * (1.0 + 1e-9) && u <= upper * (1.0 + 1e-9));
+        }
         Solution::new(lb, ub)
     }
 
@@ -288,19 +313,22 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         // A sub-problem not explored completely is explored again when the discrepancy is larger,
         // or when the epsilon asked is smaller than the one it was explored with: its bounds may
         // then be too wide for the guarantee (see the module documentation of `search`). It is
-        // complete if it was explored completely, or until the new exploration stops.
+        // complete if it was explored completely, or until the new exploration stops. Once the
+        // search is stopping (time limit, or global bounds within the epsilon), a sub-problem
+        // explored before is not explored again: the new exploration would stop at once, and its
+        // bounds replace the tighter ones of the cache.
+        let stopping = self.stopped || parameters.start.elapsed().as_secs() >= parameters.timeout;
         let explore = !cache_entry.is_complete()
-            && (cache_entry.discrepancy < discrepancy || eps < cache_entry.epsilon);
+            && (cache_entry.discrepancy < discrepancy || eps < cache_entry.epsilon)
+            && !(stopping && cache_entry.discrepancy > 0);
         let mut complete = cache_entry.is_complete() || explore;
         if explore {
             let mut new_p_in = rational(0.0);
             let mut new_p_out = rational(0.0);
             let distribution = cache_entry.distribution.unwrap();
-            // The circuit records only the last exploration of the sub-problem
-            if C {
-                cache_entry.branches.clear();
-                cache_entry.others.clear();
-            }
+            // When compiling, the record of this exploration (see `CacheEntry`)
+            let mut branches = vec![];
+            let mut others = vec![];
             let unsat_factor = self
                 .component_extractor
                 .component_distribution_iter(component)
@@ -321,6 +349,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             for variable in values.iter().copied() {
                 if parameters.start.elapsed().as_secs() >= parameters.timeout
                     || explored == discrepancy
+                    || self.stopped
                 {
                     complete = false;
                     break;
@@ -388,9 +417,23 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                             let number_components =
                                 self.component_extractor.number_components(&self.state);
                             let new_eps = split_epsilon(eps, number_components);
-                            for sub_component in
-                                self.component_extractor.components_iter(&self.state)
-                            {
+                            let sub_components = self
+                                .component_extractor
+                                .components_iter(&self.state)
+                                .collect::<Vec<ComponentIndex>>();
+                            // The mass of the sub-components after each one, for the global
+                            // bounds
+                            let mut masses_after = vec![1.0; sub_components.len()];
+                            if parameters.stops_globally() {
+                                for i in (0..sub_components.len().saturating_sub(1)).rev() {
+                                    masses_after[i] = masses_after[i + 1]
+                                        * rational_to_f64(
+                                            &self.component_extractor[sub_components[i + 1]]
+                                                .max_probability(),
+                                        );
+                                }
+                            }
+                            for (i, sub_component) in sub_components.iter().copied().enumerate() {
                                 let sub_maximum_probability =
                                     self.component_extractor[sub_component].max_probability();
                                 if prod_p_in == 0.0 {
@@ -405,12 +448,39 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                                     }
                                     continue;
                                 }
+                                // The bounds of the sub-problem, seen from the sub-component, for
+                                // the global bounds (see `Frame`)
+                                if parameters.stops_globally() {
+                                    let last = i + 1 == sub_components.len();
+                                    let p_f64 = rational_to_f64(&p);
+                                    self.frames.push(Frame {
+                                        lower_rest: rational_to_f64(&new_p_in),
+                                        // A difference of masses, computed exactly: in floating
+                                        // point it would lose the small bounds
+                                        upper_rest: rational_to_f64(
+                                            &(max_probability.clone()
+                                                - &new_p_out
+                                                - p.clone() * &prod_maximum_probability),
+                                        ),
+                                        lower_factor: if last {
+                                            p_f64 * rational_to_f64(&prod_p_in)
+                                        } else {
+                                            0.0
+                                        },
+                                        upper_factor: p_f64
+                                            * rational_to_f64(&prod_p_out)
+                                            * masses_after[i],
+                                    });
+                                }
                                 let sub_solution = self.pwmc(
                                     sub_component,
                                     discrepancy - explored,
                                     new_eps,
                                     parameters,
                                 );
+                                if parameters.stops_globally() {
+                                    self.frames.pop();
+                                }
                                 if !sub_solution.complete {
                                     complete = false;
                                 }
@@ -425,7 +495,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                             branch.in_lower = prod_p_in > 0.0;
                             branch.in_upper = prod_p_out > 0.0;
                             if branch.in_upper {
-                                cache_entry.branches.push(ValueRecord::Explored(branch));
+                                branches.push(ValueRecord::Explored(branch));
                             }
                         }
                         prod_p_out = prod_maximum_probability - prod_p_out;
@@ -436,20 +506,57 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                 }
                 self.restore();
                 explored += 1;
+                if parameters.stops_globally() && !self.stopped {
+                    let (lower, upper) = global_bounds(
+                        &self.frames,
+                        rational_to_f64(&new_p_in),
+                        rational_to_f64(&(max_probability.clone() - &new_p_out)),
+                    );
+                    if upper <= lower * global_factor(parameters.epsilon) {
+                        self.stopped = true;
+                        self.stop_bounds = Some((lower, upper));
+                    }
+                }
             }
             // The values not explored are counted as models in the upper bound, with any value
             // of the other distributions of the sub-problem
             if C && explored < values.len() {
                 for variable in values[explored..].iter().copied() {
-                    cache_entry
-                        .branches
-                        .push(ValueRecord::Unexplored(Leaf::of(&self.problem, variable)));
+                    branches.push(ValueRecord::Unexplored(Leaf::of(&self.problem, variable)));
                 }
-                cache_entry.others = self.distribution_leaves(component, Some(distribution));
+                others = self.distribution_leaves(component, Some(distribution));
+            }
+            // An exploration cut by the end of the search (time limit, or global bounds within
+            // the epsilon) does not replace an earlier one in the cache: the sub-problems
+            // finished before used the earlier bounds, and their circuits must still give them.
+            // The caller gets the bounds of this exploration, which the global bounds used, and
+            // its circuit is kept apart.
+            let interrupted = !complete
+                && (self.stopped || parameters.start.elapsed().as_secs() >= parameters.timeout);
+            if interrupted && cache_entry.discrepancy > 0 {
+                let bounds = (new_p_in, new_p_out);
+                let mut cache_index = cache_entry.cache_key_index;
+                if C {
+                    cache_index = self.cache_keys.len();
+                    self.cache_keys.push(cache_key.clone());
+                    let mut record = CacheEntry::new(cache_index);
+                    record.bounds = bounds.clone();
+                    record.branches = branches;
+                    record.others = others;
+                    self.cut_explorations.insert(cache_index, record);
+                }
+                self.cache.insert(cache_key, cache_entry);
+                return SearchResult {
+                    bounds,
+                    cache_index,
+                    complete,
+                };
             }
             cache_entry.discrepancy = discrepancy;
             cache_entry.epsilon = eps;
             cache_entry.bounds = (new_p_in, new_p_out);
+            cache_entry.branches = branches;
+            cache_entry.others = others;
         }
         let result = SearchResult {
             bounds: cache_entry.bounds.clone(),
@@ -605,7 +712,10 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         if let Some(child_i) = c.get(&cache_key_index) {
             return *child_i;
         }
-        let current = self.cache.get(&self.cache_keys[cache_key_index]).unwrap();
+        let current = self
+            .cut_explorations
+            .get(&cache_key_index)
+            .unwrap_or_else(|| self.cache.get(&self.cache_keys[cache_key_index]).unwrap());
         let records = current
             .branches
             .iter()
@@ -711,6 +821,49 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             unconstrained_distribution_variables,
         )
     }
+}
+
+/// A sub-problem $C_j$ being explored, as the global bounds see it (see the module documentation of
+/// `search`): its bounds are `lower_rest + lower_factor * l` and `upper_rest + upper_factor * u`,
+/// with $[l, u]$ the bounds of the sub-component $C_{j+1}$ being explored in the branch in
+/// progress.
+///
+/// The values are `f64`: the test runs after every value, and the products of rationals along
+/// the path cost more than the search itself. Their rounding errors are relative, and
+/// `global_factor` absorbs them.
+struct Frame {
+    /// $R^\ell_j$: the lower bound of the values finished
+    lower_rest: f64,
+    /// $R^u_j$: the upper bound of the values finished and of those not explored yet
+    upper_rest: f64,
+    /// $P^\ell_j$: the propagated mass of the branch times the lower bounds of the sub-components
+    /// explored before $C_{j+1}$, and 0 if some are not reached yet
+    lower_factor: f64,
+    /// $P^u_j$: the propagated mass of the branch times the upper bounds of the sub-components
+    /// explored before $C_{j+1}$ and the mass of those not reached yet
+    upper_factor: f64,
+}
+
+/// The factor that the upper bound of the root must be within, times its lower bound, for the
+/// search to stop: $(1 + \varepsilon)^2$, made smaller by a relative $10^{-9}$ so that the
+/// rounding errors of the test in floating point cannot stop the search with bounds beyond it.
+fn global_factor(epsilon: f64) -> f64 {
+    (1.0 + epsilon) * (1.0 + epsilon) * (1.0 - 1e-9)
+}
+
+/// The bounds of the root from those of the deepest sub-problem being explored, `lower` and
+/// `upper`, going up `frames` (the root first): at each frame,
+/// $\ell \leftarrow R^\ell_j + P^\ell_j \ell$ and $u \leftarrow R^u_j + P^u_j u$.
+fn global_bounds(frames: &[Frame], lower: f64, upper: f64) -> (f64, f64) {
+    frames
+        .iter()
+        .rev()
+        .fold((lower, upper), |(lower, upper), frame| {
+            (
+                frame.lower_factor * lower + frame.lower_rest,
+                frame.upper_factor * upper + frame.upper_rest,
+            )
+        })
 }
 
 /// The epsilon of each of `components` sub-components, such that the bounds of their product are
@@ -875,6 +1028,12 @@ impl SolverParameters {
         }
     }
 
+    /// Whether the search stops as soon as the bounds of the whole problem are within the
+    /// epsilon. Limited discrepancy search tests them between its iterations instead.
+    fn stops_globally(&self) -> bool {
+        self.epsilon > 0.0 && !self.lds
+    }
+
     /// The time since the run started
     pub(crate) fn elapsed(&self) -> std::time::Duration {
         self.start.elapsed()
@@ -926,6 +1085,38 @@ pub(crate) fn generic_solver(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_global_bounds_add_up_the_frames_with_their_path_factors() {
+        // Two frames above the deepest sub-problem, of bounds [l, u] = [0.2, 0.5]:
+        // bounds = R_0 + P_0 (R_1 + P_1 b) = R_0 + P_0 R_1 + P_0 P_1 b, so the factor of R_1 is
+        // G_1 = P_0 and that of the deepest bounds G_2 = P_0 P_1. The values are exact in binary.
+        let frames = [
+            Frame {
+                lower_rest: 0.125,
+                upper_rest: 0.25,
+                lower_factor: 0.5,
+                upper_factor: 0.25,
+            },
+            Frame {
+                lower_rest: 0.125,
+                upper_rest: 0.5,
+                lower_factor: 0.0,
+                upper_factor: 0.75,
+            },
+        ];
+        let (lower, upper) = global_bounds(&frames, 0.25, 0.5);
+        assert_eq!(0.125 + 0.5 * 0.125 + 0.5 * 0.0 * 0.25, lower);
+        assert_eq!(0.25 + 0.25 * 0.5 + 0.25 * 0.75 * 0.5, upper);
+        // Without frames, the bounds of the deepest sub-problem are those of the root
+        assert_eq!((0.25, 0.5), global_bounds(&[], 0.25, 0.5));
+    }
+
+    #[test]
+    fn the_stop_factor_is_just_below_the_guarantee() {
+        let factor = global_factor(0.1);
+        assert!(factor < 1.21 && factor > 1.21 * (1.0 - 1e-8));
+    }
 
     #[test]
     fn the_epsilon_split_keeps_the_product_within_the_epsilon() {

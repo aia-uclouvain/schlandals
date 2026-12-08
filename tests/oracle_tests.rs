@@ -816,7 +816,8 @@ fn lds_bounds_contain_the_count_for_any_mass() {
 #[test]
 fn partial_compilations_bound_the_count_and_its_gradient() {
     // For random queries and blocks of queries, with weights of sum 1 and of sum 3, compiled with
-    // limited discrepancy search, approximated sub-problems or a time limit of 0:
+    // limited discrepancy search, approximated sub-problems, an epsilon alone or a time limit
+    // of 0:
     // - the lower circuit is at most the count and the upper one at least, for the compiled
     //   weights and for others;
     // - the derivative of the count in each weight, the weight of the models that choose the
@@ -824,7 +825,7 @@ fn partial_compilations_bound_the_count_and_its_gradient() {
     // - the circuits are within the bounds of the search with the same settings (they are equal
     //   or tighter: a sub-problem explored again later in the iteration, with a larger
     //   discrepancy, has its last exploration in the circuit).
-    let configs: [(&str, Mode, u64); 4] = [
+    let configs: [(&str, Mode, u64); 5] = [
         (
             "first LDS iteration",
             Mode {
@@ -860,6 +861,15 @@ fn partial_compilations_bound_the_count_and_its_gradient() {
                 approx_subproblems: false,
             },
             0,
+        ),
+        (
+            "epsilon alone",
+            Mode {
+                epsilon: 1.0,
+                lds: false,
+                approx_subproblems: false,
+            },
+            u64::MAX,
         ),
     ];
     let mut bounded = 0;
@@ -958,6 +968,70 @@ fn partial_compilations_bound_the_count_and_its_gradient() {
     }
     // Most compilations are stopped before the end
     assert!(bounded > 1000, "{bounded} compilations with bounds");
+}
+
+#[test]
+fn an_epsilon_alone_stops_the_search_once_the_global_bounds_are_close() {
+    // The formula holds iff not (2 and 4) and not (3 and 5): its probability is
+    // 1 - 0.05 * 0.5 - 0.05 * 0.5 = 0.95. After the value 1 of the first distribution, of weight
+    // 0.9 and a model with any value of the second one, the bounds are [0.9, 1], within
+    // (1 + 0.1)^2: the search stops there, and goes on to the end with epsilon 0.01.
+    let i = instance(
+        vec![vec![0.9, 0.05, 0.05], vec![0.5, 0.5]],
+        2,
+        vec![vec![6, -2, -4], vec![-6], vec![7, -3, -5], vec![-7]],
+    );
+    let mode = |epsilon| Mode {
+        epsilon,
+        lds: false,
+        approx_subproblems: false,
+    };
+    let bounds = solve_bounds(&i, Branching::MinInDegree, mode(0.1)).unwrap();
+    assert!(
+        (bounds.0 - 0.9).abs() < 1e-9 && (bounds.1 - 1.0).abs() < 1e-9,
+        "{bounds:?}"
+    );
+    let bounds = solve_bounds(&i, Branching::MinInDegree, mode(0.01)).unwrap();
+    assert!(
+        (bounds.0 - 0.95).abs() < 1e-9 && (bounds.1 - 0.95).abs() < 1e-9,
+        "{bounds:?}"
+    );
+}
+
+#[test]
+fn the_global_bounds_keep_the_guarantee_and_stop_early() {
+    // Random queries, alone and in blocks of 2 to 4, with an epsilon alone and with approximated
+    // sub-problems: the bounds always meet the guarantee (a stop on global bounds computed too
+    // tight would break it), and most runs with a large epsilon stop before the end.
+    let mut stopped = 0;
+    for seed in 0..300 {
+        for blocks in 1..=4 {
+            let instance = if blocks == 1 {
+                Instance::random_query(seed).0
+            } else {
+                independent_blocks(seed, blocks)
+            };
+            for epsilon in [0.05, 0.3, 1.0, 3.0] {
+                for approx_subproblems in [false, true] {
+                    let mode = Mode {
+                        epsilon,
+                        lds: false,
+                        approx_subproblems,
+                    };
+                    let context = format!("seed {seed}, {blocks} blocks");
+                    assert_bounds(&instance, Branching::MinInDegree, mode, &context);
+                    let (lb, ub) = solve_bounds(&instance, Branching::MinInDegree, mode).unwrap();
+                    if epsilon == 1.0 && !approx_subproblems && ub > lb + TOLERANCE {
+                        stopped += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        stopped > 600,
+        "{stopped} of 1200 runs with epsilon 1 stopped early"
+    );
 }
 
 #[test]

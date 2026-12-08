@@ -16,6 +16,48 @@
 //! Statistics of the run are written to the data log when one is enabled
 //! ([`crate::diagnostics`]); the search never prints.
 //!
+//! # Stopping on the global bounds
+//!
+//! With an epsilon, the search tests the bounds of the whole problem after each value it finishes
+//! exploring, in any sub-problem, and stops everywhere as soon as they satisfy
+//! $u \le (1 + \varepsilon)^2 \ell$ (as the time limit does). The bounds of a sub-problem are
+//! sums of products of the bounds of its sub-components (see [`crate::compilation`] for the
+//! derivation); the search computes those of the root from the sub-problems it is exploring.
+//!
+//! **The open sub-problems.** In the depth-first search, the sub-problems being explored form a
+//! path $C_0 \supset C_1 \supset \dots \supset C_d$ from the root $C_0$. Each $C_j$, $j < d$, is
+//! exploring a value $v_j$, of propagated mass $p_{v_j}$, which left sub-components: $C_{j+1}$,
+//! being explored, the ones explored before it, with bounds $[\ell_s, u_s]$, and the ones not
+//! reached yet, bounded by $[0, M_s]$ (nothing is known of them, and all their assignments may be
+//! models). Every other sub-problem is finished, or not visited yet.
+//!
+//! **One step.** The bounds of $C_j$ depend on those of $C_{j+1}$ as
+//! $$\ell(C_j) = R^\ell_j + P^\ell_j \thinspace \ell(C_{j+1}), \qquad
+//!   u(C_j) = R^u_j + P^u_j \thinspace u(C_{j+1}),$$
+//! where $R_j$ is what $C_j$ has without the branch in progress (the values it finished and, in
+//! the upper bound, the values not explored yet with any value of its other distributions), and
+//! $P_j$ is the factor of the branching from $C_j$ to $C_{j+1}$: the propagated mass of the branch
+//! times the bounds of the siblings of $C_{j+1}$,
+//! $$P^\ell_j = p_{v_j} \prod_{s \text{ explored}} \ell_s \prod_{s \text{ not reached}} 0,
+//!   \qquad P^u_j = p_{v_j} \prod_{s \text{ explored}} u_s \prod_{s \text{ not reached}} M_s.$$
+//!
+//! **Unrolled.** Substituting $\ell(C_{j+1})$ in $\ell(C_j)$ from the root down,
+//! $$\ell(C_0) = R^\ell_0 + P^\ell_0 \big(R^\ell_1 + P^\ell_1 (R^\ell_2 + \dots)\big)
+//!   = \sum_{j=0}^{d-1} G^\ell_j R^\ell_j + G^\ell_d \thinspace \ell(C_d),
+//!   \qquad G^\ell_j = \prod_{i < j} P^\ell_i,$$
+//! and the same for $u$. The path factor $G_j$ weighs what $C_j$ found by the branching from the
+//! root to it. In the lower bound, a sibling not reached gives a factor 0: no model of the whole
+//! problem is known through that path until it is explored. All the coefficients are
+//! non-negative, so tighter bounds of any sub-problem give tighter bounds at the root. Preprocessing
+//! multiplies both bounds by the same factor, which the test can ignore.
+//!
+//! The search keeps $R_j$ and $P_j$ for each sub-problem of the path, and the test is one pass up
+//! the path, in floating point (products of rationals along the path would cost more than the
+//! search), with a margin of $10^{-9}$ for the rounding errors; the bounds returned are exact. When it passes, every sub-problem stops at its next value, and the bounds returned
+//! at the root are those tested (or tighter). A sub-problem whose exploration is cut that way
+//! keeps its earlier exploration in the cache, if it had one: the sub-problems finished before
+//! used it.
+//!
 //! # Approximated sub-problems
 //!
 //! With [`SearchConfig::with_approximate_subproblems`], every sub-problem $C$ of the search stops
@@ -127,7 +169,9 @@ impl SearchConfig {
     }
 
     /// Stops as soon as the estimate is within a factor $1 + \varepsilon$ of the probability,
-    /// with $\varepsilon$ = `epsilon`. 0, the default, searches until the bounds meet.
+    /// with $\varepsilon$ = `epsilon`: the search tests the bounds of the whole problem after each
+    /// value it explores (see [Stopping on the global bounds](self#stopping-on-the-global-bounds));
+    /// with LDS, between its iterations. 0, the default, searches until the bounds meet.
     pub fn with_epsilon(mut self, epsilon: f64) -> Self {
         self.epsilon = epsilon;
         self

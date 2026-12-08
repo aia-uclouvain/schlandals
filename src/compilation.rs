@@ -10,7 +10,7 @@
 //!
 //! The result is a [`Compilation`]. When the search explores the whole problem, it is
 //! [`Compilation::Exact`]: the circuit of the models. When the search is stopped before (by the
-//! time limit, by limited discrepancy search, or by approximated sub-problems), it is
+//! time limit, by an epsilon, by limited discrepancy search, or by approximated sub-problems), it is
 //! [`Compilation::Bounds`]: a circuit that counts some of the models, and one that counts the
 //! models and some of the non-models, so that for any non-negative weights
 //! $$\ell(w) \le f(w) \le u(w),$$
@@ -190,9 +190,9 @@ impl CompilationConfig {
         self
     }
 
-    /// The precision $\varepsilon$ = `epsilon` of the bounds, used with limited discrepancy
-    /// search and approximated sub-problems: they stop when the bounds $\ell \le u$ satisfy
-    /// $u \le \ell (1 + \varepsilon)^2$. 0, the default, compiles the whole problem.
+    /// Stops as soon as the bounds $\ell \le u$ of the circuits satisfy
+    /// $u \le \ell (1 + \varepsilon)^2$, with $\varepsilon$ = `epsilon`, as
+    /// [`crate::search::SearchConfig::with_epsilon`]. 0, the default, compiles the whole problem.
     pub fn with_epsilon(mut self, epsilon: f64) -> Self {
         self.epsilon = epsilon;
         self
