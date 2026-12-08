@@ -22,7 +22,7 @@
 //!   with the `with_*` methods and passed to [`solve`]; the solver itself is not public, so its
 //!   internals can change without breaking callers.
 //! - **Compilation has its own entry point**, [`crate::compilation::compile`], with its own
-//!   configuration; it returns the same [`Solution`].
+//!   configuration; it returns circuits, whose values are bounds as those of a [`Solution`].
 //!
 //! # Example
 //!

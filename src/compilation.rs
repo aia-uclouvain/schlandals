@@ -1,26 +1,103 @@
-//! Compiling a problem into an arithmetic circuit.
+//! Compiling a problem into arithmetic circuits.
 //!
 //! # Meaning
 //!
 //! [`compile`] searches the problem as [`crate::search::solve`] does, with the settings of a
-//! [`CompilationConfig`], and records the search as an [`ArithmeticCircuit`]: its leaves are the
-//! weights of the distributions, its other nodes sums and products. The circuit gives the
-//! weighted count of the models for any weights, its gradient and the marginals, each in time
-//! linear in its size (see [`crate::ac`]); the learning ([`crate::learning`]) compiles its queries
-//! so.
+//! [`CompilationConfig`], and records the search as [`ArithmeticCircuit`]s: their leaves are the
+//! weights of the distributions, their other nodes sums and products. A circuit gives a weighted
+//! count for any weights, its gradient and the marginals, each in time linear in its size (see
+//! [`crate::ac`]); the learning ([`crate::learning`]) compiles its queries so.
 //!
-//! The result is a [`Compilation`]: for now always the exact circuit. When a compilation stops
-//! before the end, it will give a pair of circuits that bound the count from below and from above
-//! (Dierckx, Dubray and Nijssen, "Learning from Logical Constraints with Lower- and Upper-Bound
-//! Arithmetic Circuits", IJCAI 2025); until then, a compilation cut by the time limit is an
-//! error. Statistics of the run are written to the data log when one is enabled
-//! ([`crate::diagnostics`]).
+//! The result is a [`Compilation`]. When the search explores the whole problem, it is
+//! [`Compilation::Exact`]: the circuit of the models. When the search is stopped before (by the
+//! time limit, by limited discrepancy search, or by approximated sub-problems), it is
+//! [`Compilation::Bounds`]: a circuit that counts some of the models, and one that counts the
+//! models and some of the non-models, so that for any non-negative weights
+//! $$\ell(w) \le f(w) \le u(w),$$
+//! with $f$ the weighted count of the models (Dierckx, Dubray and Nijssen, "Learning from Logical
+//! Constraints with Lower- and Upper-Bound Arithmetic Circuits", IJCAI 2025). Statistics of the
+//! run are written to the data log when one is enabled ([`crate::diagnostics`]).
+//!
+//! # The bounds, step by step
+//!
+//! **Notation.** A sub-problem $C$ of the search is a set of distributions, with their remaining
+//! values, and the clauses over them; it branches on one of its distributions, $D$. For a
+//! distribution $d$, $S_d$ is the sum of the weights of its remaining values. The mass of $C$,
+//! the weight of all its assignments, models or not, is
+//! $$M(C) = \prod_{d \in C} S_d = S_D \thinspace U, \qquad U = \prod_{d \in C,\thinspace d \ne D} S_d.$$
+//! Setting a value $v$ of $D$ to true and propagating either fails (every assignment with $v$
+//! falsifies the formula), or succeeds. It then gives $p_v$, the product of $w_v$, of the
+//! weights of the values that propagation set to true, and of the sums $S_d$ of the
+//! distributions it left in no clause; and the sub-components, sub-problems with no distribution
+//! in common, whose counts multiply. The weights are not assumed to sum to 1.
+//!
+//! **Lower bound.** The search adds up the models it finds:
+//! $$\mathrm{In}(C) = \sum_{v \text{ explored, propagation succeeds}} p_v
+//!   \prod_{\text{sub}} \mathrm{In}(\text{sub}).$$
+//! A term counts the models with $v$, the values that propagation forced, any value of the
+//! distributions in no clause, and a model of each sub-component found below.
+//!
+//! **Upper bound.** The search adds up the non-models it finds, $\mathrm{Out}(C)$, and the upper
+//! bound is $\mathrm{UB}(C) = M(C) - \mathrm{Out}(C)$. For an explored value $v$:
+//!
+//! 1. if propagation fails, all the assignments with $v$ are non-models: $w_v U$;
+//! 2. if it succeeds, the non-models with $v$ are those that propagation excluded,
+//!    $w_v \big(U - \prod_{d \ne D} A_d\big)$, with $A_d$ the sum of the weights of the values
+//!    of $d$ left by propagation, and those that falsify a sub-component,
+//!    $p_v \big(\prod_{\text{sub}} M(\text{sub}) - \prod_{\text{sub}} \mathrm{UB}(\text{sub})\big)$.
+//!
+//! After propagation, each distribution $d \ne D$ of $C$ is forced ($A_d$ is the weight of its
+//! true value, a factor of $p_v$), in no clause ($A_d = S_d$, a factor of $p_v$), or in exactly
+//! one sub-component (a factor of its mass). So $w_v \prod_{d \ne D} A_d = p_v
+//! \prod_{\text{sub}} M(\text{sub})$, and case 2 simplifies to
+//! $$w_v U - p_v \prod_{\text{sub}} \mathrm{UB}(\text{sub});$$
+//! case 1 is the same with the product equal to 0. Adding up the explored values, and writing
+//! $M(C) = S_D U = \sum_{v} w_v U$ over all the values of $D$, the terms $w_v U$ of the explored
+//! values cancel:
+//! $$\mathrm{UB}(C) = \Big(\sum_{v \text{ not explored}} w_v\Big) U \thinspace +
+//!   \sum_{v \text{ explored, propagation succeeds}} p_v \prod_{\text{sub}} \mathrm{UB}(\text{sub}).$$
+//! When the lower bound of a branch is already 0 after some sub-components, the others are not
+//! explored, and their upper bound is their mass: $\mathrm{UB}(\text{sub}) = M(\text{sub})$.
+//!
+//! **At the root.** Preprocessing sets values to true and leaves distributions in no clause,
+//! whose weights multiply to $I$, and excludes assignments of weight $O$; $T$ is the mass of the
+//! problem and $R$ the problem that preprocessing leaves. The search returns
+//! $\ell = I \thinspace \mathrm{In}(R)$ and $u = T - \big(O + I \thinspace \mathrm{Out}(R)\big)$.
+//! By the same argument as in case 2, $T - O = I \thinspace M(R)$, so
+//! $u = I \thinspace \mathrm{UB}(R)$.
+//!
+//! **The circuits.** $\mathrm{In}$ and $\mathrm{UB}$ are sums of products of weights, recorded
+//! from the cache as two circuits. The lower-bound circuit has, for each sub-problem, a sum with
+//! a product per explored value whose lower bound is not 0. The upper-bound circuit has the same
+//! products over the upper-bound circuits of the sub-components (and, for the sub-components not
+//! explored, the sum of the weights of each of their distributions), and a product per value not
+//! explored: its leaf times the sum of the weights of each other distribution of the
+//! sub-problem. Neither has a subtraction, so both stay in a semiring whatever the mass of the
+//! distributions (the paper writes the upper bound with $1 - w$ terms, which needs the weights
+//! of each distribution to sum to 1 and a ring). When nothing is left unexplored, the two
+//! circuits are the same and the compilation is exact.
+//!
+//! **Any weights.** Every product of either circuit has exactly one leaf, or one sum of leaves,
+//! of each distribution of its sub-problem: each circuit is the weighted count of a set of
+//! assignments, the lower one of models, the upper one of the models and of some non-models.
+//! These sets do not depend on the weights, so $\ell(w) \le f(w) \le u(w)$ for all non-negative
+//! weights, not only the compiled ones. Each count is linear in each weight (see
+//! [`crate::ac`]), and its derivative in $w_{dv}$ is the weight, without $w_{dv}$, of the
+//! assignments of its set that choose $v$ for $d$; the sets being nested,
+//! $$\frac{\partial \ell}{\partial w_{dv}} \le \frac{\partial f}{\partial w_{dv}}
+//!   \le \frac{\partial u}{\partial w_{dv}}.$$
+//! [`crate::learning`] derives from it the bounds on the gradient of the learning (Theorem 1 of
+//! the paper).
 //!
 //! # Design notes
 //!
 //! - **Its own configuration.** [`CompilationConfig`] has the settings of the search that apply
-//!   to an exact compilation; the memory limit does not (the cache of a compilation holds the
-//!   circuit and cannot be emptied). The learning holds a [`CompilationConfig`] for its queries.
+//!   to a compilation; the memory limit does not (the cache of a compilation holds the circuits
+//!   and cannot be emptied). The learning holds a [`CompilationConfig`] for its queries.
+//! - **With limited discrepancy search**, the circuits are those of the last iteration that
+//!   ended within the time limit, or of the first one. The iterations give smaller circuits with
+//!   wider bounds or larger ones with tighter bounds; the paper chooses among them, and the
+//!   compilation does not yet.
 //!
 //! # Example
 //!
@@ -46,15 +123,27 @@
 //! // With the first distribution at 0.5 / 0.5: 0.5 * 0.7 + 0.5 * 0.3
 //! let reweighted = circuit.evaluate(&[vec![0.5, 0.5], vec![0.3, 0.7]])?;
 //! assert!((reweighted - 0.5).abs() < 1e-9);
+//!
+//! // With limited discrepancy search, stopped at the first iteration (an epsilon of 2 accepts
+//! // bounds within a factor 9): it explores only the first value of the first distribution,
+//! // 2 (the values are ordered by decreasing weight), which forces 3. The lower bound counts that
+//! // model, 0.8 * 0.3; the upper bound adds the value 1 with any value of the second
+//! // distribution, 0.2 * (0.3 + 0.7).
+//! let config = CompilationConfig::default().with_lds(true).with_epsilon(2.0);
+//! let compilation = compilation::compile(&problem, &config)?;
+//! assert!(matches!(compilation, Compilation::Bounds { .. }));
+//! assert!((compilation.lower().value() - 0.24).abs() < 1e-9);
+//! assert!((compilation.upper().value() - 0.44).abs() < 1e-9);
 //! # Ok::<(), schlandals::Error>(())
 //! ```
 
 use crate::caching::CachingScheme;
 use crate::components::ComponentExtractor;
 use crate::diagnostics::{self, data_log};
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::modelling::problem::Problem;
 use crate::propagator::Propagator;
+use crate::search::check_epsilon;
 use crate::search_state::SearchState;
 use crate::solver::{GenericSolver, SolverParameters, generic_solver};
 use std::sync::Arc;
@@ -62,14 +151,17 @@ use std::sync::Arc;
 pub use crate::ac::ArithmeticCircuit;
 pub use crate::common::{Branching, Caching};
 
-/// The settings of a compilation. Built from the default (no time limit, the
+/// The settings of a compilation. Built from the default (exact compilation, no time limit, the
 /// [`Branching::MinInDegree`] heuristic and [`Caching::Hybrid`] keys) with the `with_*` methods:
-/// `CompilationConfig::default().with_time_limit(60)`.
+/// `CompilationConfig::default().with_lds(true).with_time_limit(60)`.
 #[derive(Debug, Clone)]
 pub struct CompilationConfig {
     branching: Branching,
     caching: Caching,
+    epsilon: f64,
     time_limit: u64,
+    lds: bool,
+    approximate_subproblems: bool,
 }
 
 impl Default for CompilationConfig {
@@ -77,7 +169,10 @@ impl Default for CompilationConfig {
         Self {
             branching: Branching::MinInDegree,
             caching: Caching::Hybrid,
+            epsilon: 0.0,
             time_limit: u64::MAX,
+            lds: false,
+            approximate_subproblems: false,
         }
     }
 }
@@ -95,10 +190,36 @@ impl CompilationConfig {
         self
     }
 
-    /// Stops the compilation after `seconds` seconds: [`compile`] then fails.
+    /// The precision $\varepsilon$ = `epsilon` of the bounds, used with limited discrepancy
+    /// search and approximated sub-problems: they stop when the bounds $\ell \le u$ satisfy
+    /// $u \le \ell (1 + \varepsilon)^2$. 0, the default, compiles the whole problem.
+    pub fn with_epsilon(mut self, epsilon: f64) -> Self {
+        self.epsilon = epsilon;
+        self
+    }
+
+    /// Stops the compilation after `seconds` seconds: [`compile`] then gives bounds.
     pub fn with_time_limit(mut self, seconds: u64) -> Self {
         self.time_limit = seconds;
         self
+    }
+
+    /// Compiles with limited discrepancy search, as [`crate::search::SearchConfig::with_lds`],
+    /// until the bounds are within the epsilon or the time limit is reached.
+    pub fn with_lds(mut self, lds: bool) -> Self {
+        self.lds = lds;
+        self
+    }
+
+    /// Stops compiling a sub-problem as soon as its own bounds are within the epsilon.
+    pub fn with_approximate_subproblems(mut self, approximate: bool) -> Self {
+        self.approximate_subproblems = approximate;
+        self
+    }
+
+    /// Refuses the settings that no compilation accepts
+    pub(crate) fn check(&self) -> Result<()> {
+        check_epsilon(self.epsilon)
     }
 }
 
@@ -108,22 +229,43 @@ impl CompilationConfig {
 pub enum Compilation {
     /// The circuit of all the models of the problem
     Exact(ArithmeticCircuit),
+    /// Circuits that bound the weighted count of the models from below and from above, for any
+    /// non-negative weights (see the [module documentation](self))
+    Bounds {
+        /// The circuit of some of the models
+        lower: ArithmeticCircuit,
+        /// The circuit of the models and of some non-models
+        upper: ArithmeticCircuit,
+    },
 }
 
-/// Compiles `problem` with the settings of `config`.
+impl Compilation {
+    /// The circuit of the lower bound: the exact one for [`Compilation::Exact`].
+    pub fn lower(&self) -> &ArithmeticCircuit {
+        match self {
+            Compilation::Exact(circuit) => circuit,
+            Compilation::Bounds { lower, .. } => lower,
+        }
+    }
+
+    /// The circuit of the upper bound: the exact one for [`Compilation::Exact`].
+    pub fn upper(&self) -> &ArithmeticCircuit {
+        match self {
+            Compilation::Exact(circuit) => circuit,
+            Compilation::Bounds { upper, .. } => upper,
+        }
+    }
+}
+
+/// Compiles `problem` with the settings of `config`: the exact circuit if the search explored the
+/// whole problem, and circuits of a lower and an upper bound otherwise.
 ///
 /// # Errors
 ///
-/// [`Error::TimeLimit`] if the time limit of `config` is reached before the circuit is complete.
+/// [`Error::InvalidArgument`](crate::error::Error::InvalidArgument) if the epsilon of `config` is
+/// negative or not finite.
 pub fn compile(problem: &Arc<Problem>, config: &CompilationConfig) -> Result<Compilation> {
-    Ok(Compilation::Exact(compile_circuit(problem, config)?))
-}
-
-/// The exact circuit of `problem`, and the `compilation` event
-pub(crate) fn compile_circuit(
-    problem: &Arc<Problem>,
-    config: &CompilationConfig,
-) -> Result<ArithmeticCircuit> {
+    config.check()?;
     let mut state = SearchState::new(problem);
     let propagator = Propagator::new(&mut state);
     let component_extractor =
@@ -137,9 +279,15 @@ pub(crate) fn compile_circuit(
         true,
         diagnostics::is_enabled(),
     );
-    // The memory limit is not applied when compiling, and the compilation is exact
-    let parameters = SolverParameters::new(u64::MAX, 0.0, config.time_limit, false, false);
-    let (mut circuit, complete) = match compiler {
+    // The memory limit is not applied when compiling
+    let parameters = SolverParameters::new(
+        u64::MAX,
+        config.epsilon,
+        config.time_limit,
+        config.lds,
+        config.approximate_subproblems,
+    );
+    let (mut lower, upper) = match compiler {
         GenericSolver::Compiler(mut solver) => solver.compile(&parameters),
         GenericSolver::LogCompiler(mut solver) => solver.compile(&parameters),
         GenericSolver::Search(_) | GenericSolver::LogSearch(_) => {
@@ -148,18 +296,19 @@ pub(crate) fn compile_circuit(
     };
     data_log!(
         "compilation",
-        nodes = circuit.number_nodes(),
-        complete = complete,
+        nodes = lower.number_nodes(),
+        upper_nodes = upper.as_ref().map(ArithmeticCircuit::number_nodes),
+        complete = upper.is_none(),
         elapsed_s = parameters.elapsed().as_secs_f64(),
     );
-    if !complete {
-        return Err(Error::time_limit(format!(
-            "the compilation was stopped after {} s, before the circuit was complete",
-            config.time_limit
-        )));
-    }
-    circuit.set_weights(problem.weights());
-    Ok(circuit)
+    lower.set_weights(problem.weights());
+    Ok(match upper {
+        None => Compilation::Exact(lower),
+        Some(mut upper) => {
+            upper.set_weights(problem.weights());
+            Compilation::Bounds { lower, upper }
+        }
+    })
 }
 
 #[cfg(test)]
@@ -172,6 +321,7 @@ mod tests {
     fn circuit_of(problem: &Arc<Problem>) -> ArithmeticCircuit {
         match compile(problem, &CompilationConfig::default()).unwrap() {
             Compilation::Exact(circuit) => circuit,
+            Compilation::Bounds { .. } => panic!("an exact compilation"),
         }
     }
 
@@ -184,10 +334,32 @@ mod tests {
         let config = CompilationConfig::default()
             .with_branching(Branching::MinDomain)
             .with_caching(Caching::OmitImplicit)
-            .with_time_limit(7);
+            .with_epsilon(0.25)
+            .with_time_limit(7)
+            .with_lds(true)
+            .with_approximate_subproblems(true);
         assert!(matches!(config.branching, Branching::MinDomain));
         assert!(matches!(config.caching, Caching::OmitImplicit));
-        assert_eq!(7, config.time_limit);
+        assert_eq!((0.25, 7), (config.epsilon, config.time_limit));
+        assert!(config.lds && config.approximate_subproblems);
+    }
+
+    #[test]
+    fn an_invalid_epsilon_is_refused() {
+        let problem = Arc::new(two_paths());
+        for epsilon in [-1.0, f64::NAN] {
+            let config = CompilationConfig::default().with_epsilon(epsilon);
+            assert!(matches!(
+                compile(&problem, &config),
+                Err(crate::error::Error::InvalidArgument(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn an_exact_compilation_is_its_own_lower_and_upper_bound() {
+        let compilation = compile(&Arc::new(two_paths()), &CompilationConfig::default()).unwrap();
+        assert!(std::ptr::eq(compilation.lower(), compilation.upper()));
     }
 
     #[test]
@@ -336,12 +508,120 @@ mod tests {
     }
 
     #[test]
-    fn a_compilation_stopped_by_the_time_limit_is_an_error() {
+    fn a_compilation_stopped_by_the_time_limit_gives_bounds() {
+        // Stopped before the first value: no model is found, and every assignment may be one. The
+        // upper bound is the mass of the problem for any weights: 1, and 2 * 3 with the weights
+        // of the distributions doubled and tripled.
         let problem = Arc::new(two_paths());
         let config = CompilationConfig::default().with_time_limit(0);
-        assert!(matches!(
-            compile(&problem, &config),
-            Err(Error::TimeLimit(_))
-        ));
+        let Compilation::Bounds { lower, upper } = compile(&problem, &config).unwrap() else {
+            panic!("an exact compilation");
+        };
+        assert_eq!((0.0, 1.0), (lower.value(), upper.value()));
+        let doubled = upper.evaluate(&[vec![1.2, 0.8], vec![2.1, 0.9]]).unwrap();
+        assert!(close(6.0, doubled), "{doubled}");
+    }
+
+    /// The problem of the test above, with LDS stopped at its first iteration (the epsilon
+    /// accepts any bounds above 0)
+    fn first_iteration(problem: &Arc<Problem>) -> (ArithmeticCircuit, ArithmeticCircuit) {
+        let config = CompilationConfig::default()
+            .with_lds(true)
+            .with_epsilon(1e6);
+        match compile(problem, &config).unwrap() {
+            Compilation::Bounds { lower, upper } => (lower, upper),
+            Compilation::Exact(_) => panic!("an exact compilation"),
+        }
+    }
+
+    /// A = {1, 2}, B = {3, 4}, C = {5, 6}, D = {7, 8}, with weights of sum 3; 9 <- 1, 3,
+    /// 10 <- 9, not (9 and 10), 11 <- 5, not (7 and 11). The formula holds iff not (1 and 3) and
+    /// not (5 and 7): its count is (9 - 1.2 * 1.8) * (9 - 2.4 * 2.1) = 27.0864.
+    fn two_blocks() -> Arc<Problem> {
+        let mut builder = ProblemBuilder::new();
+        for weights in [[1.2, 1.8], [1.8, 1.2], [2.4, 0.6], [2.1, 0.9]] {
+            builder.add_distribution(weights.to_vec()).unwrap();
+        }
+        for clause in [
+            vec![9, -1, -3],
+            vec![10, -9],
+            vec![-9, -10],
+            vec![11, -5],
+            vec![-7, -11],
+        ] {
+            builder.add_clause(clause).unwrap();
+        }
+        Arc::new(builder.build())
+    }
+
+    #[test]
+    fn the_bounds_hold_for_any_mass_and_any_weights() {
+        // The first iteration explores only the first value of each distribution. After 1, the
+        // sub-problem of B has the lower bound 0 (3 fails) and the sub-problem of C and D is not
+        // explored: the upper bound counts it with its mass.
+        let (lower, upper) = first_iteration(&two_blocks());
+        let count = |w: &[Vec<f64>]| {
+            (w[0].iter().sum::<f64>() * w[1].iter().sum::<f64>() - w[0][0] * w[1][0])
+                * (w[2].iter().sum::<f64>() * w[3].iter().sum::<f64>() - w[2][0] * w[3][0])
+        };
+        let weights = two_blocks().weights();
+        assert!(close(27.0864, count(&weights)));
+        for w in [
+            weights,
+            vec![
+                vec![0.5, 0.5],
+                vec![0.1, 0.9],
+                vec![0.7, 0.3],
+                vec![0.2, 0.8],
+            ],
+            vec![
+                vec![2.0, 1.0],
+                vec![1.0, 3.0],
+                vec![0.5, 4.0],
+                vec![1.5, 1.5],
+            ],
+        ] {
+            let (l, u) = (lower.evaluate(&w).unwrap(), upper.evaluate(&w).unwrap());
+            assert!(
+                l <= count(&w) + 1e-9 && count(&w) <= u + 1e-9,
+                "{w:?}: {l} {u}"
+            );
+            assert!(l < u);
+        }
+    }
+
+    #[test]
+    fn the_gradients_of_the_bounds_bound_the_gradient() {
+        // d count / d w_dv for the formula of `two_blocks`, by central differences of the closed
+        // form, is between the derivatives of the two circuits
+        let (lower, upper) = first_iteration(&two_blocks());
+        let count = |w: &[Vec<f64>]| {
+            (w[0].iter().sum::<f64>() * w[1].iter().sum::<f64>() - w[0][0] * w[1][0])
+                * (w[2].iter().sum::<f64>() * w[3].iter().sum::<f64>() - w[2][0] * w[3][0])
+        };
+        let weights = vec![
+            vec![0.5, 0.5],
+            vec![0.1, 0.9],
+            vec![0.7, 0.3],
+            vec![0.2, 0.8],
+        ];
+        let (_, gl) = lower.gradient(&weights).unwrap();
+        let (_, gu) = upper.gradient(&weights).unwrap();
+        let h = 1e-6;
+        for d in 0..4 {
+            for v in 0..2 {
+                let mut above = weights.clone();
+                above[d][v] += h;
+                let mut below = weights.clone();
+                below[d][v] -= h;
+                let numeric = (count(&above) - count(&below)) / (2.0 * h);
+                assert!(
+                    gl[d][v] <= numeric + 1e-6 && numeric <= gu[d][v] + 1e-6,
+                    "{d} {v}: {} {numeric} {}",
+                    gl[d][v],
+                    gu[d][v]
+                );
+            }
+        }
     }
 }

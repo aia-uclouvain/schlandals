@@ -9,6 +9,11 @@
 //! any weights in time linear in its size, without searching again; it also gives the gradient
 //! of $f$ with respect to the weights, and the marginal probability of each value.
 //!
+//! A compilation stopped before the end gives two circuits instead, of a lower and an upper bound
+//! on $f$ (see [`crate::compilation`]). Each is the weighted count of a set of assignments, some
+//! of the models for the lower one, the models and some non-models for the upper one; what
+//! follows holds for them with that set in place of the models.
+//!
 //! The values of weight 0 when the problem was compiled are impossible (see
 //! [`crate::modelling::ProblemBuilder`]): they are not in the circuit, whatever the weights it is
 //! evaluated with.

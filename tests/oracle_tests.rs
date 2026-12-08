@@ -751,6 +751,216 @@ fn preprocessing_counts_the_mass_of_a_distribution_it_leaves_in_no_clause() {
 }
 
 #[test]
+fn a_sub_component_left_unexplored_counts_its_mass_in_the_upper_bound() {
+    // Distributions A = {1, 2}, B = {3, 4}, C = {5, 6}, D = {7, 8}, each of mass 3; 9 <- 1, 3,
+    // 10 <- 9, not (9 and 10), 11 <- 5, not (7 and 11). The formula holds iff not (1 and 3) and
+    // not (5 and 7): its count is (9 - 1.2 * 1.8) * (9 - 2.4 * 2.1) = 27.0864. With LDS, the
+    // first iteration explores only the first value of each distribution: after 1, the
+    // sub-problem of B has the lower bound 0 (3 fails), and the search skipped its sibling, the
+    // sub-problem of C and D, counting it with mass 1 instead of 9 in the upper bound: the
+    // bounds were [21.384, 22.824].
+    let i = instance(
+        vec![
+            vec![1.2, 1.8],
+            vec![1.8, 1.2],
+            vec![2.4, 0.6],
+            vec![2.1, 0.9],
+        ],
+        3,
+        vec![
+            vec![9, -1, -3],
+            vec![10, -9],
+            vec![-9, -10],
+            vec![11, -5],
+            vec![-7, -11],
+        ],
+    );
+    assert!((i.brute_force() - 27.0864).abs() < 1e-9);
+    for epsilon in [1.0, 1e6] {
+        let mode = Mode {
+            epsilon,
+            lds: true,
+            approx_subproblems: false,
+        };
+        assert_bounds(&i, Branching::MinInDegree, mode, "reproducer");
+    }
+}
+
+#[test]
+fn lds_bounds_contain_the_count_for_any_mass() {
+    // As `lds_bounds_contain_the_probability`, with every weight multiplied by 3 and an epsilon
+    // large enough that the search stops after few iterations.
+    for seed in 0..300 {
+        for blocks in [1, 3] {
+            let mut instance = if blocks == 1 {
+                Instance::random_query(seed).0
+            } else {
+                independent_blocks(seed, blocks)
+            };
+            for weight in instance.distributions.iter_mut().flatten() {
+                *weight *= 3.0;
+            }
+            for epsilon in [1.0, 1e6] {
+                let mode = Mode {
+                    epsilon,
+                    lds: true,
+                    approx_subproblems: false,
+                };
+                let context = format!("seed {seed}, {blocks} blocks");
+                assert_bounds(&instance, Branching::MinInDegree, mode, &context);
+            }
+        }
+    }
+}
+
+#[test]
+fn partial_compilations_bound_the_count_and_its_gradient() {
+    // For random queries and blocks of queries, with weights of sum 1 and of sum 3, compiled with
+    // limited discrepancy search, approximated sub-problems or a time limit of 0:
+    // - the lower circuit is at most the count and the upper one at least, for the compiled
+    //   weights and for others;
+    // - the derivative of the count in each weight, the weight of the models that choose the
+    //   value divided by the weight, is between the derivatives of the two circuits;
+    // - the circuits are within the bounds of the search with the same settings (they are equal
+    //   or tighter: a sub-problem explored again later in the iteration, with a larger
+    //   discrepancy, has its last exploration in the circuit).
+    let configs: [(&str, Mode, u64); 4] = [
+        (
+            "first LDS iteration",
+            Mode {
+                epsilon: 1e6,
+                lds: true,
+                approx_subproblems: false,
+            },
+            u64::MAX,
+        ),
+        (
+            "LDS",
+            Mode {
+                epsilon: 0.5,
+                lds: true,
+                approx_subproblems: false,
+            },
+            u64::MAX,
+        ),
+        (
+            "approximated sub-problems",
+            Mode {
+                epsilon: 0.3,
+                lds: false,
+                approx_subproblems: true,
+            },
+            u64::MAX,
+        ),
+        (
+            "time limit",
+            Mode {
+                epsilon: 0.0,
+                lds: false,
+                approx_subproblems: false,
+            },
+            0,
+        ),
+    ];
+    let mut bounded = 0;
+    for seed in 0..150 {
+        for blocks in [1, 3] {
+            for scale in [1.0, 3.0] {
+                let mut instance = if blocks == 1 {
+                    Instance::random_query(seed).0
+                } else {
+                    independent_blocks(seed, blocks)
+                };
+                for weight in instance.distributions.iter_mut().flatten() {
+                    *weight *= scale;
+                }
+                let (count, by_value) = instance.brute_force_marginals();
+                // Other weights, and the count for them
+                let mut rng = Rng::new(seed + 17);
+                let other = Instance {
+                    distributions: instance
+                        .distributions
+                        .iter()
+                        .map(|d| d.iter().map(|_| rng.range(1, 20) as f64 / 10.0).collect())
+                        .collect(),
+                    n_deterministic: instance.n_deterministic,
+                    clauses: instance.clauses.clone(),
+                };
+                let other_count = other.brute_force();
+                let mut builder = ProblemBuilder::new();
+                for weights in &instance.distributions {
+                    builder.add_distribution(weights.clone()).unwrap();
+                }
+                for clause in &instance.clauses {
+                    builder.add_clause(clause.clone()).unwrap();
+                }
+                let problem = Arc::new(builder.build());
+                for (name, mode, time_limit) in configs {
+                    let context = format!("seed {seed}, {blocks} blocks, scale {scale}, {name}");
+                    let config = CompilationConfig::default()
+                        .with_epsilon(mode.epsilon)
+                        .with_lds(mode.lds)
+                        .with_approximate_subproblems(mode.approx_subproblems)
+                        .with_time_limit(time_limit);
+                    let compilation = compilation::compile(&problem, &config).unwrap();
+                    if matches!(compilation, Compilation::Bounds { .. }) {
+                        bounded += 1;
+                    }
+                    let (lower, upper) = (compilation.lower(), compilation.upper());
+                    let tolerance = TOLERANCE * count.max(1.0);
+                    assert!(
+                        lower.value() <= count + tolerance && count <= upper.value() + tolerance,
+                        "{context}: [{}, {}], count {count}",
+                        lower.value(),
+                        upper.value()
+                    );
+                    let search = SearchConfig::default()
+                        .with_epsilon(mode.epsilon)
+                        .with_lds(mode.lds)
+                        .with_approximate_subproblems(mode.approx_subproblems)
+                        .with_time_limit(time_limit);
+                    let solution = search::solve(&problem, &search).unwrap();
+                    assert!(
+                        solution.lower_bound() <= lower.value() + tolerance
+                            && upper.value() <= solution.upper_bound() + tolerance,
+                        "{context}: circuits [{}, {}], search [{}, {}]",
+                        lower.value(),
+                        upper.value(),
+                        solution.lower_bound(),
+                        solution.upper_bound()
+                    );
+                    let (l, u) = (
+                        lower.evaluate(&other.distributions).unwrap(),
+                        upper.evaluate(&other.distributions).unwrap(),
+                    );
+                    assert!(
+                        l <= other_count + TOLERANCE * other_count.max(1.0)
+                            && other_count <= u + TOLERANCE * other_count.max(1.0),
+                        "{context}, other weights: [{l}, {u}], count {other_count}"
+                    );
+                    let (_, gl) = lower.gradient(lower.weights()).unwrap();
+                    let (_, gu) = upper.gradient(upper.weights()).unwrap();
+                    for (d, weights) in instance.distributions.iter().enumerate() {
+                        for (v, w) in weights.iter().enumerate() {
+                            let derivative = by_value[d][v] / w;
+                            assert!(
+                                gl[d][v] <= derivative + tolerance
+                                    && derivative <= gu[d][v] + tolerance,
+                                "{context}, value {v} of {d}: {} {derivative} {}",
+                                gl[d][v],
+                                gu[d][v]
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Most compilations are stopped before the end
+    assert!(bounded > 1000, "{bounded} compilations with bounds");
+}
+
+#[test]
 fn the_circuit_gives_the_gradient_and_the_marginals() {
     // For random queries, the marginals of the circuit are the share of the models that choose
     // each value, by enumeration, and its gradient matches central differences of its value.

@@ -55,9 +55,20 @@ struct Cli {
     /// Start from uniform distributions instead of the weights of the problem
     #[arg(long)]
     uniform: bool,
-    /// Time limit of the compilation of each query, in seconds
+    /// Time limit of the compilation of each query, in seconds: a query stopped by it is
+    /// learned from a lower- and an upper-bound circuit
     #[arg(long)]
     compile_timeout: Option<u64>,
+    /// Compile the queries with limited discrepancy search, until their bounds are within
+    /// `--epsilon`
+    #[arg(long)]
+    lds: bool,
+    /// Compile the queries with approximated sub-problems, within `--epsilon`
+    #[arg(long)]
+    approx_subproblems: bool,
+    /// The precision of the bounds of the compilations, with `--lds` or `--approx-subproblems`
+    #[arg(short, long, default_value_t = 0.0)]
+    epsilon: f64,
     /// Time limit of the training, in seconds
     #[arg(short, long)]
     timeout: Option<u64>,
@@ -103,7 +114,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         schlandals::diagnostics::enable(path)?;
     }
     let (queries, targets) = read_queries(&cli.input, &cli.queries)?;
-    let mut compilation = CompilationConfig::default();
+    let mut compilation = CompilationConfig::default()
+        .with_epsilon(cli.epsilon)
+        .with_lds(cli.lds)
+        .with_approximate_subproblems(cli.approx_subproblems);
     if let Some(seconds) = cli.compile_timeout {
         compilation = compilation.with_time_limit(seconds);
     }

@@ -40,8 +40,9 @@
 //!   `cache_hit_rate` (in percent), `mean_decomposition` (the mean number of components of an
 //!   AND node), `unsat` (the number of branches found unsatisfiable), `peak_memory_mb` and
 //!   `elapsed_s`.
-//! - `compilation` (end of a compilation): `nodes` (of the circuit), `complete` (false when the
-//!   time limit stopped it) and `elapsed_s`.
+//! - `compilation` (end of a compilation): `nodes` (of the exact or the lower-bound circuit),
+//!   `upper_nodes` (of the upper-bound circuit, null for an exact compilation), `complete` (false
+//!   when the compilation gave bounds) and `elapsed_s`.
 //!
 //! Nothing is recorded unless the caller opens a sink: solving never starts one itself.
 //!

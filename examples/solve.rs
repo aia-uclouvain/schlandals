@@ -83,11 +83,12 @@ struct Cli {
     /// Approximate the sub-problems
     #[arg(long)]
     approx_subproblems: bool,
-    /// Compile an arithmetic circuit and evaluate it, instead of searching (exact only: no
-    /// epsilon, LDS or approximated sub-problems)
+    /// Compile arithmetic circuits and evaluate them, instead of searching: the exact circuit, or
+    /// those of a lower and an upper bound when the compilation is stopped before the end
     #[arg(long)]
     compile: bool,
-    /// With --compile, write the circuit to this file in the DOT language of Graphviz
+    /// With --compile, write the circuit to this file in the DOT language of Graphviz (with
+    /// bounds, the lower one; the upper one goes to the same name with the extension upper.dot)
     #[arg(long)]
     dot: Option<PathBuf>,
     /// Record the statistics of the run to this file, as JSON lines
@@ -102,32 +103,43 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let problem = Arc::new(schlandals::read_problem(&cli.input, cli.query.as_deref())?);
     if cli.compile {
-        if cli.epsilon != 0.0 || cli.lds || cli.approx_subproblems {
-            return Err(
-                "--compile compiles exactly: --epsilon, --lds and --approx-subproblems \
-                        are for the search"
-                    .into(),
-            );
-        }
         let mut config = CompilationConfig::default()
             .with_branching(cli.branching.into())
-            .with_caching(cli.caching.into());
+            .with_caching(cli.caching.into())
+            .with_epsilon(cli.epsilon)
+            .with_lds(cli.lds)
+            .with_approximate_subproblems(cli.approx_subproblems);
         if let Some(seconds) = cli.timeout {
             config = config.with_time_limit(seconds);
         }
-        let circuit = match compilation::compile(&problem, &config)? {
-            Compilation::Exact(circuit) => circuit,
-            _ => unreachable!("an exact compilation"),
-        };
+        let compilation = compilation::compile(&problem, &config)?;
         schlandals::diagnostics::disable();
-        if let Some(path) = &cli.dot {
-            std::fs::write(path, circuit.to_dot())?;
+        match &compilation {
+            Compilation::Exact(circuit) => {
+                if let Some(path) = &cli.dot {
+                    std::fs::write(path, circuit.to_dot())?;
+                }
+                println!(
+                    "value {} | nodes {}",
+                    circuit.value(),
+                    circuit.number_nodes()
+                );
+            }
+            Compilation::Bounds { lower, upper } => {
+                if let Some(path) = &cli.dot {
+                    std::fs::write(path, lower.to_dot())?;
+                    std::fs::write(path.with_extension("upper.dot"), upper.to_dot())?;
+                }
+                println!(
+                    "lower bound {} | upper bound {} | nodes {} and {}",
+                    lower.value(),
+                    upper.value(),
+                    lower.number_nodes(),
+                    upper.number_nodes()
+                );
+            }
+            _ => unreachable!("a compilation is exact or bounded"),
         }
-        println!(
-            "value {} | nodes {}",
-            circuit.value(),
-            circuit.number_nodes()
-        );
         return Ok(());
     }
     let solution = {

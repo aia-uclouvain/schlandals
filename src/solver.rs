@@ -274,13 +274,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             if C {
                 self.cache_keys.push(cache_key.clone());
             }
-            CacheEntry::new(
-                (rational(0.0), rational(0.0)),
-                0,
-                None,
-                FxHashMap::default(),
-                cache_key_index,
-            )
+            CacheEntry::new(cache_key_index)
         });
         if cache_entry.distribution.is_none() {
             self.statistics.or_node();
@@ -298,6 +292,11 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             let mut new_p_in = rational(0.0);
             let mut new_p_out = rational(0.0);
             let distribution = cache_entry.distribution.unwrap();
+            // The circuit records only the last exploration of the sub-problem
+            if C {
+                cache_entry.branches.clear();
+                cache_entry.others.clear();
+            }
             let unsat_factor = self
                 .component_extractor
                 .component_distribution_iter(component)
@@ -309,13 +308,15 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                 .component_distribution_iter(component)
                 .map(|d| rational(self.state.remaining(d)))
                 .product::<Rational>();
-            let mut child_id = 0;
-            for variable in self.problem[distribution].iter_variables() {
-                if self.state.is_fixed(variable) {
-                    continue;
-                }
+            let values = self.problem[distribution]
+                .iter_variables()
+                .filter(|v| !self.state.is_fixed(*v))
+                .collect::<Vec<VariableIndex>>();
+            // The number of values explored, in order
+            let mut explored = 0;
+            for variable in values.iter().copied() {
                 if parameters.start.elapsed().as_secs() >= parameters.timeout
-                    || child_id == discrepancy
+                    || explored == discrepancy
                 {
                     complete = false;
                     break;
@@ -353,7 +354,8 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                                 .product::<Rational>();
                         new_p_out += removed * v_weight;
 
-                        // Decomposing into independent components
+                        // Decomposing into independent components. `prod_p_in` is the product
+                        // of their lower bounds, `prod_p_out` that of their upper bounds.
                         let mut prod_p_in = rational(1.0);
                         let mut prod_p_out = rational(1.0);
                         let prod_maximum_probability = self
@@ -368,10 +370,8 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                         } else {
                             (vec![], vec![])
                         };
-                        let mut child_entry = CacheChildren::new(
-                            forced_distribution_var,
-                            unconstrained_distribution_var,
-                        );
+                        let mut branch =
+                            Branch::new(forced_distribution_var, unconstrained_distribution_var);
                         self.state.save_state();
                         if self.component_extractor.detect_components(
                             &self.problem,
@@ -389,9 +389,21 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                             {
                                 let sub_maximum_probability =
                                     self.component_extractor[sub_component].max_probability();
+                                if prod_p_in == 0.0 {
+                                    // The lower bound of the branch is already 0. The
+                                    // sub-component is not explored, and its count is bounded
+                                    // from above by its mass.
+                                    prod_p_out *= sub_maximum_probability;
+                                    if C {
+                                        branch
+                                            .unexplored
+                                            .extend(self.distribution_leaves(sub_component, None));
+                                    }
+                                    continue;
+                                }
                                 let sub_solution = self.pwmc(
                                     sub_component,
-                                    discrepancy - child_id,
+                                    discrepancy - explored,
                                     new_eps,
                                     parameters,
                                 );
@@ -400,16 +412,17 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                                 }
                                 prod_p_in *= &sub_solution.bounds.0;
                                 prod_p_out *= sub_maximum_probability - &sub_solution.bounds.1;
-                                if prod_p_in == 0.0 {
-                                    break;
-                                }
                                 if C {
-                                    child_entry.add_key(sub_solution.cache_index);
+                                    branch.children_keys.push(sub_solution.cache_index);
                                 }
                             }
                         }
-                        if C && prod_p_in > 0.0 {
-                            cache_entry.children.insert(variable, child_entry);
+                        if C {
+                            branch.in_lower = prod_p_in > 0.0;
+                            branch.in_upper = prod_p_out > 0.0;
+                            if branch.in_upper {
+                                cache_entry.branches.push(ValueRecord::Explored(branch));
+                            }
                         }
                         prod_p_out = prod_maximum_probability - prod_p_out;
                         new_p_in += prod_p_in * &p;
@@ -418,7 +431,17 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                     }
                 }
                 self.restore();
-                child_id += 1;
+                explored += 1;
+            }
+            // The values not explored are counted as models in the upper bound, with any value
+            // of the other distributions of the sub-problem
+            if C && explored < values.len() {
+                for variable in values[explored..].iter().copied() {
+                    cache_entry
+                        .branches
+                        .push(ValueRecord::Unexplored(Leaf::of(&self.problem, variable)));
+                }
+                cache_entry.others = self.distribution_leaves(component, Some(distribution));
             }
             cache_entry.discrepancy = discrepancy;
             cache_entry.bounds = (new_p_in, new_p_out);
@@ -434,12 +457,36 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         self.cache.insert(cache_key, cache_entry);
         result
     }
+
+    /// For each distribution of `component` but `except`, the leaves of the values not fixed
+    fn distribution_leaves(
+        &self,
+        component: ComponentIndex,
+        except: Option<DistributionIndex>,
+    ) -> Vec<Vec<Leaf>> {
+        self.component_extractor
+            .component_distribution_iter(component)
+            .filter(|d| Some(*d) != except)
+            .map(|d| {
+                self.problem[d]
+                    .iter_variables()
+                    .filter(|v| !self.state.is_fixed(*v))
+                    .map(|v| Leaf::of(&self.problem, v))
+                    .collect()
+            })
+            .collect()
+    }
 }
 
 impl<const S: bool, const C: bool> Solver<S, C> {
-    /// The circuit of the problem, and whether it is complete (the search explored the whole
-    /// problem, not stopped by the time limit, the epsilon or the discrepancy)
-    pub(crate) fn compile(&mut self, parameters: &SolverParameters) -> (ArithmeticCircuit, bool) {
+    /// The circuits of the problem: the lower-bound circuit, and the upper-bound one if the search
+    /// did not explore the whole problem (it was stopped by the time limit, the epsilon or the
+    /// discrepancy). When it did, the lower-bound circuit is exact. See [`crate::compilation`] for
+    /// how the two are built.
+    pub(crate) fn compile(
+        &mut self,
+        parameters: &SolverParameters,
+    ) -> (ArithmeticCircuit, Option<ArithmeticCircuit>) {
         let max = self
             .problem
             .distributions_iter()
@@ -449,14 +496,14 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         // Preprocessing that finds the formula unsatisfiable leaves nothing to reduce: the
         // circuit is empty, of value 0 whatever the weights
         if self.preprocess(&max).is_some() {
-            return (ArithmeticCircuit::default(), true);
+            return (ArithmeticCircuit::default(), None);
         }
         // Create the DAC and add elements from the preprocessing
         let forced_by_propagation = self.forced_from_propagation();
         self.restructure_after_preprocess(parameters);
         // Perform the actual search that will fill the cache
         if self.problem.number_clauses() == 0 {
-            return (self.build_ac(&forced_by_propagation), true);
+            return (self.build_ac(&forced_by_propagation, false), None);
         }
         if !parameters.lds {
             let sol = self.do_discrepancy_iteration(usize::MAX, parameters.epsilon, parameters);
@@ -464,56 +511,58 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             self.statistics.lower_bound(sol.bounds().0);
             self.statistics.upper_bound(sol.bounds().1);
             self.statistics.log_search(parameters.start.elapsed());
-            (self.build_ac(&forced_by_propagation), self.last_complete)
+            self.circuits(&forced_by_propagation)
         } else {
+            // As the search, keeps the circuits of the last iteration that ended within the time
+            // limit (or of the first one)
             let mut discrepancy = 1;
-            let mut complete_sol = None;
-            let mut complete_ac = None;
-            let mut complete = false;
+            let mut last = None;
             loop {
                 let solution = self.do_discrepancy_iteration(discrepancy, 0.0, parameters);
-                if parameters.start.elapsed().as_secs() < parameters.timeout
-                    || complete_sol.as_ref().is_none()
-                {
-                    complete_ac = Some(self.build_ac(&forced_by_propagation));
-                    complete = self.last_complete;
-                    complete_sol = Some(solution);
+                if parameters.start.elapsed().as_secs() < parameters.timeout || last.is_none() {
+                    last = Some((solution, self.circuits(&forced_by_propagation)));
                 }
+                let (sol, _) = last.as_ref().unwrap();
                 if parameters.start.elapsed().as_secs() >= parameters.timeout
-                    || complete_sol
-                        .as_ref()
-                        .unwrap()
-                        .has_converged(parameters.epsilon)
+                    || sol.has_converged(parameters.epsilon)
                 {
-                    let sol = complete_sol.unwrap();
+                    let (sol, circuits) = last.unwrap();
                     self.statistics.peak_memory(PEAK_ALLOC.peak_usage_as_mb());
                     self.statistics.lower_bound(sol.bounds().0);
                     self.statistics.upper_bound(sol.bounds().1);
                     self.statistics.log_search(parameters.start.elapsed());
-                    return (complete_ac.unwrap(), complete);
+                    return circuits;
                 }
                 discrepancy += 1;
             }
         }
     }
 
-    pub(crate) fn build_ac(
+    /// The circuits of the last iteration of the search: the lower-bound one, and the upper-bound
+    /// one if the iteration did not explore the whole problem
+    fn circuits(
         &self,
         forced_by_propagation: &(Vec<DistributionChoice>, Vec<UnconstrainedDistribution>),
+    ) -> (ArithmeticCircuit, Option<ArithmeticCircuit>) {
+        let lower = self.build_ac(forced_by_propagation, false);
+        let upper = (!self.last_complete).then(|| self.build_ac(forced_by_propagation, true));
+        (lower, upper)
+    }
+
+    /// The lower-bound circuit of the cache, or its upper-bound one if `upper`. At the root, the
+    /// values that preprocessing forced and the distributions it left in no clause multiply the
+    /// circuit of the search.
+    fn build_ac(
+        &self,
+        forced_by_propagation: &(Vec<DistributionChoice>, Vec<UnconstrainedDistribution>),
+        upper: bool,
     ) -> ArithmeticCircuit {
         let mut dac = ArithmeticCircuit::new();
 
-        let mut has_node_search = false;
-        let mut root_number_children = if self
+        let has_node_search = self
             .cache
-            .contains_key(&self.component_extractor[ComponentIndex(0)].get_cache_key())
-        {
-            has_node_search = true;
-            1
-        } else {
-            0
-        };
-        root_number_children += forced_by_propagation.0.len();
+            .contains_key(&self.component_extractor[ComponentIndex(0)].get_cache_key());
+        let root_number_children = forced_by_propagation.0.len() + usize::from(has_node_search);
         let root = dac.prod_node(root_number_children);
         let mut child_id = root.input_start();
 
@@ -530,7 +579,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
 
         let mut map: FxHashMap<usize, NodeIndex> = FxHashMap::default();
         if has_node_search {
-            let node_search = self.explore_cache(&mut dac, 0, &mut map);
+            let node_search = self.explore_cache(&mut dac, 0, &mut map, upper);
             dac.add_input(child_id, node_search);
         }
         let root = dac.add_node(root);
@@ -538,52 +587,74 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         dac
     }
 
-    pub(crate) fn explore_cache(
+    /// The node of the sub-problem of the cache entry `cache_key_index`, in the lower-bound
+    /// circuit or, if `upper`, in the upper-bound one: a sum with a product for each value of its
+    /// distribution that counts in that bound. `c` maps the entries already built to their node.
+    fn explore_cache(
         &self,
         dac: &mut ArithmeticCircuit,
         cache_key_index: usize,
         c: &mut FxHashMap<usize, NodeIndex>,
+        upper: bool,
     ) -> NodeIndex {
         if let Some(child_i) = c.get(&cache_key_index) {
             return *child_i;
         }
         let current = self.cache.get(&self.cache_keys[cache_key_index]).unwrap();
-        let sum_node_child = current.number_children();
-        let sum_node = dac.sum_node(sum_node_child);
-
-        let mut sum_node_child = 0;
-        // Iterate on the variables the distribution with the associated cache key
-        for variable in current.children_variables() {
-            let number_children = current.variable_number_children(variable);
-            if number_children == 0 {
-                continue;
-            }
-            let prod_node = dac.prod_node(number_children);
-
-            let mut child_id = prod_node.input_start();
-            // Adding to the new product node all the propagated variables, including the distribution value we branch on
-            for leaf in current.forced_choices(variable).iter() {
-                let distribution_prop = dac.leaf(leaf);
-                dac.add_input(child_id, distribution_prop);
-                child_id += 1;
-            }
-
-            // Adding to the new product node the sum of the remaining values of each distribution
-            // that the propagation left in no clause
-            for values in current.unconstrained_distribution_variables_of(variable) {
-                let id = dac.leaf_sum(values);
-                dac.add_input(child_id, id);
-                child_id += 1;
-            }
-            // Recursively build the DAC for each sub-component
-            for cache_key in current.child_keys(variable) {
-                let id = self.explore_cache(dac, cache_key, c);
-                dac.add_input(child_id, id);
-                child_id += 1;
-            }
-            let id = dac.add_node(prod_node);
-            dac.add_input(sum_node.input_start() + sum_node_child, id);
-            sum_node_child += 1;
+        let records = current
+            .branches
+            .iter()
+            .filter(|record| record.counts_in(upper))
+            .collect::<Vec<&ValueRecord>>();
+        let sum_node = dac.sum_node(records.len());
+        for (i, record) in records.into_iter().enumerate() {
+            let id = match record {
+                // The value, with any value of the other distributions
+                ValueRecord::Unexplored(leaf) => {
+                    let prod_node = dac.prod_node(1 + current.others.len());
+                    let mut child_id = prod_node.input_start();
+                    let id = dac.leaf(leaf);
+                    dac.add_input(child_id, id);
+                    for values in current.others.iter() {
+                        child_id += 1;
+                        let id = dac.leaf_sum(values);
+                        dac.add_input(child_id, id);
+                    }
+                    dac.add_node(prod_node)
+                }
+                ValueRecord::Explored(branch) => {
+                    let unexplored = if upper { branch.unexplored.len() } else { 0 };
+                    let prod_node = dac.prod_node(branch.number_inputs() + unexplored);
+                    let mut child_id = prod_node.input_start();
+                    // The values that the propagation set to true, including the value branched
+                    // on
+                    for leaf in branch.forced_choices.iter() {
+                        let id = dac.leaf(leaf);
+                        dac.add_input(child_id, id);
+                        child_id += 1;
+                    }
+                    // The sum of the remaining values of each distribution that the propagation
+                    // left in no clause, and, in the upper bound, of each distribution of the
+                    // sub-components not explored
+                    let sums = branch
+                        .unconstrained_distributions
+                        .iter()
+                        .chain(branch.unexplored.iter().take(unexplored));
+                    for values in sums {
+                        let id = dac.leaf_sum(values);
+                        dac.add_input(child_id, id);
+                        child_id += 1;
+                    }
+                    // Recursively build the circuit of each sub-component
+                    for cache_key in branch.children_keys.iter() {
+                        let id = self.explore_cache(dac, *cache_key, c, upper);
+                        dac.add_input(child_id, id);
+                        child_id += 1;
+                    }
+                    dac.add_node(prod_node)
+                }
+            };
+            dac.add_input(sum_node.input_start() + i, id);
         }
         let sum_index = dac.add_node(sum_node);
         c.insert(cache_key_index, sum_index);
@@ -647,62 +718,29 @@ pub(crate) struct CacheEntry {
     discrepancy: usize,
     /// The distribution on which to branch in this problem
     distribution: Option<DistributionIndex>,
-    children: FxHashMap<VariableIndex, CacheChildren>,
+    /// When compiling, what the last exploration found for each value of `distribution`, in the
+    /// order they were explored. The values whose propagation failed, and the explored values
+    /// with an upper bound of 0, are not recorded.
+    branches: Vec<ValueRecord>,
+    /// When compiling and a value was not explored, the remaining values of each other
+    /// distribution of the sub-problem
+    others: Vec<Vec<Leaf>>,
     cache_key_index: usize,
     complete: bool,
 }
 
 impl CacheEntry {
-    /// Returns a new cache entry
-    pub(crate) fn new(
-        bounds: Bounds,
-        discrepancy: usize,
-        distribution: Option<DistributionIndex>,
-        children: FxHashMap<VariableIndex, CacheChildren>,
-        cache_key_index: usize,
-    ) -> Self {
+    /// The entry of a sub-problem not explored yet, at the index `cache_key_index` of the keys
+    pub(crate) fn new(cache_key_index: usize) -> Self {
         Self {
-            bounds,
-            discrepancy,
-            distribution,
-            children,
+            bounds: (rational(0.0), rational(0.0)),
+            discrepancy: 0,
+            distribution: None,
+            branches: vec![],
+            others: vec![],
             cache_key_index,
             complete: false,
         }
-    }
-
-    pub(crate) fn forced_choices(&self, variable: VariableIndex) -> &Vec<DistributionChoice> {
-        &self.children.get(&variable).unwrap().forced_choices
-    }
-
-    pub(crate) fn unconstrained_distribution_variables_of(
-        &self,
-        variable: VariableIndex,
-    ) -> &Vec<UnconstrainedDistribution> {
-        &self
-            .children
-            .get(&variable)
-            .unwrap()
-            .unconstrained_distributions
-    }
-
-    pub(crate) fn number_children(&self) -> usize {
-        self.children.len()
-    }
-
-    pub(crate) fn variable_number_children(&self, variable: VariableIndex) -> usize {
-        let entry = self.children.get(&variable).unwrap();
-        entry.children_keys.len()
-            + entry.forced_choices.len()
-            + entry.unconstrained_distributions.len()
-    }
-
-    pub(crate) fn children_variables(&self) -> Vec<VariableIndex> {
-        self.children.keys().copied().collect()
-    }
-
-    pub(crate) fn child_keys(&self, variable: VariableIndex) -> Vec<usize> {
-        self.children.get(&variable).unwrap().children_keys.clone()
     }
 
     fn is_complete(&self) -> bool {
@@ -714,27 +752,68 @@ impl CacheEntry {
     }
 }
 
-#[derive(Default, Clone)]
-pub(crate) struct CacheChildren {
-    children_keys: Vec<usize>,
-    forced_choices: Vec<DistributionChoice>,
-    unconstrained_distributions: Vec<UnconstrainedDistribution>,
+/// What the exploration of a sub-problem found for a value of the distribution it branches on
+#[derive(Clone)]
+pub(crate) enum ValueRecord {
+    /// The search stopped before the value: in the upper bound, it is a model with any value of
+    /// the other distributions
+    Unexplored(Leaf),
+    /// The value was propagated
+    Explored(Branch),
 }
 
-impl CacheChildren {
+impl ValueRecord {
+    /// Whether the record has a product in the upper-bound circuit, if `upper`, or in the
+    /// lower-bound one
+    fn counts_in(&self, upper: bool) -> bool {
+        match self {
+            Self::Unexplored(_) => upper,
+            Self::Explored(branch) => {
+                if upper {
+                    branch.in_upper
+                } else {
+                    branch.in_lower
+                }
+            }
+        }
+    }
+}
+
+/// The value of a sub-problem that a branch set to true, after propagation
+#[derive(Default, Clone)]
+pub(crate) struct Branch {
+    /// The cache entries of the sub-components that were explored
+    children_keys: Vec<usize>,
+    /// The values that the propagation set to true, including the value branched on
+    forced_choices: Vec<DistributionChoice>,
+    /// The remaining values of each distribution that the propagation left in no clause
+    unconstrained_distributions: Vec<UnconstrainedDistribution>,
+    /// The remaining values of each distribution of the sub-components not explored, because the
+    /// lower bound of the branch was already 0
+    unexplored: Vec<Vec<Leaf>>,
+    /// Whether the lower bound of the branch is above 0
+    in_lower: bool,
+    /// Whether the upper bound of the branch is above 0
+    in_upper: bool,
+}
+
+impl Branch {
     pub(crate) fn new(
         forced_choices: Vec<DistributionChoice>,
         unconstrained_distributions: Vec<UnconstrainedDistribution>,
     ) -> Self {
         Self {
-            children_keys: vec![],
             forced_choices,
             unconstrained_distributions,
+            ..Default::default()
         }
     }
 
-    pub(crate) fn add_key(&mut self, key: usize) {
-        self.children_keys.push(key);
+    /// The number of inputs of the product of the branch in the lower-bound circuit
+    fn number_inputs(&self) -> usize {
+        self.children_keys.len()
+            + self.forced_choices.len()
+            + self.unconstrained_distributions.len()
     }
 }
 
