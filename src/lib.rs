@@ -21,7 +21,8 @@
 //! - [`error`]: the [`Error`] the functions return.
 //! - [`parallel`]: the number of threads of the worker pool ([`set_num_threads`]).
 //!
-//! Internal, from the bottom up: `sparse_set`, `search_state` (the reversible state of a
+//! Internal, from the bottom up: `numeric` (non-negative values in log space, with directed
+//! rounding) and `sparse_set`, `search_state` (the reversible state of a
 //! search), `caching`, `components`, `parsers` and `propagator`, `branching` and `preprocess`,
 //! then `solver`, which `search`, `compilation` and `learning` drive.
 
@@ -38,6 +39,9 @@ pub mod error;
 pub mod learning;
 mod logger;
 pub mod modelling;
+// Used from the next commits of the move from rationals to log space
+#[allow(dead_code)]
+mod numeric;
 pub mod parallel;
 mod parsers;
 mod preprocess;

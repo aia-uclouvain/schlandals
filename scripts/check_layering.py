@@ -18,7 +18,7 @@ import sys
 
 # Lowest layer first. A group may import from itself and from everything above it in this list.
 LAYERS = [
-    ["common", "sparse_set", "error", "diagnostics", "parallel"],
+    ["common", "numeric", "sparse_set", "error", "diagnostics", "parallel"],
     ["modelling"],
     ["search_state"],
     ["caching"],
