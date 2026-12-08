@@ -285,10 +285,14 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                 component,
             );
         }
-        // A sub-problem already explored completely is complete, also when it was explored with
-        // the current discrepancy (a cache hit in the same iteration)
-        let mut complete = cache_entry.is_complete() || cache_entry.discrepancy < discrepancy;
-        if cache_entry.discrepancy < discrepancy && !cache_entry.is_complete() {
+        // A sub-problem not explored completely is explored again when the discrepancy is larger,
+        // or when the epsilon asked is smaller than the one it was explored with: its bounds may
+        // then be too wide for the guarantee (see the module documentation of `search`). It is
+        // complete if it was explored completely, or until the new exploration stops.
+        let explore = !cache_entry.is_complete()
+            && (cache_entry.discrepancy < discrepancy || eps < cache_entry.epsilon);
+        let mut complete = cache_entry.is_complete() || explore;
+        if explore {
             let mut new_p_in = rational(0.0);
             let mut new_p_out = rational(0.0);
             let distribution = cache_entry.distribution.unwrap();
@@ -383,7 +387,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                             );
                             let number_components =
                                 self.component_extractor.number_components(&self.state);
-                            let new_eps = eps.powf(1.0 / number_components as f64);
+                            let new_eps = split_epsilon(eps, number_components);
                             for sub_component in
                                 self.component_extractor.components_iter(&self.state)
                             {
@@ -444,6 +448,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                 cache_entry.others = self.distribution_leaves(component, Some(distribution));
             }
             cache_entry.discrepancy = discrepancy;
+            cache_entry.epsilon = eps;
             cache_entry.bounds = (new_p_in, new_p_out);
         }
         let result = SearchResult {
@@ -708,6 +713,14 @@ impl<const S: bool, const C: bool> Solver<S, C> {
     }
 }
 
+/// The epsilon of each of `components` sub-components, such that the bounds of their product are
+/// within `epsilon` when each of theirs are: with $(1 + \varepsilon_i)^k = 1 + \varepsilon$, the
+/// factors $(1 + \varepsilon_i)^2$ multiply to $(1 + \varepsilon)^2$ (see the module documentation
+/// of `search`).
+fn split_epsilon(epsilon: f64, components: usize) -> f64 {
+    (1.0 + epsilon).powf(1.0 / components as f64) - 1.0
+}
+
 /// An entry in the cache for the search. It contains the bounds computed when the sub-problem was
 /// explored as well as various informations used by the solvers.
 #[derive(Clone)]
@@ -716,6 +729,8 @@ pub(crate) struct CacheEntry {
     bounds: Bounds,
     /// Maximum discrepancy used for that node
     discrepancy: usize,
+    /// The epsilon of the last exploration of the sub-problem (infinite before the first)
+    epsilon: f64,
     /// The distribution on which to branch in this problem
     distribution: Option<DistributionIndex>,
     /// When compiling, what the last exploration found for each value of `distribution`, in the
@@ -735,6 +750,7 @@ impl CacheEntry {
         Self {
             bounds: (rational(0.0), rational(0.0)),
             discrepancy: 0,
+            epsilon: f64::INFINITY,
             distribution: None,
             branches: vec![],
             others: vec![],
@@ -904,5 +920,29 @@ pub(crate) fn generic_solver(
         let solver =
             Solver::<true, true>::new(problem, state, component_extractor, branching, propagator);
         GenericSolver::LogCompiler(solver)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_epsilon_split_keeps_the_product_within_the_epsilon() {
+        for epsilon in [0.0, 0.05, 0.3, 1.0, 3.0] {
+            assert!((epsilon - split_epsilon(epsilon, 1)).abs() < 1e-12);
+            for k in 2..6 {
+                let share = split_epsilon(epsilon, k);
+                // (1 + share)^(2k) = (1 + epsilon)^2, and a share is at most the epsilon
+                let product = (1.0 + share).powi(2 * k as i32);
+                assert!(
+                    (product - (1.0 + epsilon).powi(2)).abs() < 1e-12,
+                    "{epsilon} {k}"
+                );
+                assert!(0.0 <= share && share <= epsilon);
+            }
+        }
+        // The split the solver used before, epsilon^(1/k), is larger than the epsilon below 1
+        assert!(0.3f64.powf(0.5) > 0.3 && split_epsilon(0.3, 2) < 0.15);
     }
 }

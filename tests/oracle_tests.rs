@@ -462,11 +462,11 @@ fn bounds_hold_when_the_problem_splits_in_components() {
 }
 
 #[test]
-#[ignore = "parked: Theorem 8 epsilon split, 31 of 200 instances give bounds wider than the guarantee"]
 fn approximated_subproblems_keep_the_guarantee_across_components() {
     // The sub-problems of k components must each be solved with an epsilon such that the product
-    // of the bounds is within (1 + epsilon)^2 at the root, i.e. ((1 + epsilon)^2)^(1/k) - 1.
-    // The solver uses epsilon^(1/k), which is looser.
+    // of the bounds is within (1 + epsilon)^2 at the root, i.e. (1 + epsilon)^(1/k) - 1. The
+    // solver used epsilon^(1/k), which is larger below 1: 31 of 200 instances gave bounds wider
+    // than the guarantee.
     for epsilon in [0.3, 1.0] {
         let mode = Mode {
             epsilon,
@@ -958,6 +958,66 @@ fn partial_compilations_bound_the_count_and_its_gradient() {
     }
     // Most compilations are stopped before the end
     assert!(bounded > 1000, "{bounded} compilations with bounds");
+}
+
+#[test]
+fn a_sub_problem_in_the_cache_is_explored_again_for_a_smaller_epsilon() {
+    // The formula holds iff not 1, not (3 and 5) and not (7 and 9): its probability is
+    // 0.8 * (1 - 0.2 * 0.6) * (1 - 0.4 * 0.6) = 0.53504. With epsilon 0.3, the sub-problem of 7
+    // and 9 is first explored alone, with epsilon 0.3, and stops at [0.6, 1]; in another branch
+    // it is one of two components and needs epsilon 1.3^(1/2) - 1 = 0.14, but the cache gave it
+    // back unchanged, and the bounds were [0.4224, 0.72], of ratio 1.705 > 1.3^2.
+    let i = instance(
+        vec![
+            vec![0.2, 0.8],
+            vec![0.6, 0.4],
+            vec![0.2, 0.8],
+            vec![0.6, 0.4],
+            vec![0.4, 0.6],
+            vec![0.1, 0.9],
+        ],
+        8,
+        vec![
+            vec![-5, -3],
+            vec![-15, -6],
+            vec![15, -1],
+            vec![-1, -15],
+            vec![-13],
+            vec![19, -9],
+            vec![-19, -7],
+            vec![-20],
+        ],
+    );
+    assert!((i.brute_force() - 0.53504).abs() < 1e-9);
+    let mode = Mode {
+        epsilon: 0.3,
+        lds: false,
+        approx_subproblems: true,
+    };
+    assert_bounds(&i, Branching::MinInDegree, mode, "reproducer");
+}
+
+#[test]
+fn approximated_subproblems_keep_the_guarantee_for_many_components_and_epsilons() {
+    // Random queries, alone and in blocks of 2 to 4, for small and large epsilons
+    for seed in 0..500 {
+        for blocks in 1..=4 {
+            let instance = if blocks == 1 {
+                Instance::random_query(seed).0
+            } else {
+                independent_blocks(seed, blocks)
+            };
+            for epsilon in [0.05, 0.3, 1.0, 3.0] {
+                let mode = Mode {
+                    epsilon,
+                    lds: false,
+                    approx_subproblems: true,
+                };
+                let context = format!("seed {seed}, {blocks} blocks");
+                assert_bounds(&instance, Branching::MinInDegree, mode, &context);
+            }
+        }
+    }
 }
 
 #[test]

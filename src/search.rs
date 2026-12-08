@@ -16,6 +16,34 @@
 //! Statistics of the run are written to the data log when one is enabled
 //! ([`crate::diagnostics`]); the search never prints.
 //!
+//! # Approximated sub-problems
+//!
+//! With [`SearchConfig::with_approximate_subproblems`], every sub-problem $C$ of the search stops
+//! as soon as its own bounds satisfy $u_C \le (1 + \varepsilon_C)^2 \ell_C$, where
+//! $\varepsilon_C$ is the epsilon it is solved with ($\varepsilon$ at the root). The guarantee
+//! at the root follows by induction on the sub-problems: each one returns bounds within its
+//! $\varepsilon_C$. A sub-problem either
+//!
+//! 1. stops on its own test, and its bounds are within $\varepsilon_C$ by construction; or
+//! 2. explores all the values $v$ of the distribution it branches on. Each value whose
+//!    propagation succeeds leaves $k$ sub-components with bounds $[\ell_i, u_i]$, and the bounds
+//!    of $C$ are (see [`crate::compilation`] for the derivation, with no value left unexplored)
+//!    $$\ell_C = \sum_v p_v \prod_{i=1}^{k} \ell_i, \qquad u_C = \sum_v p_v \prod_{i=1}^{k} u_i.$$
+//!    By induction, $u_i \le (1 + \varepsilon_i)^2 \ell_i$, so for each value
+//!    $$\prod_i u_i \le \prod_i (1 + \varepsilon_i)^2 \cdot \prod_i \ell_i.$$
+//!    The sub-components are solved with $\varepsilon_i = (1 + \varepsilon_C)^{1/k} - 1$, so that
+//!    $(1 + \varepsilon_i)^k = 1 + \varepsilon_C$ and the factor is $(1 + \varepsilon_C)^2$.
+//!    Each term of $u_C$ is then at most $(1 + \varepsilon_C)^2$ times the term of $\ell_C$ for
+//!    the same value, and summing over the values, with $p_v \ge 0$, keeps the inequality. A value
+//!    with no sub-component has the same term $p_v$ in both bounds, and a value with a
+//!    sub-component of lower bound 0 has, by induction, an upper bound of 0 for it, so its term
+//!    is 0 in both.
+//!
+//! Preprocessing multiplies both bounds of the root by the same factor (see
+//! [`crate::compilation`]), which keeps their ratio. A sub-problem found in the cache is reused
+//! only if it was explored with an epsilon at most the one it is asked for now (or completely);
+//! otherwise it is explored again, the sub-problems below it coming from the cache in turn.
+//!
 //! # Design notes
 //!
 //! - **A configuration and a function, as in aicad.** [`SearchConfig`] is built from the default
@@ -124,7 +152,8 @@ impl SearchConfig {
         self
     }
 
-    /// Stops exploring a sub-problem as soon as its own bounds are within the epsilon.
+    /// Stops exploring a sub-problem as soon as its own bounds are within its share of the
+    /// epsilon (see [Approximated sub-problems](self#approximated-sub-problems)).
     pub fn with_approximate_subproblems(mut self, approximate: bool) -> Self {
         self.approximate_subproblems = approximate;
         self

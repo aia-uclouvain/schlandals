@@ -211,7 +211,8 @@ impl CompilationConfig {
         self
     }
 
-    /// Stops compiling a sub-problem as soon as its own bounds are within the epsilon.
+    /// Stops compiling a sub-problem as soon as its own bounds are within its share of the
+    /// epsilon, as [`crate::search::SearchConfig::with_approximate_subproblems`].
     pub fn with_approximate_subproblems(mut self, approximate: bool) -> Self {
         self.approximate_subproblems = approximate;
         self
