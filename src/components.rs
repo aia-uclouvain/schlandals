@@ -549,14 +549,14 @@ mod cache_key_tests {
     use super::*;
     use crate::common::Caching;
     use crate::modelling::builder::ProblemBuilder;
+    use crate::modelling::problem::examples::labels;
 
     /// A = {1: 0.5, 2: 0.3, 3: 0.2}, B = {4: 0.5, 5: 0.5}, and the clauses 6 <- 1, 4 and not 6:
-    /// the values 2, 3 and 5 are in no clause. The values keep their numbers (the weights are
-    /// given by decreasing weight): 1..6 are the indexes 0..5.
+    /// the values 2, 3 and 5 are in no clause. The variable `v` is the index `v - 1`.
     fn problem() -> Problem {
         let mut builder = ProblemBuilder::new();
-        builder.add_distribution(vec![0.5, 0.3, 0.2]).unwrap();
-        builder.add_distribution(vec![0.5, 0.5]).unwrap();
+        builder.add_distribution(3).unwrap();
+        builder.add_distribution(2).unwrap();
         for clause in [vec![6, -1, -4], vec![-6]] {
             builder.add_clause(clause).unwrap();
         }
@@ -583,9 +583,10 @@ mod cache_key_tests {
         // variables in them, but the mass of the sub-problem goes from 1 to 0.8, so its bounds
         // differ: the two keys must differ too.
         let problem = problem();
-        let mut state = SearchState::new(&problem);
+        let labels = labels(&problem, &[vec![0.5, 0.3, 0.2], vec![0.5, 0.5]]);
+        let mut state = SearchState::new(&problem, &labels);
         let (full, full_mass) = component(&problem, &mut state);
-        let mut state = SearchState::new(&problem);
+        let mut state = SearchState::new(&problem, &labels);
         state.set_variable(&problem, VariableIndex(2), false);
         let (reduced, reduced_mass) = component(&problem, &mut state);
         assert!((full_mass - 1.0).abs() < 1e-12);

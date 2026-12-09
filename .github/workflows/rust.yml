@@ -19,11 +19,11 @@ jobs:
         run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component rustfmt,clippy && rustup default "$RUST_TOOLCHAIN"
       - uses: Swatinem/rust-cache@v2
       - name: Format
-        run: cargo fmt --check
+        run: cargo fmt --all --check
       - name: Clippy
-        run: cargo clippy --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Documentation
-        run: cargo doc --no-deps --locked
+        run: cargo doc --workspace --no-deps --locked
         env:
           RUSTDOCFLAGS: "-D warnings"
       - name: Module layering
@@ -37,11 +37,11 @@ jobs:
         run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal && rustup default "$RUST_TOOLCHAIN"
       - uses: Swatinem/rust-cache@v2
       - name: Tests
-        run: cargo test --release --locked
+        run: cargo test --workspace --release --locked
       # Behaviour must not change during the clean-up: same bounds and same number of search nodes.
       - name: Behaviour baseline
         run: |
-          cargo build --release --locked --example solve
+          cargo build --release --locked -p schlandals-io --example solve
           python3 scripts/baseline.py check --nodes target/release/examples/solve tests/baseline/behaviour.json
  
   # Each mutation breaks one mechanism of the solver; the specification tests must fail for it.

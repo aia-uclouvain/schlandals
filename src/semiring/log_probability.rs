@@ -115,21 +115,6 @@ impl LogProbability {
         Self(up(ln, LIBM_ULPS * ulp(ln)))
     }
 
-    /// The sum of the linear `values`, each at least 0, rounded down: the sum of the weights of
-    /// the remaining values of a distribution (see [`LogProbability::linear_sum_up`])
-    pub(crate) fn linear_sum_down(values: impl IntoIterator<Item = f64>) -> Self {
-        let (sum, error) = linear_sum(values);
-        Self(down(sum.0, error))
-    }
-
-    /// The sum of the linear `values`, each at least 0, rounded up. The sum of $n$ non-negative
-    /// `f64` has a relative error of at most $(n - 1) u$ (Higham, chapter 4), an absolute error of
-    /// $\ln$ of the same size, and `ln` adds its [`LIBM_ULPS`] ulps; the bound used is twice that.
-    pub(crate) fn linear_sum_up(values: impl IntoIterator<Item = f64>) -> Self {
-        let (sum, error) = linear_sum(values);
-        Self(up(sum.0, error))
-    }
-
     /// Whether this upper bound is within $(1 + \varepsilon)^2$ times `lower`, with
     /// $\varepsilon$ = `epsilon`: $\ln u \le \ln \ell + 2 \ln(1 + \varepsilon)$, with the right
     /// side rounded down (`ln_1p` within its [`LIBM_ULPS`] ulps, and the addition). So the test
@@ -357,18 +342,6 @@ fn log_sum_exp(values: impl IntoIterator<Item = LogProbability>) -> (LogProbabil
     let n = values.len() as f64;
     let error = 2.0 * (LIBM_ULPS + n + LIBM_ULPS * n.ln() + result.abs()) * UNIT_ROUNDOFF;
     (LogProbability(result), error)
-}
-
-/// The logarithm of the sum of the linear `values` rounded to nearest, and the bound on its
-/// absolute error (see [`LogProbability::linear_sum_up`])
-fn linear_sum(values: impl IntoIterator<Item = f64>) -> (LogProbability, f64) {
-    let (sum, n) = values.into_iter().fold((0.0, 0usize), |(sum, n), v| {
-        debug_assert!(v >= 0.0, "the value {v}");
-        (sum + v, n + 1)
-    });
-    let ln = sum.ln();
-    let error = 2.0 * ((n.saturating_sub(1)) as f64 * UNIT_ROUNDOFF + LIBM_ULPS * ulp(ln));
-    (LogProbability(ln), error)
 }
 
 /// The distance from `x` to the next `f64` away from 0, the ulp of `x`
@@ -716,28 +689,6 @@ mod tests {
         let lower = w(0.3);
         let upper = LogProbability(lower.0 + 2.0 * 0.5f64.ln_1p());
         assert!(!upper.is_within(lower, 0.5));
-    }
-
-    #[test]
-    fn rounded_linear_sums_bound_the_exact_sum() {
-        let mut rng = Rng(0x0F0F_1234_ABCD_9876);
-        for _ in 0..2_000 {
-            let n = 1 + (rng.next() % 12) as usize;
-            let values = (0..n).map(|_| rng.uniform(0.0, 1.0)).collect::<Vec<f64>>();
-            let exact = dd_ln(
-                values
-                    .iter()
-                    .fold(Dd::from(0.0), |sum, v| sum.add(Dd::from(*v))),
-            );
-            let low = LogProbability::linear_sum_down(values.clone()).0;
-            let high = LogProbability::linear_sum_up(values.clone()).0;
-            assert!(
-                exact.at_least(low) && exact.at_most(high),
-                "{values:?}: {low} {high}"
-            );
-        }
-        assert!(LogProbability::linear_sum_down([0.0, 0.0]).is_zero());
-        assert!(LogProbability::linear_sum_up([]).is_zero());
     }
 
     #[test]

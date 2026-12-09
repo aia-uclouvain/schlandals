@@ -4,6 +4,7 @@
 use super::node::{Node, NodeKind};
 use crate::error::{Error, Result};
 use crate::modelling::index::VariableIndex;
+use crate::modelling::labels::Labels;
 use crate::modelling::problem::Problem;
 use crate::semiring::{LogProbability, Rounding};
 use rustc_hash::FxHashMap;
@@ -15,8 +16,8 @@ pub(crate) struct NodeIndex(pub(crate) usize);
 
 /// A leaf of the circuit: the value `value` of the distribution `distribution`, both numbered as
 /// in the input. A leaf names the value independently of any problem, so the leaves taken from
-/// the problem before preprocessing and from the reduced one are the same; its weight is given
-/// when the circuit is evaluated.
+/// the problem before preprocessing and from the reduced one are the same; its label or weight is
+/// given when the circuit is evaluated.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Leaf {
     distribution: usize,
@@ -37,9 +38,9 @@ impl Leaf {
 /// An arithmetic circuit compiled from a problem. See the [module documentation](super).
 ///
 /// The weights given to [`evaluate`](Self::evaluate), [`gradient`](Self::gradient) and
-/// [`marginals`](Self::marginals) have the shape of [`weights`](Self::weights): entry `d` holds
-/// the weights of the values of distribution `d`, in the order of the input, as
-/// [`Problem::weights`] returns them.
+/// [`marginals`](Self::marginals) have the shape of the [`labels`](Self::labels) it was compiled
+/// with: entry `d` holds the weights of the values of distribution `d`, in the order of the
+/// input.
 #[derive(Debug, Clone)]
 pub struct ArithmeticCircuit {
     /// The nodes, each after its inputs
@@ -57,8 +58,8 @@ pub struct ArithmeticCircuit {
     /// of their weights, for each of them. They are kept out of the nodes, which they would
     /// otherwise give a leaf per value.
     free: Vec<(usize, Vec<usize>)>,
-    /// The weights of the problem the circuit was compiled from
-    weights: Vec<Vec<f64>>,
+    /// The labels the circuit was compiled with
+    labels: Labels<LogProbability>,
     /// For each node, whether it is the sum of all the values of a distribution (1 for weights
     /// that sum to 1)
     full_sums: Vec<bool>,
@@ -85,7 +86,7 @@ impl ArithmeticCircuit {
             leaf_sums: FxHashMap::default(),
             root: None,
             free: vec![],
-            weights: vec![],
+            labels: Labels::empty(),
             full_sums: vec![],
             rounding: Rounding::Nearest,
         }
@@ -97,9 +98,10 @@ impl ArithmeticCircuit {
         self.rounding = rounding;
     }
 
-    /// Records the weights of the problem the circuit was compiled from, once it is built, and
-    /// which of its sums are the sum of all the values of a distribution
-    pub(crate) fn set_weights(&mut self, weights: Vec<Vec<f64>>) {
+    /// Records the labels the circuit was compiled with, once it is built, and which of its sums
+    /// are the sum of all the values of a distribution
+    pub(crate) fn set_labels(&mut self, labels: Labels<LogProbability>) {
+        let shape = labels.shape();
         self.full_sums = vec![false; self.nodes.len()];
         for (leaves, sum) in self.leaf_sums.iter() {
             let distributions = leaves
@@ -111,12 +113,12 @@ impl ArithmeticCircuit {
                 .collect::<Vec<usize>>();
             if let Some(d) = distributions.first()
                 && distributions.iter().all(|x| x == d)
-                && leaves.len() == weights[*d].len()
+                && leaves.len() == shape[*d]
             {
                 self.full_sums[sum.0] = true;
             }
         }
-        self.weights = weights;
+        self.labels = labels;
     }
 
     /// A product node with `number_inputs` inputs, to set with `add_input` before `add_node`
@@ -203,6 +205,12 @@ impl ArithmeticCircuit {
 /// for that of an upper bound
 trait Rounded {
     fn leaf(self, weight: f64) -> LogProbability;
+    fn label(
+        self,
+        labels: &Labels<LogProbability>,
+        distribution: usize,
+        value: usize,
+    ) -> LogProbability;
     fn sum(self, values: impl IntoIterator<Item = LogProbability>) -> LogProbability;
     fn product(self, values: impl IntoIterator<Item = LogProbability>) -> LogProbability;
     fn to_linear(self, value: LogProbability) -> f64;
@@ -215,6 +223,15 @@ impl Rounded for Rounding {
             Rounding::Down => LogProbability::from_linear_down(weight),
             Rounding::Up => LogProbability::from_linear_up(weight),
         }
+    }
+
+    fn label(
+        self,
+        labels: &Labels<LogProbability>,
+        distribution: usize,
+        value: usize,
+    ) -> LogProbability {
+        *labels.rounded(distribution, value, self)
     }
 
     fn sum(self, values: impl IntoIterator<Item = LogProbability>) -> LogProbability {
@@ -243,9 +260,9 @@ impl Rounded for Rounding {
 }
 
 impl ArithmeticCircuit {
-    /// The weights of the problem the circuit was compiled from, in the order of the input
-    pub fn weights(&self) -> &[Vec<f64>] {
-        &self.weights
+    /// The labels the circuit was compiled with, in the order of the input
+    pub fn labels(&self) -> &Labels<LogProbability> {
+        &self.labels
     }
 
     /// The number of nodes (leaves, sums and products). The distributions that preprocessing
@@ -254,17 +271,16 @@ impl ArithmeticCircuit {
         self.nodes.len()
     }
 
-    /// The weighted count of the models for the weights the circuit was compiled with: 0 if it is
+    /// The weighted count of the models for the labels the circuit was compiled with: 0 if it is
     /// below the smallest `f64` (see [`log_value`](Self::log_value))
     pub fn value(&self) -> f64 {
         self.rounding
-            .to_linear(self.evaluate_log(&self.leaves_of(&self.weights), false))
+            .to_linear(self.evaluate_log(&self.compiled_leaves(), false))
     }
 
     /// The natural logarithm of [`value`](Self::value), $-\infty$ for 0. It does not underflow.
     pub fn log_value(&self) -> f64 {
-        self.evaluate_log(&self.leaves_of(&self.weights), false)
-            .ln()
+        self.evaluate_log(&self.compiled_leaves(), false).ln()
     }
 
     /// The weighted count of the models for `weights`.
@@ -272,7 +288,7 @@ impl ArithmeticCircuit {
     /// # Errors
     ///
     /// [`Error::InvalidArgument`] if `weights` does not have the shape of
-    /// [`weights`](Self::weights), or holds a negative or non-finite weight.
+    /// [`labels`](Self::labels), or holds a negative or non-finite weight.
     pub fn evaluate(&self, weights: &[Vec<f64>]) -> Result<f64> {
         self.check(weights)?;
         Ok(self
@@ -380,12 +396,11 @@ impl ArithmeticCircuit {
     /// Refuses weights that do not have the shape of the compiled ones or are not finite and
     /// non-negative
     fn check(&self, weights: &[Vec<f64>]) -> Result<()> {
-        let shape = |w: &[Vec<f64>]| w.iter().map(|d| d.len()).collect::<Vec<_>>();
-        if shape(weights) != shape(&self.weights) {
+        let given = weights.iter().map(|d| d.len()).collect::<Vec<_>>();
+        if given != self.labels.shape() {
             return Err(Error::invalid_argument(format!(
-                "weights: the circuit has distributions of {:?} values, {:?} were given",
-                shape(&self.weights),
-                shape(weights)
+                "weights: the circuit has distributions of {:?} values, {given:?} were given",
+                self.labels.shape(),
             )));
         }
         if let Some((d, w)) = weights
@@ -404,6 +419,20 @@ impl ArithmeticCircuit {
     /// The leaves for the linear `weights`, rounded in the direction of the circuit
     fn leaves_of(&self, weights: &[Vec<f64>]) -> Vec<Vec<LogProbability>> {
         map(weights, |w| self.rounding.leaf(w))
+    }
+
+    /// The leaves for the labels the circuit was compiled with, rounded in its direction
+    fn compiled_leaves(&self) -> Vec<Vec<LogProbability>> {
+        self.labels
+            .shape()
+            .iter()
+            .enumerate()
+            .map(|(d, size)| {
+                (0..*size)
+                    .map(|v| self.rounding.label(&self.labels, d, v))
+                    .collect()
+            })
+            .collect()
     }
 
     /// The value of every node for the weights `leaves` (one entry per distribution and value),
@@ -566,6 +595,8 @@ fn map<A: Copy, B>(values: &[Vec<A>], f: impl Fn(A) -> B) -> Vec<Vec<B>> {
 mod tests {
     use super::*;
     use crate::modelling::builder::ProblemBuilder;
+    use crate::preprocess::reduce;
+    use crate::search_state::SearchState;
 
     fn leaf(distribution: usize, value: usize) -> Leaf {
         Leaf {
@@ -573,6 +604,18 @@ mod tests {
             value,
         }
     }
+
+    /// The labels of `weights`, for distributions of their sizes
+    fn labels(weights: &[Vec<f64>]) -> Labels<LogProbability> {
+        let mut builder = ProblemBuilder::new();
+        for w in weights {
+            builder.add_distribution(w.len()).unwrap();
+        }
+        Labels::from_weights(&builder.build(), weights).unwrap()
+    }
+
+    /// The weights `small_circuit` is compiled with
+    const WEIGHTS: [[f64; 2]; 2] = [[0.3, 0.7], [0.4, 0.6]];
 
     /// The circuit (d0v0 + d0v1) * d1v0 + d0v0 * (d1v0 + d1v1), whose value is
     /// (a0 + a1) b0 + a0 (b0 + b1) for the weights a of distribution 0 and b of distribution 1.
@@ -595,7 +638,7 @@ mod tests {
         circuit.add_input(root.input_start() + 1, right);
         let root = circuit.add_node(root);
         circuit.set_root(root);
-        circuit.set_weights(vec![vec![0.3, 0.7], vec![0.4, 0.6]]);
+        circuit.set_labels(labels(&WEIGHTS.map(|w| w.to_vec())));
         circuit
     }
 
@@ -605,12 +648,16 @@ mod tests {
 
     #[test]
     fn a_leaf_is_named_by_the_input_numbering_and_created_once() {
-        // The weights are given by increasing weight, so the problem stores the value 1 (weight
-        // 0.3) second: its leaf is still value 0 of distribution 0.
+        // The search stores the values of a distribution by decreasing label: in the reduced
+        // problem, the value 1 (weight 0.3) is second, and its leaf is still value 0 of
+        // distribution 0.
         let mut builder = ProblemBuilder::new();
-        builder.add_distribution(vec![0.3, 0.7]).unwrap();
-        builder.add_clause(vec![-1]).unwrap();
+        builder.add_distribution(2).unwrap();
+        builder.add_clause(vec![-1, -3]).unwrap();
         let problem = builder.build();
+        let labels = labels(&[vec![0.3, 0.7]]);
+        let state = SearchState::new(&problem, &labels);
+        let problem = reduce(&problem, &state).problem;
         let l = Leaf::of(&problem, VariableIndex(1));
         assert_eq!(
             Leaf {
@@ -647,7 +694,7 @@ mod tests {
     #[test]
     fn an_empty_product_is_1_an_empty_sum_is_0_and_an_empty_circuit_is_0() {
         let mut circuit = ArithmeticCircuit::new();
-        circuit.set_weights(vec![vec![0.25]]);
+        circuit.set_labels(labels(&[vec![0.25]]));
         assert!(close(0.0, circuit.value()));
         let a = circuit.leaf(&leaf(0, 0));
         let product = circuit.prod_node(0);
@@ -686,7 +733,7 @@ mod tests {
         // f = (a0 + a1) b0 + a0 (b0 + b1). With a = (0.3, 0.7) and b = (0.4, 0.6), f = 0.7, and
         // the models with a0 weigh a0 b0 + a0 (b0 + b1) = 0.42: P(a0) = 0.6.
         let circuit = small_circuit();
-        let m = circuit.marginals(circuit.weights()).unwrap();
+        let m = circuit.marginals(&WEIGHTS.map(|w| w.to_vec())).unwrap();
         assert!(close(0.42 / 0.7, m[0][0]) && close(0.28 / 0.7, m[0][1]));
         assert!(close((0.4 + 0.12) / 0.7, m[1][0]) && close(0.18 / 0.7, m[1][1]));
         assert!(matches!(
@@ -784,7 +831,7 @@ mod tests {
         // df/da1 = b0 = 0.4e-200
         assert!((log_gradient[0][1] - 0.4e-200f64.ln()).abs() < 1e-12);
         let tiny = circuit.marginals(&small).unwrap();
-        let normal = circuit.marginals(circuit.weights()).unwrap();
+        let normal = circuit.marginals(&WEIGHTS.map(|w| w.to_vec())).unwrap();
         for d in 0..2 {
             for v in 0..2 {
                 assert!(close(normal[d][v], tiny[d][v]), "{d} {v}");

@@ -1,5 +1,4 @@
 use super::*;
-use crate::modelling::problem::Problem;
 use rustc_hash::FxHashMap;
 use std::ffi::OsString;
 use std::fs;
@@ -35,13 +34,13 @@ impl CPTConstraint {
     }
 }
 
-pub(crate) struct UaiParser {
+pub(super) struct UaiParser {
     input: PathBuf,
     evidence: OsString,
 }
 
 impl UaiParser {
-    pub(crate) fn new(input: PathBuf, evidence: OsString) -> Self {
+    pub(super) fn new(input: PathBuf, evidence: OsString) -> Self {
         Self { input, evidence }
     }
 
@@ -63,7 +62,7 @@ impl UaiParser {
 }
 
 impl Parser for UaiParser {
-    fn problem_from_file(&self) -> crate::error::Result<Problem> {
+    fn problem_from_file(&self) -> Result<(Problem, Weights)> {
         // Loading the content of the file. The file is loaded in a single String in which new line
         // have been removed. Then it is split by whitespace, giving only the numbers in the file.
         let content = fs::read_to_string(&self.input).expect("Unable to read UAI file");

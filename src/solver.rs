@@ -8,13 +8,14 @@ use crate::ac::circuit::{Leaf, NodeIndex};
 use crate::branching::{
     BranchingDecision, MinDomain, MinInDegree, MinMaxOccurrences, MinOutDegree,
 };
-use crate::caching::CacheKey;
+use crate::caching::{CacheKey, CachingScheme};
 use crate::common::*;
 use crate::components::{ComponentExtractor, ComponentIndex};
 use crate::diagnostics::data_log;
 use crate::logger::Logger;
 use crate::logger::PEAK_ALLOC;
 use crate::modelling::index::{DistributionIndex, VariableIndex};
+use crate::modelling::labels::Labels;
 use crate::modelling::problem::Problem;
 use crate::preprocess::{Preprocessor, reduce};
 use crate::propagator::Propagator;
@@ -46,6 +47,9 @@ type UnconstrainedDistribution = Vec<Leaf>;
 pub(crate) struct Solver<const S: bool, const C: bool> {
     /// Implication problem of the (Horn) clauses in the input
     problem: Arc<Problem>,
+    /// The labels of the values, in the order of the input: the search state of the reduced
+    /// problem takes them again
+    labels: Labels<LogProbability>,
     /// Manages (save/restore) the states (e.g., reversible primitive types)
     state: SearchState,
     /// Extracts the connected components in the problem
@@ -57,7 +61,7 @@ pub(crate) struct Solver<const S: bool, const C: bool> {
     cache: FxHashMap<CacheKey, CacheEntry>,
     /// Statistics gathered during the solving
     statistics: Logger<S>,
-    /// Product of the weights of the values that preprocessing set to true, and of the remaining
+    /// Product of the labels of the values that preprocessing set to true, and of the remaining
     /// mass of the distributions that it left in no clause, rounded down and up
     preproc_in: Option<(LogProbability, LogProbability)>,
     /// Whether the last discrepancy iteration explored the whole problem
@@ -81,6 +85,7 @@ pub(crate) struct Solver<const S: bool, const C: bool> {
 impl<const S: bool, const C: bool> Solver<S, C> {
     pub(crate) fn new(
         problem: Arc<Problem>,
+        labels: Labels<LogProbability>,
         state: SearchState,
         component_extractor: ComponentExtractor,
         branching_heuristic: Box<dyn BranchingDecision>,
@@ -88,6 +93,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
     ) -> Self {
         Self {
             problem,
+            labels,
             state,
             component_extractor,
             branching_heuristic,
@@ -212,7 +218,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         );
         let reduction = reduce(&self.problem, &self.state);
         self.problem = Arc::new(reduction.problem);
-        self.state = SearchState::new(&self.problem);
+        self.state = SearchState::new(&self.problem, &self.labels);
         let max_probability = LogProbability::product_up(
             self.problem
                 .distributions_iter()
@@ -311,7 +317,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             let mut others = vec![];
             // The bounds of the sub-problem, built as in the documentation of `compilation`:
             // `lower` sums the values explored, `explored_upper` the upper bounds of the values
-            // explored, and a value not explored counts its weight times `other_mass`, the mass of
+            // explored, and a value not explored counts its label times `other_mass`, the mass of
             // the other distributions
             let mut lower = LogProbability::ZERO;
             let mut explored_upper = LogProbability::ZERO;
@@ -325,15 +331,14 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                 .iter_variables()
                 .filter(|v| !self.state.is_fixed(*v))
                 .collect::<Vec<VariableIndex>>();
-            let weights = values
+            let labels = values
                 .iter()
-                .map(|v| self.problem[*v].weight().unwrap())
-                .collect::<Vec<f64>>();
+                .map(|v| self.state.label_up(*v))
+                .collect::<Vec<LogProbability>>();
             // The upper bound when the values from `first` on are not explored
             let upper_from = |explored_upper: LogProbability, first: usize| {
                 explored_upper.add_up(
-                    LogProbability::linear_sum_up(weights[first..].iter().copied())
-                        .mul_up(other_mass),
+                    LogProbability::sum_up(labels[first..].iter().copied()).mul_up(other_mass),
                 )
             };
             // The number of values explored, in order
@@ -998,16 +1003,21 @@ pub(crate) enum GenericSolver {
     LogCompiler(Solver<true, true>),
 }
 
-/// The solver for the given heuristic and mode. Statistics are collected only if `statistics`.
+/// The solver of `problem`, its values labelled by `labels`, for the given caching, heuristic and
+/// mode, with a new search state. Statistics are collected only if `statistics`.
 pub(crate) fn generic_solver(
     problem: Arc<Problem>,
-    state: SearchState,
-    component_extractor: ComponentExtractor,
-    propagator: Propagator,
+    labels: &Labels<LogProbability>,
+    caching: Caching,
     branching: Branching,
     compile: bool,
     statistics: bool,
 ) -> GenericSolver {
+    let mut state = SearchState::new(&problem, labels);
+    let propagator = Propagator::new(&mut state);
+    let component_extractor =
+        ComponentExtractor::new(&problem, CachingScheme::new(caching), &mut state);
+    let labels = labels.clone();
     let branching: Box<dyn BranchingDecision> = match branching {
         Branching::MinInDegree => Box::<MinInDegree>::default(),
         Branching::MinOutDegree => Box::<MinOutDegree>::default(),
@@ -1015,20 +1025,44 @@ pub(crate) fn generic_solver(
         Branching::MinMaxOccurrences => Box::<MinMaxOccurrences>::default(),
     };
     if !compile && !statistics {
-        let solver =
-            Solver::<false, false>::new(problem, state, component_extractor, branching, propagator);
+        let solver = Solver::<false, false>::new(
+            problem,
+            labels,
+            state,
+            component_extractor,
+            branching,
+            propagator,
+        );
         GenericSolver::Search(solver)
     } else if !compile && statistics {
-        let solver =
-            Solver::<true, false>::new(problem, state, component_extractor, branching, propagator);
+        let solver = Solver::<true, false>::new(
+            problem,
+            labels,
+            state,
+            component_extractor,
+            branching,
+            propagator,
+        );
         GenericSolver::LogSearch(solver)
     } else if compile && !statistics {
-        let solver =
-            Solver::<false, true>::new(problem, state, component_extractor, branching, propagator);
+        let solver = Solver::<false, true>::new(
+            problem,
+            labels,
+            state,
+            component_extractor,
+            branching,
+            propagator,
+        );
         GenericSolver::Compiler(solver)
     } else {
-        let solver =
-            Solver::<true, true>::new(problem, state, component_extractor, branching, propagator);
+        let solver = Solver::<true, true>::new(
+            problem,
+            labels,
+            state,
+            component_extractor,
+            branching,
+            propagator,
+        );
         GenericSolver::LogCompiler(solver)
     }
 }

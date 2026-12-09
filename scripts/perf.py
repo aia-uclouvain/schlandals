@@ -13,7 +13,7 @@ the number to compare there. `compare` prints the change between two runs and fa
 probability changed. Node counts may change on purpose (for example when the propagation order
 changes); the probabilities may not. Only compare runs made on the same machine.
 
-The binary is the `solve` example (`cargo build --release --example solve`, then
+The binary is the `solve` example of `schlandals-io` (`cargo build --release -p schlandals-io --example solve`, then
 `target/release/examples/solve`); the statistics are read from the `search` event of its data log.
 """
 import json

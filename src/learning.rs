@@ -92,14 +92,17 @@
 //! ```
 //! use schlandals::compilation::CompilationConfig;
 //! use schlandals::learning::Queries;
-//! use schlandals::modelling::ProblemBuilder;
+//! use schlandals::modelling::{Labels, ProblemBuilder};
 //! use std::sync::Arc;
 //!
 //! // One distribution {1, 2} and the query "1 is false": its probability is P(2).
 //! let mut builder = ProblemBuilder::new();
-//! builder.add_distribution(vec![0.5, 0.5])?;
+//! builder.add_distribution(2)?;
 //! builder.add_clause(vec![-1])?;
-//! let queries = Queries::compile(&[Arc::new(builder.build())], &CompilationConfig::default())?;
+//! let query = Arc::new(builder.build());
+//! // The labels of the compilation only say that no value is impossible
+//! let labels = Labels::from_weights(&query, &[vec![0.5, 0.5]])?;
+//! let queries = Queries::compile(&[query], &[labels], &CompilationConfig::default())?;
 //!
 //! // Weights 0.2 and 0.8, as a network would give them after a log_softmax
 //! let log_weights = vec![vec![vec![0.2f64.ln(), 0.8f64.ln()]]];
@@ -113,6 +116,7 @@
 use crate::ac::ArithmeticCircuit;
 use crate::compilation::{Compilation, CompilationConfig, compile};
 use crate::error::{Error, Result};
+use crate::modelling::labels::Labels;
 use crate::modelling::problem::Problem;
 use crate::parallel::worker_pool;
 use crate::semiring::LogProbability;
@@ -147,16 +151,32 @@ pub struct CircuitOutput {
 }
 
 impl Queries {
-    /// Compiles each query with the settings of `config`, on the worker pool.
+    /// Compiles each query, its values labelled by its entry of `labels`, with the settings of
+    /// `config`, on the worker pool. The labels decide the structure of the circuits (the values
+    /// labelled $\bar 0$ are not in them, whatever the weights given to
+    /// [`forward`](Self::forward)).
     ///
     /// # Errors
     ///
-    /// As [`crate::compilation::compile`].
-    pub fn compile(queries: &[Arc<Problem>], config: &CompilationConfig) -> Result<Self> {
+    /// [`Error::InvalidArgument`] if `labels` does not have one entry per query, and as
+    /// [`crate::compilation::compile`].
+    pub fn compile(
+        queries: &[Arc<Problem>],
+        labels: &[Labels<LogProbability>],
+        config: &CompilationConfig,
+    ) -> Result<Self> {
+        if labels.len() != queries.len() {
+            return Err(Error::invalid_argument(format!(
+                "labels: one entry per query is needed, got {} for {} queries",
+                labels.len(),
+                queries.len()
+            )));
+        }
         let compilations = worker_pool().install(|| {
             queries
                 .par_iter()
-                .map(|q| compile(q, config))
+                .zip(labels.par_iter())
+                .map(|(q, l)| compile(q, l, config))
                 .collect::<Result<Vec<Compilation>>>()
         })?;
         Ok(Self { compilations })
@@ -179,7 +199,7 @@ impl Queries {
 
     /// The evaluation of each query for its log-weights, on the worker pool: `log_weights[q][d]`
     /// holds $\ln p_{dv}$ for the values $v$ of distribution $d$ of query $q$, in the order of the
-    /// input (as [`Problem::weights`] gives the weights), $-\infty$ for a weight of 0.
+    /// input (with the shape of its labels), $-\infty$ for a weight of 0.
     ///
     /// # Errors
     ///
@@ -225,15 +245,14 @@ impl Queries {
     }
 }
 
-/// Refuses log-weights of query `query` that do not have the shape of the weights of `circuit`,
+/// Refuses log-weights of query `query` that do not have the shape of the labels of `circuit`,
 /// or are NaN or $+\infty$
 fn check(query: usize, circuit: &ArithmeticCircuit, log_weights: &[Vec<f64>]) -> Result<()> {
-    let shape = |w: &[Vec<f64>]| w.iter().map(|d| d.len()).collect::<Vec<usize>>();
-    if shape(log_weights) != shape(circuit.weights()) {
+    let given = log_weights.iter().map(|d| d.len()).collect::<Vec<usize>>();
+    if given != circuit.labels().shape() {
         return Err(Error::invalid_argument(format!(
-            "log_weights: query {query} has distributions of {:?} values, {:?} were given",
-            shape(circuit.weights()),
-            shape(log_weights)
+            "log_weights: query {query} has distributions of {:?} values, {given:?} were given",
+            circuit.labels().shape(),
         )));
     }
     if let Some(w) = log_weights
@@ -278,30 +297,31 @@ fn output(circuit: &ArithmeticCircuit, leaves: &[Vec<LogProbability>]) -> Circui
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modelling::builder::ProblemBuilder;
+    use crate::modelling::problem::examples::{Weighted, weighted};
 
     /// Two distributions, {1: 0.6, 2: 0.4} and {3: 0.3, 4: 0.7}, and two queries over them and the
     /// deterministic variables 5 and 6:
     ///     Q0: 5 <- 1, 6 <- 5, 3, 5 <- 2, 4, not 6, whose probability is 1 - P(1) P(3)
     ///     Q1: 5 <- 1, 5 <- 2, 4, not 5, whose probability is P(2) P(3)
-    /// The second distribution is given by increasing weight, so the problem reorders its values.
-    fn two_queries() -> Vec<Arc<Problem>> {
+    /// The second distribution is given by increasing weight, so the search tries its values in
+    /// the other order.
+    fn two_queries() -> Vec<Weighted> {
         [
             vec![vec![5, -1], vec![6, -5, -3], vec![5, -2, -4], vec![-6]],
             vec![vec![5, -1], vec![5, -2, -4], vec![-5]],
         ]
         .into_iter()
-        .map(|clauses| {
-            let mut builder = ProblemBuilder::new();
-            for w in [[0.6, 0.4], [0.3, 0.7]] {
-                builder.add_distribution(w.to_vec()).unwrap();
-            }
-            for clause in clauses {
-                builder.add_clause(clause).unwrap();
-            }
-            Arc::new(builder.build())
-        })
+        .map(|clauses| weighted(&[vec![0.6, 0.4], vec![0.3, 0.7]], &clauses))
         .collect()
+    }
+
+    /// The two queries compiled with `config`
+    fn compile_two(config: &CompilationConfig) -> Result<Queries> {
+        let (problems, labels): (Vec<_>, Vec<_>) = two_queries()
+            .into_iter()
+            .map(|w| (w.problem, w.labels))
+            .unzip();
+        Queries::compile(&problems, &labels, config)
     }
 
     /// The probabilities of the two queries for P(1) = a and P(3) = b
@@ -329,7 +349,7 @@ mod tests {
 
     #[test]
     fn the_log_value_is_the_probability_of_each_query() {
-        let queries = Queries::compile(&two_queries(), &CompilationConfig::default()).unwrap();
+        let queries = compile_two(&CompilationConfig::default()).unwrap();
         assert_eq!(2, queries.len());
         for (a, b) in [(0.6, 0.3), (0.1, 0.9)] {
             let evaluations = queries.forward(&log_weights(a, b)).unwrap();
@@ -347,7 +367,7 @@ mod tests {
         let lower = |e: &Evaluation| e.lower.clone();
         let upper = |e: &Evaluation| e.upper.clone();
         for config in [CompilationConfig::default(), bounded()] {
-            let queries = Queries::compile(&two_queries(), &config).unwrap();
+            let queries = compile_two(&config).unwrap();
             let weights = log_weights(0.6, 0.3);
             let evaluations = queries.forward(&weights).unwrap();
             let h = 1e-6;
@@ -377,7 +397,7 @@ mod tests {
 
     #[test]
     fn a_query_compiled_with_bounds_brackets_its_probability() {
-        let queries = Queries::compile(&two_queries(), &bounded()).unwrap();
+        let queries = compile_two(&bounded()).unwrap();
         assert!(matches!(queries.compilation(0), Compilation::Bounds { .. }));
         assert!(matches!(queries.compilation(1), Compilation::Exact(_)));
         for (a, b) in [(0.6, 0.3), (0.2, 0.5), (0.9, 0.9)] {
@@ -395,7 +415,7 @@ mod tests {
         // Every weight times e^-800: each model chooses a value of each of the two distributions,
         // so the counts are multiplied by e^-1600. The log-counts shift by -1600, and the shares
         // do not change.
-        let queries = Queries::compile(&two_queries(), &CompilationConfig::default()).unwrap();
+        let queries = compile_two(&CompilationConfig::default()).unwrap();
         let weights = log_weights(0.6, 0.3);
         let shifted = weights
             .iter()
@@ -426,7 +446,7 @@ mod tests {
     #[test]
     fn a_query_without_model_has_no_gradient() {
         // With P(1) = 1 (the log-weight of P(2) is -inf), Q1 = P(2) P(3) is 0, and Q0 = 1 - P(3)
-        let queries = Queries::compile(&two_queries(), &CompilationConfig::default()).unwrap();
+        let queries = compile_two(&CompilationConfig::default()).unwrap();
         let weights = vec![vec![0.0, f64::NEG_INFINITY], vec![0.3f64.ln(), 0.7f64.ln()]];
         let evaluations = queries.forward(&[weights.clone(), weights]).unwrap();
         assert_eq!(f64::NEG_INFINITY, evaluations[1].lower.log_value);
@@ -443,7 +463,7 @@ mod tests {
 
     #[test]
     fn the_result_does_not_depend_on_the_number_of_threads() {
-        let queries = Queries::compile(&two_queries(), &bounded()).unwrap();
+        let queries = compile_two(&bounded()).unwrap();
         let before = crate::parallel::num_threads();
         crate::parallel::set_num_threads(1);
         let one = queries.forward(&log_weights(0.6, 0.3)).unwrap();
@@ -455,7 +475,7 @@ mod tests {
 
     #[test]
     fn invalid_log_weights_are_refused() {
-        let queries = Queries::compile(&two_queries(), &CompilationConfig::default()).unwrap();
+        let queries = compile_two(&CompilationConfig::default()).unwrap();
         let good = log_weights(0.6, 0.3);
         let mut nan = good.clone();
         nan[1][0][0] = f64::NAN;

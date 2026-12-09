@@ -53,6 +53,7 @@ impl Distribution {
     }
 
     /// Returns the start of the distribution in the vector of variables in the problem.
+    #[cfg(test)]
     pub(crate) fn start(&self) -> VariableIndex {
         self.first
     }

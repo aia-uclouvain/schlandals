@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Behaviour baseline for the solver, run through the `solve` example
-(`cargo build --release --example solve`, then `target/release/examples/solve`).
+(`cargo build --release -p schlandals-io --example solve`, then `target/release/examples/solve`).
 
 Runs the solver on every instance under tests/instances with every branching
 heuristic and records the exact value and the deterministic search statistics

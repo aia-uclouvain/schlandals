@@ -1,22 +1,29 @@
 #![allow(non_snake_case)]
 use schlandals::compilation::{self, Compilation, CompilationConfig};
+use schlandals::modelling::Labels;
 use schlandals::search::{self, SearchConfig};
+use schlandals::semiring::LogProbability;
 use std::sync::Arc;
 
 use paste::paste;
 
-/// The estimate of the probability of `tests/instances/{dir}/{name}.cnf`, found by search or by
-/// compilation
+/// The estimate of the probability of `tests/instances/{dir}/{name}.cnf` (of the core crate),
+/// found by search or by compilation
 fn solve(dir: &str, name: &str, compile: bool) -> f64 {
-    let path = format!("tests/instances/{dir}/{name}.cnf");
-    let problem = Arc::new(schlandals::read_problem(&path, None).unwrap());
+    let path = format!(
+        "{}/../tests/instances/{dir}/{name}.cnf",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let (problem, weights) = schlandals_io::read_problem(&path, None).unwrap();
+    let labels = Labels::<LogProbability>::from_weights(&problem, &weights).unwrap();
+    let problem = Arc::new(problem);
     if compile {
-        match compilation::compile(&problem, &CompilationConfig::default()).unwrap() {
+        match compilation::compile(&problem, &labels, &CompilationConfig::default()).unwrap() {
             Compilation::Exact(circuit) => circuit.value(),
             _ => unreachable!("an exact compilation"),
         }
     } else {
-        search::solve(&problem, &SearchConfig::default())
+        search::solve(&problem, &labels, &SearchConfig::default())
             .unwrap()
             .estimate()
     }

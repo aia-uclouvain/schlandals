@@ -301,15 +301,23 @@ dependencies = [
 name = "schlandals"
 version = "0.1.3"
 dependencies = [
- "clap",
  "log",
- "paste",
  "peak_alloc",
  "rayon",
  "rustc-hash",
  "search_trail",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "schlandals-io"
+version = "0.1.3"
+dependencies = [
+ "clap",
+ "paste",
+ "rustc-hash",
+ "schlandals",
 ]
 
 [[package]]

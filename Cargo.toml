@@ -9,7 +9,7 @@ readme = "README.md"
 repository = "https://github.com/aia-uclouvain/schlandals"
 description = "A tool for probabilistic inference by projected weighted model counting."
 license = "AGPL-3.0"
-exclude = ["tests"]
+exclude = ["tests", "io"]
 
 # The formulas of the documentation are written in LaTeX and rendered by KaTeX. Locally:
 # RUSTDOCFLAGS="--html-in-header katex-header.html" cargo doc --no-deps
@@ -17,6 +17,12 @@ exclude = ["tests"]
 rustdoc-args = ["--html-in-header", "katex-header.html"]
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+# The readers of the input formats are the crate `schlandals-io`, in `io`. The Python bindings in
+# `pyschlandals` are built on their own.
+[workspace]
+members = ["io"]
+exclude = ["pyschlandals"]
 
 [dependencies]
 rustc-hash = ">=1.1.0"
@@ -27,6 +33,4 @@ serde_json = "1.0"
 log = "0.4"
 
 [dev-dependencies]
-clap = { version = ">=4.4.7", features = ["derive"] }
-paste = "1.0.12"
 tempfile = "3"

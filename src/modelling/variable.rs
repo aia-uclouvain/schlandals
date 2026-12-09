@@ -10,10 +10,8 @@ use rustc_hash::FxHashMap;
 /// Data structure that actually holds the data of a  variable of the input problem
 #[derive(Debug)]
 pub(crate) struct Variable {
-    /// The weight of the variable. None if the variable is deterministic
-    weight: Option<f64>,
-    /// Index of the variable in the distribution (from the initial problem, after sorting them by
-    /// weight)
+    /// Index of the variable in its distribution, in the input (0 for its first value). None if
+    /// the variable is deterministic
     index_in_distribution: Option<usize>,
     /// The distribution in which the variable is.  None if the variable is deterministic
     distribution: Option<DistributionIndex>,
@@ -29,21 +27,15 @@ pub(crate) struct Variable {
 
 impl Variable {
     /// A deterministic variable, in no clause, with the given hash. The problem then sets the
-    /// weight and the distribution of the probabilistic ones.
+    /// distribution of the probabilistic ones.
     pub(super) fn new(hash: u64) -> Self {
         Self {
-            weight: None,
             index_in_distribution: None,
             distribution: None,
             clauses_positive: vec![],
             clauses_negative: vec![],
             hash,
         }
-    }
-
-    /// Sets the weight of the variable to the given value
-    pub(super) fn set_weight(&mut self, weight: f64) {
-        self.weight = Some(weight);
     }
 
     /// Sets the index of the variable in the distribution
@@ -63,12 +55,7 @@ impl Variable {
 
     /// Returns true iff the variable is probabilistic
     pub(crate) fn is_probabilitic(&self) -> bool {
-        self.weight.is_some()
-    }
-
-    /// Returns the weight of the variable
-    pub(crate) fn weight(&self) -> Option<f64> {
-        self.weight
+        self.distribution.is_some()
     }
 
     pub(crate) fn index_in_distribution(&self) -> Option<usize> {
@@ -112,7 +99,6 @@ impl Variable {
         clauses_map: &FxHashMap<ClauseIndex, ClauseIndex>,
     ) -> Variable {
         let mut variable = Variable {
-            weight: self.weight,
             index_in_distribution: self.index_in_distribution,
             distribution: self.distribution.map(|d| distributions_map[&d]),
             clauses_positive: self.clauses_positive.clone(),
@@ -135,7 +121,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_variable_without_weight_is_deterministic() {
+    fn a_variable_without_distribution_is_deterministic() {
         let v = Variable::new(0);
         assert!(!v.is_probabilitic());
         assert_eq!(None, v.distribution());

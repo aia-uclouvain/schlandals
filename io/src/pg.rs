@@ -1,5 +1,4 @@
 use super::*;
-use crate::modelling::problem::Problem;
 use rustc_hash::FxHashMap;
 use std::ffi::OsString;
 use std::fs::File;
@@ -30,19 +29,19 @@ impl EdgeConstraint {
     }
 }
 
-pub(crate) struct PgParser {
+pub(super) struct PgParser {
     input: PathBuf,
     evidence: OsString,
 }
 
 impl PgParser {
-    pub(crate) fn new(input: PathBuf, evidence: OsString) -> Self {
+    pub(super) fn new(input: PathBuf, evidence: OsString) -> Self {
         Self { input, evidence }
     }
 }
 
 impl Parser for PgParser {
-    fn problem_from_file(&self) -> crate::error::Result<Problem> {
+    fn problem_from_file(&self) -> Result<(Problem, Weights)> {
         let file = File::open(&self.input).unwrap();
         let reader = BufReader::new(&file);
         // Loading the content of the file. The file is loaded in a single String in which new line

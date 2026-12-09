@@ -111,31 +111,30 @@
 //! # Example
 //!
 //! ```
-//! use schlandals::modelling::ProblemBuilder;
+//! use schlandals::modelling::{Labels, ProblemBuilder};
 //! use schlandals::search::{self, SearchConfig};
+//! use schlandals::semiring::LogProbability;
 //! use std::sync::Arc;
 //!
 //! // 5 <- 1, 3 and 5 <- 2, 4, and 5 is false: the probability is 0.2 * 0.7 + 0.8 * 0.3.
 //! let mut builder = ProblemBuilder::new();
-//! builder.add_distribution(vec![0.2, 0.8])?;
-//! builder.add_distribution(vec![0.3, 0.7])?;
+//! builder.add_distribution(2)?;
+//! builder.add_distribution(2)?;
 //! builder.add_clause(vec![5, -1, -3])?;
 //! builder.add_clause(vec![5, -2, -4])?;
 //! builder.add_clause(vec![-5])?;
 //! let problem = Arc::new(builder.build());
+//! let labels = Labels::<LogProbability>::from_weights(&problem, &[vec![0.2, 0.8], vec![0.3, 0.7]])?;
 //!
-//! let solution = search::solve(&problem, &SearchConfig::default())?;
+//! let solution = search::solve(&problem, &labels, &SearchConfig::default())?;
 //! assert!((solution.estimate() - 0.38).abs() < 1e-9);
 //! # Ok::<(), schlandals::Error>(())
 //! ```
 
-use crate::caching::CachingScheme;
-use crate::components::ComponentExtractor;
 use crate::diagnostics;
 use crate::error::{Error, Result};
+use crate::modelling::labels::Labels;
 use crate::modelling::problem::Problem;
-use crate::propagator::Propagator;
-use crate::search_state::SearchState;
 use crate::semiring::LogProbability;
 use crate::solver::{GenericSolver, SolverParameters, generic_solver};
 use std::sync::Arc;
@@ -282,22 +281,24 @@ impl Solution {
     }
 }
 
-/// Searches `problem` with the settings of `config` and returns bounds on its probability.
+/// Searches `problem`, its values labelled by `labels`, with the settings of `config` and
+/// returns bounds on its probability.
 ///
 /// # Errors
 ///
-/// [`Error::InvalidArgument`] if the epsilon of `config` is negative or not finite.
-pub fn solve(problem: &Arc<Problem>, config: &SearchConfig) -> Result<Solution> {
+/// [`Error::InvalidArgument`] if the epsilon of `config` is negative or not finite, or if
+/// `labels` are not those of the distributions of `problem`.
+pub fn solve(
+    problem: &Arc<Problem>,
+    labels: &Labels<LogProbability>,
+    config: &SearchConfig,
+) -> Result<Solution> {
     check_epsilon(config.epsilon)?;
-    let mut state = SearchState::new(problem);
-    let propagator = Propagator::new(&mut state);
-    let component_extractor =
-        ComponentExtractor::new(problem, CachingScheme::new(config.caching), &mut state);
+    labels.check(problem)?;
     let solver = generic_solver(
         problem.clone(),
-        state,
-        component_extractor,
-        propagator,
+        labels,
+        config.caching,
         config.branching,
         false,
         diagnostics::is_enabled(),
@@ -334,7 +335,9 @@ pub(crate) fn check_epsilon(epsilon: f64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modelling::problem::examples::two_paths;
+    use crate::modelling::problem::examples::{
+        Weighted, labels, two_paths, two_paths_weighted, weighted,
+    };
 
     #[test]
     fn the_estimate_is_the_geometric_mean_of_the_bounds() {
@@ -382,14 +385,24 @@ mod tests {
 
     #[test]
     fn an_invalid_epsilon_is_refused() {
-        let problem = Arc::new(two_paths());
+        let w = two_paths_weighted(&[]);
         for epsilon in [-0.1, f64::NAN, f64::INFINITY] {
             let config = SearchConfig::default().with_epsilon(epsilon);
             assert!(matches!(
-                solve(&problem, &config),
+                solve(&w.problem, &w.labels, &config),
                 Err(Error::InvalidArgument(_))
             ));
         }
+    }
+
+    #[test]
+    fn labels_of_another_problem_are_refused() {
+        let w = two_paths_weighted(&[]);
+        let other = weighted(&[vec![1.0], vec![1.0]], &[vec![-1]]);
+        assert!(matches!(
+            solve(&w.problem, &other.labels, &SearchConfig::default()),
+            Err(Error::InvalidArgument(_))
+        ));
     }
 
     #[test]
@@ -397,32 +410,29 @@ mod tests {
         // two_paths: the formula holds iff 6 <- 5, 3 does not fire, that is iff not (5 and 3).
         // 5 holds iff 1, or 2 and 4. With 3, the value 4 of the same distribution is false, so
         // 5 and 3 holds iff 1 and 3: P = 1 - P(1) * P(3) = 1 - 0.6 * 0.7 = 0.58.
-        let problem = Arc::new(two_paths());
-        let s = solve(&problem, &SearchConfig::default()).unwrap();
+        let w = two_paths_weighted(&[]);
+        let s = solve(&w.problem, &w.labels, &SearchConfig::default()).unwrap();
         assert!((s.lower_bound() - 0.58).abs() < 1e-9, "{s:?}");
         assert!((s.upper_bound() - 0.58).abs() < 1e-9, "{s:?}");
     }
 
     #[test]
-    fn a_reweighted_problem_has_the_probability_of_its_new_weights() {
-        // As above with P(1) = 0.3 and P(3) = 0.2, given in increasing order so that the problem
-        // reorders them: P = 1 - 0.3 * 0.2 = 0.94.
-        let problem = Arc::new(
-            two_paths()
-                .with_weights(&[vec![0.3, 0.7], vec![0.2, 0.8]])
-                .unwrap(),
-        );
-        let s = solve(&problem, &SearchConfig::default()).unwrap();
+    fn the_same_problem_has_the_probability_of_other_labels() {
+        // As above with P(1) = 0.3 and P(3) = 0.2, given in increasing order so that the search
+        // tries the values in the other order: P = 1 - 0.3 * 0.2 = 0.94.
+        let problem = Arc::new(two_paths());
+        let labels = labels(&problem, &[vec![0.3, 0.7], vec![0.2, 0.8]]);
+        let s = solve(&problem, &labels, &SearchConfig::default()).unwrap();
         assert!((s.estimate() - 0.94).abs() < 1e-9, "{s:?}");
     }
 
     #[test]
     fn a_problem_can_be_solved_twice() {
-        let problem = Arc::new(two_paths());
+        let w = two_paths_weighted(&[]);
         let config = SearchConfig::default();
         assert_eq!(
-            solve(&problem, &config).unwrap(),
-            solve(&problem, &config).unwrap()
+            solve(&w.problem, &w.labels, &config).unwrap(),
+            solve(&w.problem, &w.labels, &config).unwrap()
         );
     }
 
@@ -431,24 +441,22 @@ mod tests {
     /// no clause with two values. The formula holds iff A is not 1 and not both 4 and 6, so its
     /// weighted count is a * 0.6 * b * (1 - 0.5 * 0.3) = 0.51 a b (the weights are used as they
     /// are given, without normalising them).
-    fn preprocessed_distribution(a: f64, b: f64) -> Arc<Problem> {
-        let mut builder = crate::modelling::builder::ProblemBuilder::new();
-        builder
-            .add_distribution(vec![0.4 * a, 0.3 * a, 0.3 * a])
-            .unwrap();
-        builder.add_distribution(vec![0.5 * b, 0.5 * b]).unwrap();
-        builder.add_distribution(vec![0.3, 0.7]).unwrap();
-        for clause in [vec![-1], vec![8, -4, -6], vec![-8]] {
-            builder.add_clause(clause).unwrap();
-        }
-        Arc::new(builder.build())
+    fn preprocessed_distribution(a: f64, b: f64) -> Weighted {
+        weighted(
+            &[
+                vec![0.4 * a, 0.3 * a, 0.3 * a],
+                vec![0.5 * b, 0.5 * b],
+                vec![0.3, 0.7],
+            ],
+            &[vec![-1], vec![8, -4, -6], vec![-8]],
+        )
     }
 
     #[test]
     fn the_mass_of_a_distribution_preprocessing_left_in_no_clause_is_counted() {
         for (a, b) in [(1.0, 1.0), (2.0, 3.0)] {
-            let problem = preprocessed_distribution(a, b);
-            let s = solve(&problem, &SearchConfig::default()).unwrap();
+            let w = preprocessed_distribution(a, b);
+            let s = solve(&w.problem, &w.labels, &SearchConfig::default()).unwrap();
             let expected = 0.51 * a * b;
             assert!((s.lower_bound() - expected).abs() < 1e-9, "{a} {b}: {s:?}");
             assert!((s.upper_bound() - expected).abs() < 1e-9, "{a} {b}: {s:?}");

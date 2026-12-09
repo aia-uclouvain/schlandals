@@ -106,20 +106,22 @@
 //!
 //! ```
 //! use schlandals::compilation::{self, Compilation, CompilationConfig};
-//! use schlandals::modelling::ProblemBuilder;
+//! use schlandals::modelling::{Labels, ProblemBuilder};
+//! use schlandals::semiring::LogProbability;
 //! use std::sync::Arc;
 //!
 //! // 5 <- 1, 3 and 5 <- 2, 4, and 5 is false: the probability is 0.2 * 0.7 + 0.8 * 0.3.
 //! let mut builder = ProblemBuilder::new();
-//! builder.add_distribution(vec![0.2, 0.8])?;
-//! builder.add_distribution(vec![0.3, 0.7])?;
+//! builder.add_distribution(2)?;
+//! builder.add_distribution(2)?;
 //! builder.add_clause(vec![5, -1, -3])?;
 //! builder.add_clause(vec![5, -2, -4])?;
 //! builder.add_clause(vec![-5])?;
 //! let problem = Arc::new(builder.build());
+//! let labels = Labels::<LogProbability>::from_weights(&problem, &[vec![0.2, 0.8], vec![0.3, 0.7]])?;
 //!
-//! let Compilation::Exact(circuit) = compilation::compile(&problem, &CompilationConfig::default())?
-//! else {
+//! let config = CompilationConfig::default();
+//! let Compilation::Exact(circuit) = compilation::compile(&problem, &labels, &config)? else {
 //!     unreachable!("an exact compilation")
 //! };
 //! assert!((circuit.value() - 0.38).abs() < 1e-9);
@@ -129,26 +131,23 @@
 //!
 //! // With limited discrepancy search, stopped at the first iteration (an epsilon of 2 accepts
 //! // bounds within a factor 9): it explores only the first value of the first distribution,
-//! // 2 (the values are ordered by decreasing weight), which forces 3. The lower bound counts that
+//! // 2 (the values are tried by decreasing label), which forces 3. The lower bound counts that
 //! // model, 0.8 * 0.3; the upper bound adds the value 1 with any value of the second
 //! // distribution, 0.2 * (0.3 + 0.7).
 //! let config = CompilationConfig::default().with_lds(true).with_epsilon(2.0);
-//! let compilation = compilation::compile(&problem, &config)?;
+//! let compilation = compilation::compile(&problem, &labels, &config)?;
 //! assert!(matches!(compilation, Compilation::Bounds { .. }));
 //! assert!((compilation.lower().value() - 0.24).abs() < 1e-9);
 //! assert!((compilation.upper().value() - 0.44).abs() < 1e-9);
 //! # Ok::<(), schlandals::Error>(())
 //! ```
 
-use crate::caching::CachingScheme;
-use crate::components::ComponentExtractor;
 use crate::diagnostics::{self, data_log};
 use crate::error::Result;
+use crate::modelling::labels::Labels;
 use crate::modelling::problem::Problem;
-use crate::propagator::Propagator;
 use crate::search::check_epsilon;
-use crate::search_state::SearchState;
-use crate::semiring::Rounding;
+use crate::semiring::{LogProbability, Rounding};
 use crate::solver::{GenericSolver, SolverParameters, generic_solver};
 use std::sync::Arc;
 
@@ -265,24 +264,26 @@ impl Compilation {
     }
 }
 
-/// Compiles `problem` with the settings of `config`: the exact circuit if the search explored the
-/// whole problem, and circuits of a lower and an upper bound otherwise.
+/// Compiles `problem`, its values labelled by `labels`, with the settings of `config`: the exact
+/// circuit if the search explored the whole problem, and circuits of a lower and an upper bound
+/// otherwise. The labels decide the structure of the circuits (the values labelled $\bar 0$ are
+/// not in them, see [`crate::ac`]), and are those of their [`ArithmeticCircuit::value`].
 ///
 /// # Errors
 ///
 /// [`Error::InvalidArgument`](crate::error::Error::InvalidArgument) if the epsilon of `config` is
-/// negative or not finite.
-pub fn compile(problem: &Arc<Problem>, config: &CompilationConfig) -> Result<Compilation> {
+/// negative or not finite, or if `labels` are not those of the distributions of `problem`.
+pub fn compile(
+    problem: &Arc<Problem>,
+    labels: &Labels<LogProbability>,
+    config: &CompilationConfig,
+) -> Result<Compilation> {
     config.check()?;
-    let mut state = SearchState::new(problem);
-    let propagator = Propagator::new(&mut state);
-    let component_extractor =
-        ComponentExtractor::new(problem, CachingScheme::new(config.caching), &mut state);
+    labels.check(problem)?;
     let compiler = generic_solver(
         problem.clone(),
-        state,
-        component_extractor,
-        propagator,
+        labels,
+        config.caching,
         config.branching,
         true,
         diagnostics::is_enabled(),
@@ -309,11 +310,11 @@ pub fn compile(problem: &Arc<Problem>, config: &CompilationConfig) -> Result<Com
         complete = upper.is_none(),
         elapsed_s = parameters.elapsed().as_secs_f64(),
     );
-    lower.set_weights(problem.weights());
+    lower.set_labels(labels.clone());
     Ok(match upper {
         None => Compilation::Exact(lower),
         Some(mut upper) => {
-            upper.set_weights(problem.weights());
+            upper.set_labels(labels.clone());
             // Each circuit stays a bound despite the rounding of its evaluation
             lower.set_rounding(Rounding::Down);
             upper.set_rounding(Rounding::Up);
@@ -325,12 +326,11 @@ pub fn compile(problem: &Arc<Problem>, config: &CompilationConfig) -> Result<Com
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modelling::builder::ProblemBuilder;
-    use crate::modelling::problem::examples::{two_paths, two_paths_with};
+    use crate::modelling::problem::examples::{Weighted, two_paths_weighted, weighted};
     use crate::search::{self, SearchConfig};
 
-    fn circuit_of(problem: &Arc<Problem>) -> ArithmeticCircuit {
-        match compile(problem, &CompilationConfig::default()).unwrap() {
+    fn circuit_of(w: &Weighted) -> ArithmeticCircuit {
+        match compile(&w.problem, &w.labels, &CompilationConfig::default()).unwrap() {
             Compilation::Exact(circuit) => circuit,
             Compilation::Bounds { .. } => panic!("an exact compilation"),
         }
@@ -357,19 +357,30 @@ mod tests {
 
     #[test]
     fn an_invalid_epsilon_is_refused() {
-        let problem = Arc::new(two_paths());
+        let w = two_paths_weighted(&[]);
         for epsilon in [-1.0, f64::NAN] {
             let config = CompilationConfig::default().with_epsilon(epsilon);
             assert!(matches!(
-                compile(&problem, &config),
+                compile(&w.problem, &w.labels, &config),
                 Err(crate::error::Error::InvalidArgument(_))
             ));
         }
     }
 
     #[test]
+    fn labels_of_another_problem_are_refused() {
+        let w = two_paths_weighted(&[]);
+        let other = weighted(&[vec![0.5, 0.5]], &[vec![-1]]);
+        assert!(matches!(
+            compile(&w.problem, &other.labels, &CompilationConfig::default()),
+            Err(crate::error::Error::InvalidArgument(_))
+        ));
+    }
+
+    #[test]
     fn an_exact_compilation_is_its_own_lower_and_upper_bound() {
-        let compilation = compile(&Arc::new(two_paths()), &CompilationConfig::default()).unwrap();
+        let w = two_paths_weighted(&[]);
+        let compilation = compile(&w.problem, &w.labels, &CompilationConfig::default()).unwrap();
         assert!(std::ptr::eq(compilation.lower(), compilation.upper()));
     }
 
@@ -378,8 +389,9 @@ mod tests {
         // See the same test of the search: P = 1 - P(1) P(3) = 1 - 0.6 * 0.7 = 0.58. The leaves
         // are indexed by distribution and value in the order of the input: with P(1) = 0.3 and
         // P(3) = 0.2, P = 1 - 0.3 * 0.2 = 0.94.
-        let circuit = circuit_of(&Arc::new(two_paths()));
-        assert_eq!(&[vec![0.6, 0.4], vec![0.7, 0.3]], circuit.weights());
+        let w = two_paths_weighted(&[]);
+        let circuit = circuit_of(&w);
+        assert_eq!(&w.labels, circuit.labels());
         assert!(close(0.58, circuit.value()));
         let reweighted = circuit.evaluate(&[vec![0.3, 0.7], vec![0.2, 0.8]]).unwrap();
         assert!(close(0.94, reweighted));
@@ -388,8 +400,9 @@ mod tests {
     #[test]
     fn the_gradient_is_the_derivative_of_the_value() {
         // Central differences: df/dw ~ (f(w + h) - f(w - h)) / 2h, with an error in h^2.
-        let circuit = circuit_of(&Arc::new(two_paths()));
-        let weights = vec![vec![0.6, 0.4], vec![0.7, 0.3]];
+        let w = two_paths_weighted(&[]);
+        let circuit = circuit_of(&w);
+        let weights = w.weights;
         let (value, gradient) = circuit.gradient(&weights).unwrap();
         assert!(close(0.58, value));
         let h = 1e-6;
@@ -415,16 +428,16 @@ mod tests {
     fn the_marginals_are_the_probabilities_given_the_formula() {
         // P(value v of d | formula) = P(formula and v) / P(formula), with P(formula and v) the
         // probability of the problem with the fact v, computed by the search
-        let problem = Arc::new(two_paths());
-        let marginals = circuit_of(&problem).marginals(&problem.weights()).unwrap();
-        let probability = |problem: Problem| {
-            search::solve(&Arc::new(problem), &SearchConfig::default())
+        let w = two_paths_weighted(&[]);
+        let marginals = circuit_of(&w).marginals(&w.weights).unwrap();
+        let probability = |w: Weighted| {
+            search::solve(&w.problem, &w.labels, &SearchConfig::default())
                 .unwrap()
                 .estimate()
         };
-        let all = probability(two_paths());
+        let all = probability(w);
         for (variable, (d, v)) in [(1, (0, 0)), (2, (0, 1)), (3, (1, 0)), (4, (1, 1))] {
-            let with = probability(two_paths_with(&[vec![variable]]));
+            let with = probability(two_paths_weighted(&[vec![variable]]));
             assert!(
                 close(with / all, marginals[d][v]),
                 "{variable}: {} {}",
@@ -439,17 +452,15 @@ mod tests {
     /// no clause with two values. The formula holds iff A is not 1 and not both 4 and 6, so its
     /// weighted count is a * 0.6 * b * (1 - 0.5 * 0.3) = 0.51 a b (the weights are used as they
     /// are given, without normalising them).
-    fn preprocessed_distribution(a: f64, b: f64) -> Arc<Problem> {
-        let mut builder = ProblemBuilder::new();
-        builder
-            .add_distribution(vec![0.4 * a, 0.3 * a, 0.3 * a])
-            .unwrap();
-        builder.add_distribution(vec![0.5 * b, 0.5 * b]).unwrap();
-        builder.add_distribution(vec![0.3, 0.7]).unwrap();
-        for clause in [vec![-1], vec![8, -4, -6], vec![-8]] {
-            builder.add_clause(clause).unwrap();
-        }
-        Arc::new(builder.build())
+    fn preprocessed_distribution(a: f64, b: f64) -> Weighted {
+        weighted(
+            &[
+                vec![0.4 * a, 0.3 * a, 0.3 * a],
+                vec![0.5 * b, 0.5 * b],
+                vec![0.3, 0.7],
+            ],
+            &[vec![-1], vec![8, -4, -6], vec![-8]],
+        )
     }
 
     #[test]
@@ -468,11 +479,7 @@ mod tests {
 
     #[test]
     fn an_unsatisfiable_problem_compiles_to_an_empty_circuit() {
-        let mut builder = ProblemBuilder::new();
-        builder.add_distribution(vec![0.5, 0.5]).unwrap();
-        builder.add_clause(vec![3]).unwrap();
-        builder.add_clause(vec![-3]).unwrap();
-        let circuit = circuit_of(&Arc::new(builder.build()));
+        let circuit = circuit_of(&weighted(&[vec![0.5, 0.5]], &[vec![3], vec![-3]]));
         assert_eq!(0.0, circuit.value());
         assert_eq!(0, circuit.number_nodes());
     }
@@ -484,12 +491,10 @@ mod tests {
         // 0.6, and the circuit is that of A = 1. Evaluated with 0.3 for value 1, it gives
         // 0.3 * 0.6 = 0.18, if the leaf of value 1 is in it; the circuit gave 0.6 when a leaf of
         // weight 1 was left out.
-        let mut builder = ProblemBuilder::new();
-        builder.add_distribution(vec![1.0, 0.0]).unwrap();
-        builder.add_distribution(vec![0.4, 0.6]).unwrap();
-        builder.add_clause(vec![5, -1, -3]).unwrap();
-        builder.add_clause(vec![-5]).unwrap();
-        let circuit = circuit_of(&Arc::new(builder.build()));
+        let circuit = circuit_of(&weighted(
+            &[vec![1.0, 0.0], vec![0.4, 0.6]],
+            &[vec![5, -1, -3], vec![-5]],
+        ));
         assert!(close(0.6, circuit.value()));
         let reweighted = circuit.evaluate(&[vec![0.3, 0.0], vec![0.4, 0.6]]).unwrap();
         assert!(close(0.18, reweighted), "{reweighted}");
@@ -502,12 +507,10 @@ mod tests {
         // weights of A changed to {0.5, 0.3, 0.2}, the circuit, compiled without value 3, gives
         // 0.5 * (0.5 + 0.3) = 0.4 if it kept the sum of the values of A, and 0.5 otherwise; and
         // with the weights of A doubled, 0.5 * 2 = 1.
-        let mut builder = ProblemBuilder::new();
-        builder.add_distribution(vec![0.6, 0.4, 0.0]).unwrap();
-        builder.add_distribution(vec![0.5, 0.5]).unwrap();
-        builder.add_clause(vec![6, -4]).unwrap();
-        builder.add_clause(vec![-6]).unwrap();
-        let circuit = circuit_of(&Arc::new(builder.build()));
+        let circuit = circuit_of(&weighted(
+            &[vec![0.6, 0.4, 0.0], vec![0.5, 0.5]],
+            &[vec![6, -4], vec![-6]],
+        ));
         let value = circuit
             .evaluate(&[vec![0.5, 0.3, 0.2], vec![0.5, 0.5]])
             .unwrap();
@@ -523,9 +526,10 @@ mod tests {
         // Stopped before the first value: no model is found, and every assignment may be one. The
         // upper bound is the mass of the problem for any weights: 1, and 2 * 3 with the weights
         // of the distributions doubled and tripled.
-        let problem = Arc::new(two_paths());
+        let w = two_paths_weighted(&[]);
         let config = CompilationConfig::default().with_time_limit(0);
-        let Compilation::Bounds { lower, upper } = compile(&problem, &config).unwrap() else {
+        let Compilation::Bounds { lower, upper } = compile(&w.problem, &w.labels, &config).unwrap()
+        else {
             panic!("an exact compilation");
         };
         // (the upper circuit rounds up: at least 1, by a few ulps)
@@ -537,11 +541,11 @@ mod tests {
 
     /// The problem of the test above, with LDS stopped at its first iteration (the epsilon
     /// accepts any bounds above 0)
-    fn first_iteration(problem: &Arc<Problem>) -> (ArithmeticCircuit, ArithmeticCircuit) {
+    fn first_iteration(w: &Weighted) -> (ArithmeticCircuit, ArithmeticCircuit) {
         let config = CompilationConfig::default()
             .with_lds(true)
             .with_epsilon(1e6);
-        match compile(problem, &config).unwrap() {
+        match compile(&w.problem, &w.labels, &config).unwrap() {
             Compilation::Bounds { lower, upper } => (lower, upper),
             Compilation::Exact(_) => panic!("an exact compilation"),
         }
@@ -550,21 +554,22 @@ mod tests {
     /// A = {1, 2}, B = {3, 4}, C = {5, 6}, D = {7, 8}, with weights of sum 3; 9 <- 1, 3,
     /// 10 <- 9, not (9 and 10), 11 <- 5, not (7 and 11). The formula holds iff not (1 and 3) and
     /// not (5 and 7): its count is (9 - 1.2 * 1.8) * (9 - 2.4 * 2.1) = 27.0864.
-    fn two_blocks() -> Arc<Problem> {
-        let mut builder = ProblemBuilder::new();
-        for weights in [[1.2, 1.8], [1.8, 1.2], [2.4, 0.6], [2.1, 0.9]] {
-            builder.add_distribution(weights.to_vec()).unwrap();
-        }
-        for clause in [
-            vec![9, -1, -3],
-            vec![10, -9],
-            vec![-9, -10],
-            vec![11, -5],
-            vec![-7, -11],
-        ] {
-            builder.add_clause(clause).unwrap();
-        }
-        Arc::new(builder.build())
+    fn two_blocks() -> Weighted {
+        weighted(
+            &[
+                vec![1.2, 1.8],
+                vec![1.8, 1.2],
+                vec![2.4, 0.6],
+                vec![2.1, 0.9],
+            ],
+            &[
+                vec![9, -1, -3],
+                vec![10, -9],
+                vec![-9, -10],
+                vec![11, -5],
+                vec![-7, -11],
+            ],
+        )
     }
 
     #[test]
@@ -577,7 +582,7 @@ mod tests {
             (w[0].iter().sum::<f64>() * w[1].iter().sum::<f64>() - w[0][0] * w[1][0])
                 * (w[2].iter().sum::<f64>() * w[3].iter().sum::<f64>() - w[2][0] * w[3][0])
         };
-        let weights = two_blocks().weights();
+        let weights = two_blocks().weights;
         assert!(close(27.0864, count(&weights)));
         for w in [
             weights,

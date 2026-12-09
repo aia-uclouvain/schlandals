@@ -258,11 +258,10 @@ impl Propagator {
                 }
                 if value {
                     state.set_unconstrained(distribution);
-                    let weight = g[variable].weight().unwrap();
                     let (down, up) = self.propagation_prob;
                     self.propagation_prob = (
-                        down.mul_down(LogProbability::from_linear_down(weight)),
-                        up.mul_up(LogProbability::from_linear_up(weight)),
+                        down.mul_down(state.label_down(variable)),
+                        up.mul_up(state.label_up(variable)),
                     );
                     for v in g[distribution]
                         .iter_variables()
@@ -431,14 +430,14 @@ mod tests {
     use crate::caching::CachingScheme;
     use crate::common::Caching;
     use crate::modelling::builder::ProblemBuilder;
+    use crate::modelling::problem::examples::labels;
 
     /// A = {1: 0.2, 2: 0.3, 3: 0.5}, B = {4: 0.6, 5: 0.4}, and the clauses 6 <- 1, not 6, and the
-    /// fact 4. The problem stores the values by decreasing weight: 1, 2, 3 are the indexes 2, 1,
-    /// 0, and 4, 5 are 3, 4; 6 is 5.
+    /// fact 4. The variable `v` is the index `v - 1`.
     fn problem() -> Problem {
         let mut builder = ProblemBuilder::new();
-        builder.add_distribution(vec![0.2, 0.3, 0.5]).unwrap();
-        builder.add_distribution(vec![0.6, 0.4]).unwrap();
+        builder.add_distribution(3).unwrap();
+        builder.add_distribution(2).unwrap();
         for clause in [vec![6, -1], vec![-6], vec![4]] {
             builder.add_clause(clause).unwrap();
         }
@@ -451,7 +450,8 @@ mod tests {
         // is left in no clause. The fact 4 sets B to its value 4, of weight 0.6. Any assignment
         // that extends the propagation is a model, of mass 0.6 * 0.8 = 0.48 in all.
         let problem = problem();
-        let mut state = SearchState::new(&problem);
+        let labels = labels(&problem, &[vec![0.2, 0.3, 0.5], vec![0.6, 0.4]]);
+        let mut state = SearchState::new(&problem, &labels);
         let mut propagator = Propagator::new(&mut state);
         let mut extractor =
             ComponentExtractor::new(&problem, CachingScheme::new(Caching::Hybrid), &mut state);
@@ -460,7 +460,7 @@ mod tests {
         propagator.add_to_propagation_stack(VariableIndex(3), true);
         let result = propagator.propagate(&problem, &mut state, ComponentIndex(0), &mut extractor);
         assert!(result.is_ok());
-        assert_eq!(Some(false), state.value(VariableIndex(2)));
+        assert_eq!(Some(false), state.value(VariableIndex(0)));
         let (down, up) = propagator.get_propagation_prob();
         assert!(
             down.ln() <= 0.48f64.ln() && 0.48f64.ln() <= up.ln(),

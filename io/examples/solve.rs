@@ -1,15 +1,17 @@
 //! Command line for solving one problem, for development: the baseline and perf scripts run it.
 //!
 //! ```text
-//! cargo run --release --example solve -- -i tests/instances/bayesian_networks/asia_xray_true.cnf
-//! cargo run --release --example solve -- -i net.graph --query "58 61" -e 0.1 --data-log run.jsonl
+//! cargo run --release -p schlandals-io --example solve -- -i tests/instances/bayesian_networks/asia_xray_true.cnf
+//! cargo run --release -p schlandals-io --example solve -- -i net.graph --query "58 61" -e 0.1 --data-log run.jsonl
 //! ```
 //!
 //! Prints the bounds and the estimate on one line; the statistics of the run go to the data log.
 
 use clap::{Parser, ValueEnum};
 use schlandals::compilation::{self, Compilation, CompilationConfig};
+use schlandals::modelling::Labels;
 use schlandals::search::{self, Branching, Caching, SearchConfig};
+use schlandals::semiring::LogProbability;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -101,7 +103,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(path) = &cli.data_log {
         schlandals::diagnostics::enable(path)?;
     }
-    let problem = Arc::new(schlandals::read_problem(&cli.input, cli.query.as_deref())?);
+    let (problem, weights) = schlandals_io::read_problem(&cli.input, cli.query.as_deref())?;
+    let labels = Labels::<LogProbability>::from_weights(&problem, &weights)?;
+    let problem = Arc::new(problem);
     if cli.compile {
         let mut config = CompilationConfig::default()
             .with_branching(cli.branching.into())
@@ -112,7 +116,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(seconds) = cli.timeout {
             config = config.with_time_limit(seconds);
         }
-        let compilation = compilation::compile(&problem, &config)?;
+        let compilation = compilation::compile(&problem, &labels, &config)?;
         schlandals::diagnostics::disable();
         match &compilation {
             Compilation::Exact(circuit) => {
@@ -155,7 +159,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(megabytes) = cli.memory {
             config = config.with_memory_limit(megabytes);
         }
-        search::solve(&problem, &config)?
+        search::solve(&problem, &labels, &config)?
     };
     schlandals::diagnostics::disable();
     println!(

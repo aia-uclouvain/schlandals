@@ -23,7 +23,7 @@ LAYERS = [
     ["search_state"],
     ["caching"],
     ["components"],
-    ["parsers", "propagator", "ac", "logger"],
+    ["propagator", "ac", "logger"],
     ["branching", "preprocess"],
     ["solver"],
     ["search"],

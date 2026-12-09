@@ -15,8 +15,8 @@
 //! Taken from aicad, so that the two libraries fail alike.
 //!
 //! - **One enum for the crate.** The failures are few and of few kinds, and a function such as
-//!   [`read_problem`](crate::parsers::read_problem) can fail in several of them, so one type serves every
-//!   function, as `std::io::Error` does for I/O.
+//!   the readers of the crate `schlandals-io` can fail in several of them, so one type serves
+//!   every function, as `std::io::Error` does for I/O.
 //! - **Non-exhaustive.** A new kind of failure is not a breaking change; a `match` on an
 //!   [`Error`] needs a wildcard arm.
 //! - **Plain data.** The variants hold a message, and the I/O error that caused the failure when
@@ -30,8 +30,8 @@ use std::path::PathBuf;
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Error {
-    /// The problem cannot be handled by the solver (an empty distribution, a negative weight, a
-    /// clause that is not a Horn clause, ...). The message names the distribution or the clause
+    /// The problem cannot be handled by the solver (an empty distribution, a clause that is not a
+    /// Horn clause, a negative weight in a file, ...). The message names the distribution or the clause
     /// and says what is wrong with it.
     InvalidProblem(String),
     /// An argument is not one the function accepts. The message names the argument and says

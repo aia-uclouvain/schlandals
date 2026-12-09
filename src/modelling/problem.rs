@@ -48,52 +48,26 @@ impl Problem {
     }
 
     /// The seed of the hash values of the variables and clauses
+    #[cfg(test)]
     pub(crate) fn seed(&self) -> u64 {
         self.seed
     }
 
-    /// Add a distribution to the problem. In this case, a distribution is a set of probabilistic
-    /// variable such that
-    ///     - The sum of their weights sum up to 1.0
-    ///     - Exatctly one of these variable is true in a model of the input formula
-    ///     - None of the variable in the distribution is part of another distribution
-    ///
-    /// Each probabilstic variable should be part of one distribution.
-    /// This functions adds the variable in the vector of variables. They are in a contiguous part of
-    /// the vector.
-    /// Moreover, the variables are stored by decreasing probability. The mapping from the old
-    /// variables index (the ones used in the encoding) and the new one (in the vector) is
-    /// returned.
-    pub(super) fn add_distributions(
-        &mut self,
-        distributions: &[Vec<f64>],
-    ) -> FxHashMap<usize, usize> {
-        let mut mapping: FxHashMap<usize, usize> = FxHashMap::default();
-        let mut current_start = 0;
-        for (d_id, weights) in distributions.iter().enumerate() {
-            let distribution = Distribution::new(d_id, VariableIndex(current_start), weights.len());
+    /// Adds the distributions, of the given numbers of values: each takes the next variables,
+    /// in the order of the input, as its values
+    pub(super) fn add_distributions(&mut self, distributions: &[usize]) {
+        let mut start = 0;
+        for (d_id, values) in distributions.iter().enumerate() {
             let distribution_id = DistributionIndex(self.distributions.len());
-            self.distributions.push(distribution);
-            let mut weight_with_ids = weights
-                .iter()
-                .enumerate()
-                .map(|(i, w)| (*w, i))
-                .collect::<Vec<(f64, usize)>>();
-            weight_with_ids.sort_by(|x, y| y.0.partial_cmp(&x.0).unwrap());
-            // j is the new index while i is the initial index
-            // So the variable will be store at current_start + j instead of current_start + i (+ 1
-            // for the mapping because in the input file indexes start at 1)
-            for (j, (w, i)) in weight_with_ids.iter().enumerate() {
-                let new_index = current_start + j;
-                let initial_index = current_start + i;
-                self.variables[new_index].set_distribution(distribution_id);
-                self.variables[new_index].set_weight(*w);
-                self.variables[new_index].set_distribution_index(*i);
-                mapping.insert(initial_index + 1, new_index + 1);
+            self.distributions
+                .push(Distribution::new(d_id, VariableIndex(start), *values));
+            for value in 0..*values {
+                let variable = &mut self.variables[start + value];
+                variable.set_distribution(distribution_id);
+                variable.set_distribution_index(value);
             }
-            current_start += weights.len();
+            start += values;
         }
-        mapping
     }
 
     pub(super) fn add_clause(
@@ -186,9 +160,9 @@ impl Problem {
     // --- REDUCTION AFTER PREPROCESSING --- //
 
     /// Returns the problem restricted to the variables, distributions and clauses of the maps,
-    /// renamed by them (`crate::preprocess::reduce` decides what is kept). The kept variables of
-    /// a distribution must stay contiguous; they become its values. The entities keep their ids
-    /// in the input.
+    /// renamed by them (`crate::preprocess::reduce` decides what is kept and the new order). The
+    /// new indexes of the kept variables of a distribution must be contiguous; they become its
+    /// values. The entities keep their ids in the input.
     pub(crate) fn reduced(
         &self,
         variables_map: &FxHashMap<VariableIndex, VariableIndex>,
@@ -201,7 +175,10 @@ impl Problem {
         ) -> Vec<I> {
             all.filter(|i| map.contains_key(i)).collect()
         }
-        let variables: Vec<Variable> = kept(self.variables_iter(), variables_map)
+        // The variables are placed at their new index, which need not follow their order here
+        let mut kept_variables = kept(self.variables_iter(), variables_map);
+        kept_variables.sort_by_key(|v| variables_map[v].0);
+        let variables: Vec<Variable> = kept_variables
             .into_iter()
             .map(|v| self[v].reduced(distributions_map, clauses_map))
             .collect();
@@ -256,52 +233,9 @@ impl Problem {
         self.distributions.len()
     }
 
-    /// The weights of each distribution, in the order of the input: entry `d` holds the weights
-    /// of the values of distribution `d`, in the order in which they were given (the problem
-    /// stores them by decreasing weight). Only meaningful for a problem built by a
-    /// [`ProblemBuilder`](super::ProblemBuilder) or read from a file, not for a reduced one.
-    pub fn weights(&self) -> Vec<Vec<f64>> {
-        self.distributions
-            .iter()
-            .map(|distribution| {
-                let mut weights = vec![0.0; distribution.iter_variables().count()];
-                for v in distribution.iter_variables() {
-                    let value = self[v].index_in_distribution().unwrap();
-                    weights[value] = self[v].weight().unwrap();
-                }
-                weights
-            })
-            .collect()
-    }
-
-    /// The clauses, written as in the input: signed variable numbers from 1, the values of the
-    /// distributions numbered in the order in which they were given. As `weights`, only for a
-    /// problem that is not reduced.
-    pub(crate) fn input_clauses(&self) -> Vec<Vec<isize>> {
-        self.clauses
-            .iter()
-            .map(|clause| {
-                clause
-                    .iter()
-                    .map(|literal| {
-                        let variable = literal.to_variable();
-                        let number = match self[variable].distribution() {
-                            Some(d) => {
-                                self[d].start().0
-                                    + self[variable].index_in_distribution().unwrap()
-                                    + 1
-                            }
-                            None => variable.0 + 1,
-                        } as isize;
-                        if literal.is_positive() {
-                            number
-                        } else {
-                            -number
-                        }
-                    })
-                    .collect()
-            })
-            .collect()
+    /// The number of values of each distribution, in the order of the input
+    pub fn domain_sizes(&self) -> Vec<usize> {
+        self.distributions.iter().map(|d| d.domain_size).collect()
     }
 
     // --- ITERATORS --- //
@@ -352,6 +286,8 @@ impl std::ops::Index<DistributionIndex> for Problem {
 pub(crate) mod examples {
     use super::*;
     use crate::modelling::builder::ProblemBuilder;
+    use crate::modelling::labels::Labels;
+    use crate::semiring::LogProbability;
 
     /// Literal on a variable numbered from 1, as in the input files
     pub(crate) fn lit(v: isize) -> Literal {
@@ -364,16 +300,64 @@ pub(crate) mod examples {
     ///     C1: 6 <- 5, 3
     ///     C2: 5 <- 2, 4
     ///     C3: not 6
-    /// The weights are sorted, so the variables keep the numbers of the input.
+    /// Its labels are `two_paths_labels`.
     pub(crate) fn two_paths() -> Problem {
         two_paths_with(&[])
+    }
+
+    /// The weights of `two_paths`
+    pub(crate) const TWO_PATHS_WEIGHTS: [[f64; 2]; 2] = [[0.6, 0.4], [0.7, 0.3]];
+
+    /// The labels of `two_paths`, from `TWO_PATHS_WEIGHTS`
+    pub(crate) fn two_paths_labels() -> Labels<LogProbability> {
+        labels(&two_paths(), &TWO_PATHS_WEIGHTS.map(|w| w.to_vec()))
+    }
+
+    /// The log-probability labels of `weights`, for `problem`
+    pub(crate) fn labels(problem: &Problem, weights: &[Vec<f64>]) -> Labels<LogProbability> {
+        Labels::from_weights(problem, weights).unwrap()
+    }
+
+    /// A problem and its labels, for the tests
+    pub(crate) struct Weighted {
+        pub(crate) problem: std::sync::Arc<Problem>,
+        pub(crate) labels: Labels<LogProbability>,
+        pub(crate) weights: Vec<Vec<f64>>,
+    }
+
+    /// The problem with a distribution for each entry of `weights` and the clauses `clauses`
+    /// (variables numbered from 1, as in the input), labelled by `weights`
+    pub(crate) fn weighted(weights: &[Vec<f64>], clauses: &[Vec<isize>]) -> Weighted {
+        let mut builder = ProblemBuilder::new();
+        for w in weights {
+            builder.add_distribution(w.len()).unwrap();
+        }
+        for clause in clauses {
+            builder.add_clause(clause.clone()).unwrap();
+        }
+        let problem = builder.build();
+        Weighted {
+            labels: labels(&problem, weights),
+            problem: std::sync::Arc::new(problem),
+            weights: weights.to_vec(),
+        }
+    }
+
+    /// `two_paths_with(more)` and its labels
+    pub(crate) fn two_paths_weighted(more: &[Vec<isize>]) -> Weighted {
+        let problem = two_paths_with(more);
+        Weighted {
+            labels: two_paths_labels(),
+            problem: std::sync::Arc::new(problem),
+            weights: TWO_PATHS_WEIGHTS.map(|w| w.to_vec()).to_vec(),
+        }
     }
 
     /// `two_paths` with more clauses after C3
     pub(crate) fn two_paths_with(more: &[Vec<isize>]) -> Problem {
         let mut builder = ProblemBuilder::new();
-        builder.add_distribution(vec![0.6, 0.4]).unwrap();
-        builder.add_distribution(vec![0.7, 0.3]).unwrap();
+        builder.add_distribution(2).unwrap();
+        builder.add_distribution(2).unwrap();
         let clauses = [vec![5, -1], vec![6, -5, -3], vec![5, -2, -4], vec![-6]];
         for clause in clauses.iter().chain(more) {
             builder.add_clause(clause.clone()).unwrap();
@@ -389,24 +373,11 @@ mod tests {
     use crate::modelling::builder::ProblemBuilder;
 
     #[test]
-    fn the_weights_and_clauses_are_given_back_in_the_order_of_the_input() {
-        // The second distribution is given by increasing weight, so the problem stores its values
-        // in the other order; the input order must come back.
+    fn the_domain_sizes_are_those_of_the_input() {
         let mut builder = ProblemBuilder::new();
-        builder.add_distribution(vec![0.6, 0.4]).unwrap();
-        builder.add_distribution(vec![0.3, 0.7]).unwrap();
-        let clauses = vec![vec![5, -1], vec![6, -5, -3], vec![5, -2, -4], vec![-6]];
-        for clause in clauses.iter() {
-            builder.add_clause(clause.clone()).unwrap();
-        }
-        let problem = builder.build();
-        assert_eq!(vec![vec![0.6, 0.4], vec![0.3, 0.7]], problem.weights());
-        let mut got = problem.input_clauses();
-        let mut expected = clauses;
-        for clause in got.iter_mut().chain(expected.iter_mut()) {
-            clause.sort();
-        }
-        assert_eq!(expected, got);
+        builder.add_distribution(3).unwrap();
+        builder.add_distribution(2).unwrap();
+        assert_eq!(vec![3, 2], builder.build().domain_sizes());
     }
 
     fn clauses(indexes: &[usize]) -> Vec<ClauseIndex> {

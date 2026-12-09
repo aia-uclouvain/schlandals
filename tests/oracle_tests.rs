@@ -20,9 +20,9 @@
 
 use schlandals::compilation::{self, Compilation, CompilationConfig};
 use schlandals::learning::Queries;
-use schlandals::modelling::ProblemBuilder;
+use schlandals::modelling::{Labels, Problem, ProblemBuilder};
 use schlandals::search::{self, Branching, SearchConfig};
-use std::io::Write;
+use schlandals::semiring::LogProbability;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
@@ -58,6 +58,20 @@ struct Instance {
 }
 
 impl Instance {
+    /// The problem of the instance, and the labels of its weights
+    fn problem(&self) -> (Arc<Problem>, Labels<LogProbability>) {
+        let mut builder = ProblemBuilder::new();
+        for weights in &self.distributions {
+            builder.add_distribution(weights.len()).unwrap();
+        }
+        for clause in &self.clauses {
+            builder.add_clause(clause.clone()).unwrap();
+        }
+        let problem = builder.build();
+        let labels = Labels::from_weights(&problem, &self.distributions).unwrap();
+        (Arc::new(problem), labels)
+    }
+
     fn n_vars(&self) -> usize {
         self.distributions.iter().map(|d| d.len()).sum::<usize>() + self.n_deterministic
     }
@@ -223,20 +237,20 @@ impl Instance {
 }
 
 /// The value found by the solver, or `None` if it panicked.
-fn solve_file(instance: &Instance, branching: Branching, compile: bool) -> Option<f64> {
-    let mut file = tempfile::NamedTempFile::new().unwrap();
-    file.write_all(instance.to_dimacs().as_bytes()).unwrap();
-    let problem = Arc::new(schlandals::read_problem(file.path(), None).unwrap());
+fn solve_exact(instance: &Instance, branching: Branching, compile: bool) -> Option<f64> {
+    let (problem, labels) = instance.problem();
     catch_unwind(AssertUnwindSafe(|| {
         if compile {
             let config = CompilationConfig::default().with_branching(branching);
-            match compilation::compile(&problem, &config).unwrap() {
+            match compilation::compile(&problem, &labels, &config).unwrap() {
                 Compilation::Exact(circuit) => circuit.value(),
                 _ => unreachable!("an exact compilation"),
             }
         } else {
             let config = SearchConfig::default().with_branching(branching);
-            search::solve(&problem, &config).unwrap().estimate()
+            search::solve(&problem, &labels, &config)
+                .unwrap()
+                .estimate()
         }
     }))
     .ok()
@@ -244,7 +258,7 @@ fn solve_file(instance: &Instance, branching: Branching, compile: bool) -> Optio
 
 fn assert_exact(instance: &Instance, branching: Branching, compile: bool, context: &str) {
     let expected = instance.brute_force();
-    let got = solve_file(instance, branching, compile);
+    let got = solve_exact(instance, branching, compile);
     assert!(
         got.is_some_and(|g| (g - expected).abs() < 1e-9),
         "{context}, branching {branching:?}, compile {compile}: got {got:?}, expected {expected}\n{}",
@@ -320,15 +334,8 @@ fn solve_bounds(instance: &Instance, branching: Branching, mode: Mode) -> Option
         .with_lds(mode.lds)
         .with_approximate_subproblems(mode.approx_subproblems);
     catch_unwind(AssertUnwindSafe(|| {
-        let mut builder = ProblemBuilder::new();
-        for weights in &instance.distributions {
-            builder.add_distribution(weights.clone()).unwrap();
-        }
-        for clause in &instance.clauses {
-            builder.add_clause(clause.clone()).unwrap();
-        }
-        let problem = Arc::new(builder.build());
-        let solution = search::solve(&problem, &config).unwrap();
+        let (problem, labels) = instance.problem();
+        let solution = search::solve(&problem, &labels, &config).unwrap();
         (solution.lower_bound(), solution.upper_bound())
     }))
     .ok()
@@ -898,14 +905,7 @@ fn partial_compilations_bound_the_count_and_its_gradient() {
                     clauses: instance.clauses.clone(),
                 };
                 let other_count = other.brute_force();
-                let mut builder = ProblemBuilder::new();
-                for weights in &instance.distributions {
-                    builder.add_distribution(weights.clone()).unwrap();
-                }
-                for clause in &instance.clauses {
-                    builder.add_clause(clause.clone()).unwrap();
-                }
-                let problem = Arc::new(builder.build());
+                let (problem, labels) = instance.problem();
                 for (name, mode, time_limit) in configs {
                     let context = format!("seed {seed}, {blocks} blocks, scale {scale}, {name}");
                     let config = CompilationConfig::default()
@@ -913,7 +913,7 @@ fn partial_compilations_bound_the_count_and_its_gradient() {
                         .with_lds(mode.lds)
                         .with_approximate_subproblems(mode.approx_subproblems)
                         .with_time_limit(time_limit);
-                    let compilation = compilation::compile(&problem, &config).unwrap();
+                    let compilation = compilation::compile(&problem, &labels, &config).unwrap();
                     if matches!(compilation, Compilation::Bounds { .. }) {
                         bounded += 1;
                     }
@@ -930,7 +930,7 @@ fn partial_compilations_bound_the_count_and_its_gradient() {
                         .with_lds(mode.lds)
                         .with_approximate_subproblems(mode.approx_subproblems)
                         .with_time_limit(time_limit);
-                    let solution = search::solve(&problem, &search).unwrap();
+                    let solution = search::solve(&problem, &labels, &search).unwrap();
                     assert!(
                         solution.lower_bound() <= lower.value() + tolerance
                             && upper.value() <= solution.upper_bound() + tolerance,
@@ -949,8 +949,8 @@ fn partial_compilations_bound_the_count_and_its_gradient() {
                             && other_count <= u + TOLERANCE * other_count.max(1.0),
                         "{context}, other weights: [{l}, {u}], count {other_count}"
                     );
-                    let (_, gl) = lower.gradient(lower.weights()).unwrap();
-                    let (_, gu) = upper.gradient(upper.weights()).unwrap();
+                    let (_, gl) = lower.gradient(&instance.distributions).unwrap();
+                    let (_, gu) = upper.gradient(&instance.distributions).unwrap();
                     for (d, weights) in instance.distributions.iter().enumerate() {
                         for (v, w) in weights.iter().enumerate() {
                             let derivative = by_value[d][v] / w;
@@ -1105,20 +1105,8 @@ fn the_shares_of_the_queries_are_the_shares_of_the_models() {
     let instances = (0..100)
         .map(|seed| Instance::random_query(seed).0)
         .collect::<Vec<Instance>>();
-    let problems = instances
-        .iter()
-        .map(|instance| {
-            let mut builder = ProblemBuilder::new();
-            for weights in &instance.distributions {
-                builder.add_distribution(weights.clone()).unwrap();
-            }
-            for clause in &instance.clauses {
-                builder.add_clause(clause.clone()).unwrap();
-            }
-            Arc::new(builder.build())
-        })
-        .collect::<Vec<_>>();
-    let queries = Queries::compile(&problems, &CompilationConfig::default()).unwrap();
+    let (problems, labels): (Vec<_>, Vec<_>) = instances.iter().map(Instance::problem).unzip();
+    let queries = Queries::compile(&problems, &labels, &CompilationConfig::default()).unwrap();
     let reweighted = instances
         .iter()
         .map(|instance| Instance {
@@ -1167,13 +1155,12 @@ fn the_circuit_gives_the_gradient_and_the_marginals() {
     // each value, by enumeration, and its gradient matches central differences of its value.
     for seed in 0..100 {
         let (instance, _) = Instance::random_query(seed);
-        let mut file = tempfile::NamedTempFile::new().unwrap();
-        file.write_all(instance.to_dimacs().as_bytes()).unwrap();
-        let problem = Arc::new(schlandals::read_problem(file.path(), None).unwrap());
-        let circuit = match compilation::compile(&problem, &CompilationConfig::default()).unwrap() {
-            Compilation::Exact(circuit) => circuit,
-            _ => unreachable!("an exact compilation"),
-        };
+        let (problem, labels) = instance.problem();
+        let circuit =
+            match compilation::compile(&problem, &labels, &CompilationConfig::default()).unwrap() {
+                Compilation::Exact(circuit) => circuit,
+                _ => unreachable!("an exact compilation"),
+            };
         let weights = instance.distributions.clone();
         let (total, by_value) = instance.brute_force_marginals();
         let marginals = circuit.marginals(&weights).unwrap();

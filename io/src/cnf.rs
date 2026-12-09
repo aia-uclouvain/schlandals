@@ -27,24 +27,23 @@
 //!     2. The head of the implications can not be a probabilistic variable
 
 use super::*;
-use crate::modelling::problem::Problem;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 
-pub(crate) struct CnfParser {
+pub(super) struct CnfParser {
     input: PathBuf,
     evidence: OsString,
 }
 
 impl CnfParser {
-    pub(crate) fn new(input: PathBuf, evidence: OsString) -> Self {
+    pub(super) fn new(input: PathBuf, evidence: OsString) -> Self {
         Self { input, evidence }
     }
 }
 
 impl Parser for CnfParser {
-    fn problem_from_file(&self) -> crate::error::Result<Problem> {
+    fn problem_from_file(&self) -> Result<(Problem, Weights)> {
         // First pass to get the distributions
         let distributions = self.distributions_from_file();
         // Second pass to parse the clauses

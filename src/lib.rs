@@ -9,8 +9,9 @@
 //! Public:
 //!
 //! - [`modelling`]: build a [`Problem`](modelling::Problem) with a
-//!   [`ProblemBuilder`](modelling::ProblemBuilder), or read one from a file with
-//!   [`read_problem`].
+//!   [`ProblemBuilder`](modelling::ProblemBuilder), and label its values with
+//!   [`Labels`](modelling::Labels). The crate knows no file format: the crate `schlandals-io`
+//!   reads problems and their weights from files.
 //! - [`search`]: [`search::solve`] a problem with a [`search::SearchConfig`].
 //! - [`compilation`]: [`compilation::compile`] a problem into an arithmetic circuit with a
 //!   [`compilation::CompilationConfig`].
@@ -24,7 +25,7 @@
 //! - [`parallel`]: the number of threads of the worker pool ([`set_num_threads`]).
 //!
 //! Internal, from the bottom up: `sparse_set`, `search_state` (the reversible state of a
-//! search), `caching`, `components`, `parsers` and `propagator`, `branching` and `preprocess`,
+//! search), `caching`, `components`, `propagator`, `branching` and `preprocess`,
 //! then `solver`, which `search`, `compilation` and `learning` drive.
 
 #![cfg_attr(not(test), warn(unreachable_pub))]
@@ -41,7 +42,6 @@ pub mod learning;
 mod logger;
 pub mod modelling;
 pub mod parallel;
-mod parsers;
 mod preprocess;
 mod propagator;
 pub mod search;
@@ -52,4 +52,3 @@ mod sparse_set;
 
 pub use error::{Error, Result};
 pub use parallel::{default_num_threads, num_threads, set_num_threads};
-pub use parsers::read_problem;

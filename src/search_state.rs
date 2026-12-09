@@ -8,6 +8,10 @@
 //! the remaining probability mass and the constraining clauses of a distribution. They are indexed
 //! by the same `VariableIndex`, `ClauseIndex` and `DistributionIndex` as the problem.
 //!
+//! It also holds the label of each probabilistic variable, rounded to nearest, down and up, taken
+//! from the `Labels` of the search by the index in the input of the variable's distribution and
+//! its index in it: the same labels serve the problem before preprocessing and the reduced one.
+//!
 //! It also holds the two watched literals of each clause, as positions in the clause's literals
 //! (which never move), and for each variable the clauses in which it is watched. As in other
 //! watched-literal schemes, they are not restored on backtrack: any pair of literals is a valid
@@ -20,9 +24,10 @@
 //! values in the same trail, through `trail` and `trail_mut`.
 
 use crate::modelling::index::{ClauseIndex, DistributionIndex, VariableIndex};
+use crate::modelling::labels::Labels;
 use crate::modelling::literal::Literal;
 use crate::modelling::problem::Problem;
-use crate::semiring::LogProbability;
+use crate::semiring::{LogProbability, Rounding};
 use crate::sparse_set::SparseSet;
 use search_trail::{
     BoolManager, F64Manager, OptionBoolManager, ReversibleBool, ReversibleF64,
@@ -62,8 +67,8 @@ struct DistributionState {
     size: ReversibleUsize,
     /// The clauses still constraining the distribution
     clauses: SparseSet<ClauseIndex>,
-    /// The logarithm of the sum of the weights of the variables of the distribution not set to
-    /// false, rounded down and up. Recomputed from the weights when a value is removed, never by
+    /// The logarithm of the sum of the labels of the variables of the distribution not set to
+    /// false, rounded down and up. Recomputed from the labels when a value is removed, never by
     /// subtracting it: a difference of masses loses the precision of the small ones.
     remaining_down: ReversibleF64,
     remaining_up: ReversibleF64,
@@ -76,18 +81,18 @@ pub(crate) struct SearchState {
     distributions: Vec<DistributionState>,
     /// For each variable, the clauses in which one of its literals is watched
     watchers: Vec<Vec<ClauseIndex>>,
+    /// The label of each variable, rounded to nearest, down and up ($\bar 1$ for a
+    /// deterministic variable, which has none)
+    labels: Vec<[LogProbability; 3]>,
 }
 
-/// The weights of the values of `distribution` that `keep`
-fn weights_of<'a>(
-    problem: &'a Problem,
-    distribution: DistributionIndex,
-    keep: impl Fn(VariableIndex) -> bool + 'a,
-) -> impl Iterator<Item = f64> + 'a {
-    problem[distribution]
-        .iter_variables()
-        .filter(move |v| keep(*v))
-        .map(move |v| problem[v].weight().unwrap())
+/// The position of the labels rounded with `rounding` in the entries of `SearchState::labels`
+fn position(rounding: Rounding) -> usize {
+    match rounding {
+        Rounding::Nearest => 0,
+        Rounding::Down => 1,
+        Rounding::Up => 2,
+    }
 }
 
 /// A reversible set filled with the given (distinct) elements, in their order
@@ -96,10 +101,35 @@ fn sparse_set_of(elements: &[ClauseIndex], trail: &mut StateManager) -> SparseSe
 }
 
 impl SearchState {
-    /// Creates the initial search state of the problem: no variable is fixed, every clause is
-    /// active and every distribution has all its mass.
-    pub(crate) fn new(problem: &Problem) -> Self {
+    /// Creates the initial search state of the problem, with the labels `labels` (given in the
+    /// order of the input, which may be that of a problem `problem` was reduced from): no variable
+    /// is fixed, every clause is active and every distribution has all its mass.
+    pub(crate) fn new(problem: &Problem, labels: &Labels<LogProbability>) -> Self {
         let mut trail = StateManager::default();
+        let labels: Vec<[LogProbability; 3]> = problem
+            .variables_iter()
+            .map(|v| match problem[v].distribution() {
+                None => [LogProbability::ONE; 3],
+                Some(d) => {
+                    let (d, value) = (
+                        problem[d].old_index(),
+                        problem[v].index_in_distribution().unwrap(),
+                    );
+                    [Rounding::Nearest, Rounding::Down, Rounding::Up]
+                        .map(|r| *labels.rounded(d, value, r))
+                }
+            })
+            .collect();
+        let mass = |d: DistributionIndex, rounding: Rounding| {
+            let labels = problem[d]
+                .iter_variables()
+                .map(|v| labels[v.0][position(rounding)]);
+            match rounding {
+                Rounding::Down => LogProbability::sum_down(labels),
+                _ => LogProbability::sum_up(labels),
+            }
+            .ln()
+        };
         let variables = problem
             .variables_iter()
             .map(|v| VariableState {
@@ -129,12 +159,8 @@ impl SearchState {
             .map(|d| DistributionState {
                 size: trail.manage_usize(problem[d].domain_size),
                 clauses: sparse_set_of(problem[d].clauses(), &mut trail),
-                remaining_down: trail.manage_f64(
-                    LogProbability::linear_sum_down(weights_of(problem, d, |_| true)).ln(),
-                ),
-                remaining_up: trail.manage_f64(
-                    LogProbability::linear_sum_up(weights_of(problem, d, |_| true)).ln(),
-                ),
+                remaining_down: trail.manage_f64(mass(d, Rounding::Down)),
+                remaining_up: trail.manage_f64(mass(d, Rounding::Up)),
             })
             .collect();
         let mut state = Self {
@@ -143,6 +169,7 @@ impl SearchState {
             clauses,
             distributions,
             watchers: vec![],
+            labels,
         };
         state.reset_watches(problem);
         state
@@ -397,12 +424,30 @@ impl SearchState {
         )
     }
 
+    /// The label of the probabilistic `variable`, rounded to nearest
+    pub(crate) fn label(&self, variable: VariableIndex) -> LogProbability {
+        self.labels[variable.0][position(Rounding::Nearest)]
+    }
+
+    /// The label of the probabilistic `variable`, rounded down
+    pub(crate) fn label_down(&self, variable: VariableIndex) -> LogProbability {
+        self.labels[variable.0][position(Rounding::Down)]
+    }
+
+    /// The label of the probabilistic `variable`, rounded up
+    pub(crate) fn label_up(&self, variable: VariableIndex) -> LogProbability {
+        self.labels[variable.0][position(Rounding::Up)]
+    }
+
     /// Accounts for a value of `distribution` just set to false
     fn remove_value(&mut self, problem: &Problem, distribution: DistributionIndex) {
-        let not_false = |v: VariableIndex| self.value(v) != Some(false);
-        let down =
-            LogProbability::linear_sum_down(weights_of(problem, distribution, not_false)).ln();
-        let up = LogProbability::linear_sum_up(weights_of(problem, distribution, not_false)).ln();
+        let remaining = || {
+            problem[distribution]
+                .iter_variables()
+                .filter(|v| self.value(*v) != Some(false))
+        };
+        let down = LogProbability::sum_down(remaining().map(|v| self.label_down(v))).ln();
+        let up = LogProbability::sum_up(remaining().map(|v| self.label_up(v))).ln();
         let state = &self.distributions[distribution.0];
         let (remaining_down, remaining_up, size) =
             (state.remaining_down, state.remaining_up, state.size);
@@ -490,7 +535,7 @@ impl SaveAndRestore for SearchState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modelling::problem::examples::{lit, two_paths};
+    use crate::modelling::problem::examples::{lit, two_paths, two_paths_labels};
 
     // Indexes in `two_paths`: variables 1..6 of the input are 0..5, clauses C0..C3 are 0..3.
     const V1: VariableIndex = VariableIndex(0);
@@ -522,7 +567,8 @@ mod tests {
     #[test]
     fn the_initial_state_has_nothing_fixed_and_everything_active() {
         let problem = two_paths();
-        let state = SearchState::new(&problem);
+        let labels = two_paths_labels();
+        let state = SearchState::new(&problem, &labels);
         assert!(problem.variables_iter().all(|v| !state.is_fixed(v)));
         assert!(problem.clauses_iter().all(|c| state.is_active(c)));
         assert_eq!(2, state.size(D0));
@@ -538,7 +584,8 @@ mod tests {
     #[test]
     fn the_reversible_sets_start_as_the_lists_of_the_problem() {
         let problem = two_paths();
-        let state = SearchState::new(&problem);
+        let labels = two_paths_labels();
+        let state = SearchState::new(&problem, &labels);
         assert_eq!(vec![0, 2], clauses(state.parents(c(1))));
         assert_eq!(vec![3], clauses(state.children(c(1))));
         assert_eq!(vec![0, 2], clauses(state.positive_occurrences(V5)));
@@ -550,7 +597,8 @@ mod tests {
     #[test]
     fn setting_a_value_to_false_removes_its_mass_until_the_trail_is_restored() {
         let problem = two_paths();
-        let mut state = SearchState::new(&problem);
+        let labels = two_paths_labels();
+        let mut state = SearchState::new(&problem, &labels);
         state.save_state();
         state.set_variable(&problem, V1, false);
         assert_eq!(Some(false), state.value(V1));
@@ -565,7 +613,8 @@ mod tests {
     #[test]
     fn setting_a_value_to_true_keeps_the_mass() {
         let problem = two_paths();
-        let mut state = SearchState::new(&problem);
+        let labels = two_paths_labels();
+        let mut state = SearchState::new(&problem, &labels);
         state.set_variable(&problem, V1, true);
         assert_eq!(Some(true), state.value(V1));
         assert_eq!(2, state.size(D0));
@@ -580,7 +629,8 @@ mod tests {
     #[test]
     fn a_clause_starts_f_reachable_when_its_head_is_false_or_probabilistic() {
         let problem = two_paths();
-        let state = SearchState::new(&problem);
+        let labels = two_paths_labels();
+        let state = SearchState::new(&problem, &labels);
         // C0 = 5 <- 1 and C1 = 6 <- 5, 3 have a deterministic head, C3 = not 6 has none (its
         // head is false), and C2 = 5 <- 2, 4 has a deterministic head too.
         assert!(!state.is_head_f_reachable(c(0)));
@@ -589,14 +639,16 @@ mod tests {
         assert!(state.is_head_f_reachable(c(3)));
         // A clause whose head is a value of a distribution is f-reachable from the start
         let problem = crate::modelling::problem::examples::two_paths_with(&[vec![1, -6]]);
-        let state = SearchState::new(&problem);
+        let labels = two_paths_labels();
+        let state = SearchState::new(&problem, &labels);
         assert!(state.is_head_f_reachable(c(4)));
     }
 
     #[test]
     fn clause_updates_are_reverted_by_the_trail() {
         let problem = two_paths();
-        let mut state = SearchState::new(&problem);
+        let labels = two_paths_labels();
+        let mut state = SearchState::new(&problem, &labels);
         state.save_state();
         state.deactivate(c(0));
         state.set_modified(c(0));
@@ -629,7 +681,8 @@ mod tests {
     #[test]
     fn a_clause_starts_watched_by_its_first_two_literals() {
         let problem = two_paths();
-        let state = SearchState::new(&problem);
+        let labels = two_paths_labels();
+        let state = SearchState::new(&problem, &labels);
         assert_eq!(vec![0, 1, 2], watched(&state, V5));
         assert_eq!(vec![1, 3], watched(&state, V6));
         assert_eq!(vec![0], watched(&state, V1));
@@ -640,7 +693,8 @@ mod tests {
     #[test]
     fn a_fixed_watch_is_replaced_by_the_first_unfixed_literal() {
         let problem = two_paths();
-        let mut state = SearchState::new(&problem);
+        let labels = two_paths_labels();
+        let mut state = SearchState::new(&problem, &labels);
         // C1 = 6 <- 5, 3 is watched by 6 and 5. Fixing 6 moves the watch to 3.
         state.set_variable(&problem, V6, false);
         let i = (0..state.number_watchers(V6))
@@ -661,7 +715,8 @@ mod tests {
     #[test]
     fn a_clause_with_one_literal_keeps_its_watch() {
         let problem = two_paths();
-        let mut state = SearchState::new(&problem);
+        let labels = two_paths_labels();
+        let mut state = SearchState::new(&problem, &labels);
         state.set_variable(&problem, V6, true);
         let i = (0..state.number_watchers(V6))
             .find(|i| state.watched_clause(V6, *i) == c(3))
@@ -673,7 +728,8 @@ mod tests {
     #[test]
     fn a_clause_is_unit_when_only_its_first_watched_literal_is_unfixed() {
         let problem = two_paths();
-        let mut state = SearchState::new(&problem);
+        let labels = two_paths_labels();
+        let mut state = SearchState::new(&problem, &labels);
         // C3 has a single literal: it is unit as long as it is active.
         assert!(state.is_unit(&problem, c(3)));
         assert_eq!(lit(-6), state.unit_literal(&problem, c(3)));
@@ -689,7 +745,8 @@ mod tests {
     #[test]
     fn the_constrained_distribution_is_the_first_unfixed_probabilistic_literal() {
         let problem = two_paths();
-        let mut state = SearchState::new(&problem);
+        let labels = two_paths_labels();
+        let mut state = SearchState::new(&problem, &labels);
         assert_eq!(Some(D1), state.constrained_distribution(&problem, c(1)));
         assert_eq!(Some(D0), state.constrained_distribution(&problem, c(2)));
         state.set_variable(&problem, V3, false);
@@ -703,7 +760,8 @@ mod tests {
     #[test]
     fn distributions_lose_their_clauses_reversibly() {
         let problem = two_paths();
-        let mut state = SearchState::new(&problem);
+        let labels = two_paths_labels();
+        let mut state = SearchState::new(&problem, &labels);
         state.save_state();
         state.remove_clause(D0, c(0));
         assert!(state.is_constrained(D0));
@@ -718,7 +776,8 @@ mod tests {
     #[test]
     fn deactivating_occurrences_reports_only_the_clauses_still_active() {
         let problem = two_paths();
-        let mut state = SearchState::new(&problem);
+        let labels = two_paths_labels();
+        let mut state = SearchState::new(&problem, &labels);
         state.deactivate(c(2));
         let mut deactivated = vec![];
         state.deactivate_occurrences(V5, true, &mut deactivated);
@@ -733,7 +792,8 @@ mod tests {
     #[test]
     fn occurrence_updates_touch_the_clauses_of_one_polarity() {
         let problem = two_paths();
-        let mut state = SearchState::new(&problem);
+        let labels = two_paths_labels();
+        let mut state = SearchState::new(&problem, &labels);
         state.set_head_f_reachable_of_positive_occurrences(V5);
         assert!(state.is_head_f_reachable(c(0)) && state.is_head_f_reachable(c(2)));
         assert!(!state.is_head_f_reachable(c(1)));

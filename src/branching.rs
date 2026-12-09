@@ -142,13 +142,14 @@ mod tests {
     use crate::caching::CachingScheme;
     use crate::common::Caching;
     use crate::modelling::builder::ProblemBuilder;
+    use crate::modelling::problem::examples::labels;
 
     /// A = {1, 2}, B = {3, 4}, and the clauses 5 <- 1, 3 and not (5 and 1 and 3): two clauses,
     /// as many as the values of each distribution, and values 1 and 3 are in both.
     fn problem() -> Problem {
         let mut builder = ProblemBuilder::new();
-        builder.add_distribution(vec![0.6, 0.4]).unwrap();
-        builder.add_distribution(vec![0.7, 0.3]).unwrap();
+        builder.add_distribution(2).unwrap();
+        builder.add_distribution(2).unwrap();
         for clause in [vec![5, -1, -3], vec![-5, -1, -3]] {
             builder.add_clause(clause).unwrap();
         }
@@ -157,7 +158,8 @@ mod tests {
 
     fn branch(heuristic: &mut dyn BranchingDecision) -> Option<DistributionIndex> {
         let problem = problem();
-        let mut state = SearchState::new(&problem);
+        let labels = labels(&problem, &[vec![0.6, 0.4], vec![0.7, 0.3]]);
+        let mut state = SearchState::new(&problem, &labels);
         let extractor =
             ComponentExtractor::new(&problem, CachingScheme::new(Caching::Hybrid), &mut state);
         heuristic.init(&problem, &state);

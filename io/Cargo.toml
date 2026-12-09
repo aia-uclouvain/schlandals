@@ -1,0 +1,18 @@
+[package]
+name = "schlandals-io"
+version = "0.1.3"
+edition = "2024"
+rust-version = "1.88"
+
+authors = ["Alexandre Dubray <alexandre.dubray@uclouvain.be>", "Lucile Dierckx <lucile.dierckx@uclouvain.be>"]
+repository = "https://github.com/aia-uclouvain/schlandals"
+description = "Readers of the input formats of schlandals: DIMACS, UAI and probabilistic graphs."
+license = "AGPL-3.0"
+
+[dependencies]
+schlandals = { path = "..", version = "0.1.3" }
+rustc-hash = ">=1.1.0"
+
+[dev-dependencies]
+clap = { version = ">=4.4.7", features = ["derive"] }
+paste = "1.0.12"
