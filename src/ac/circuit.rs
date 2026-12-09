@@ -2,11 +2,10 @@
 //! [module documentation](super).
 
 use super::node::{Node, NodeKind};
-use crate::common::{rational, rational_to_f64};
 use crate::error::{Error, Result};
 use crate::modelling::index::VariableIndex;
 use crate::modelling::problem::Problem;
-use malachite::rational::Rational;
+use crate::numeric::LogValue;
 use rustc_hash::FxHashMap;
 use std::fmt::Write;
 
@@ -15,13 +14,13 @@ use std::fmt::Write;
 pub(crate) struct NodeIndex(pub(crate) usize);
 
 /// A leaf of the circuit: the value `value` of the distribution `distribution`, both numbered as
-/// in the input, and its weight. A leaf names the value independently of any problem, so the
-/// leaves taken from the problem before preprocessing and from the reduced one are the same.
+/// in the input. A leaf names the value independently of any problem, so the leaves taken from
+/// the problem before preprocessing and from the reduced one are the same; its weight is given
+/// when the circuit is evaluated.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Leaf {
     distribution: usize,
     value: usize,
-    weight: Rational,
 }
 
 impl Leaf {
@@ -31,7 +30,6 @@ impl Leaf {
         Self {
             distribution: problem[distribution].old_index(),
             value: problem[variable].index_in_distribution().unwrap(),
-            weight: rational(problem[variable].weight().unwrap()),
         }
     }
 }
@@ -64,6 +62,9 @@ pub struct ArithmeticCircuit {
     /// For each node, whether it is the sum of all the values of a distribution (1 for weights
     /// that sum to 1)
     full_sums: Vec<bool>,
+    /// How the value is rounded: down for the circuit of a lower bound, up for that of an upper
+    /// bound
+    rounding: Rounding,
 }
 
 impl Default for ArithmeticCircuit {
@@ -86,7 +87,14 @@ impl ArithmeticCircuit {
             free: vec![],
             weights: vec![],
             full_sums: vec![],
+            rounding: Rounding::Nearest,
         }
+    }
+
+    /// Rounds the value of the circuit with `rounding`: down for a lower bound, up for an upper
+    /// bound
+    pub(crate) fn set_rounding(&mut self, rounding: Rounding) {
+        self.rounding = rounding;
     }
 
     /// Records the weights of the problem the circuit was compiled from, once it is built, and
@@ -190,6 +198,50 @@ impl ArithmeticCircuit {
 
 // --- EVALUATION ---
 
+/// How a circuit rounds its value: to nearest for an exact circuit, down for the circuit of a
+/// lower bound and up for that of an upper bound, so that they stay bounds despite the rounding
+/// (see the module documentation)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Rounding {
+    Nearest,
+    Down,
+    Up,
+}
+
+impl Rounding {
+    fn leaf(self, weight: f64) -> LogValue {
+        match self {
+            Rounding::Nearest => LogValue::from_linear(weight),
+            Rounding::Down => LogValue::from_linear_down(weight),
+            Rounding::Up => LogValue::from_linear_up(weight),
+        }
+    }
+
+    fn sum(self, values: impl IntoIterator<Item = LogValue>) -> LogValue {
+        match self {
+            Rounding::Nearest => LogValue::sum(values),
+            Rounding::Down => LogValue::sum_down(values),
+            Rounding::Up => LogValue::sum_up(values),
+        }
+    }
+
+    fn product(self, values: impl IntoIterator<Item = LogValue>) -> LogValue {
+        match self {
+            Rounding::Nearest => LogValue::product(values),
+            Rounding::Down => LogValue::product_down(values),
+            Rounding::Up => LogValue::product_up(values),
+        }
+    }
+
+    fn to_linear(self, value: LogValue) -> f64 {
+        match self {
+            Rounding::Nearest => value.to_linear(),
+            Rounding::Down => value.to_linear_down(),
+            Rounding::Up => value.to_linear_up(),
+        }
+    }
+}
+
 impl ArithmeticCircuit {
     /// The weights of the problem the circuit was compiled from, in the order of the input
     pub fn weights(&self) -> &[Vec<f64>] {
@@ -202,9 +254,17 @@ impl ArithmeticCircuit {
         self.nodes.len()
     }
 
-    /// The weighted count of the models for the weights the circuit was compiled with
+    /// The weighted count of the models for the weights the circuit was compiled with: 0 if it is
+    /// below the smallest `f64` (see [`log_value`](Self::log_value))
     pub fn value(&self) -> f64 {
-        rational_to_f64(&self.evaluate_rational(&to_rationals(&self.weights)))
+        self.rounding
+            .to_linear(self.evaluate_log(&self.leaves_of(&self.weights), false))
+    }
+
+    /// The natural logarithm of [`value`](Self::value), $-\infty$ for 0. It does not underflow.
+    pub fn log_value(&self) -> f64 {
+        self.evaluate_log(&self.leaves_of(&self.weights), false)
+            .ln()
     }
 
     /// The weighted count of the models for `weights`.
@@ -215,25 +275,52 @@ impl ArithmeticCircuit {
     /// [`weights`](Self::weights), or holds a negative or non-finite weight.
     pub fn evaluate(&self, weights: &[Vec<f64>]) -> Result<f64> {
         self.check(weights)?;
-        Ok(rational_to_f64(
-            &self.evaluate_rational(&to_rationals(weights)),
-        ))
+        Ok(self
+            .rounding
+            .to_linear(self.evaluate_log(&self.leaves_of(weights), false)))
+    }
+
+    /// The natural logarithm of [`evaluate`](Self::evaluate).
+    ///
+    /// # Errors
+    ///
+    /// As [`evaluate`](Self::evaluate).
+    pub fn log_evaluate(&self, weights: &[Vec<f64>]) -> Result<f64> {
+        self.check(weights)?;
+        Ok(self.evaluate_log(&self.leaves_of(weights), false).ln())
     }
 
     /// The weighted count of the models for `weights`, and its derivative with respect to each
-    /// weight, with the shape of `weights` (0 for the values not in the circuit).
+    /// weight, with the shape of `weights` (0 for the values not in the circuit). Both are
+    /// rounded to nearest, and are 0 below the smallest `f64` (see
+    /// [`log_gradient`](Self::log_gradient)).
     ///
     /// # Errors
     ///
     /// As [`evaluate`](Self::evaluate).
     pub fn gradient(&self, weights: &[Vec<f64>]) -> Result<(f64, Vec<Vec<f64>>)> {
+        let (value, gradient) = self.log_gradient(weights)?;
+        Ok((value.exp(), map(&gradient, f64::exp)))
+    }
+
+    /// The natural logarithms of [`gradient`](Self::gradient): of the count and of each
+    /// derivative ($-\infty$ for 0). The derivatives of the count are at least 0, so they have a
+    /// logarithm.
+    ///
+    /// # Errors
+    ///
+    /// As [`evaluate`](Self::evaluate).
+    pub fn log_gradient(&self, weights: &[Vec<f64>]) -> Result<(f64, Vec<Vec<f64>>)> {
         self.check(weights)?;
-        let (value, gradient) = self.gradient_rational(&to_rationals(weights), false);
-        Ok((rational_to_f64(&value), to_floats(&gradient)))
+        let leaves = map(weights, LogValue::from_linear);
+        let (value, gradient) = self.gradient_log(&leaves, false);
+        Ok((value.ln(), map(&gradient, LogValue::ln)))
     }
 
     /// The probability of each value given that the formula holds, for `weights`: the weight of
-    /// the models that choose it divided by the weight of all the models.
+    /// the models that choose it divided by the weight of all the models,
+    /// $w \thinspace (\partial f / \partial w) / f$, computed from the logarithms so that it does
+    /// not underflow.
     ///
     /// # Errors
     ///
@@ -241,24 +328,23 @@ impl ArithmeticCircuit {
     /// of positive weight for `weights`.
     pub fn marginals(&self, weights: &[Vec<f64>]) -> Result<Vec<Vec<f64>>> {
         self.check(weights)?;
-        let rationals = to_rationals(weights);
-        let (value, gradient) = self.gradient_rational(&rationals, false);
-        if value == 0 {
+        let leaves = map(weights, LogValue::from_linear);
+        let (value, gradient) = self.gradient_log(&leaves, false);
+        if value.is_zero() {
             return Err(Error::invalid_argument(
                 "weights: the formula has no model of positive weight, so no marginal",
             ));
         }
-        let marginals = gradient
+        Ok(gradient
             .iter()
-            .zip(rationals.iter())
+            .zip(leaves.iter())
             .map(|(g, w)| {
                 g.iter()
                     .zip(w.iter())
-                    .map(|(g, w)| rational_to_f64(&(g * w / &value)))
+                    .map(|(g, w)| (g.ln() + w.ln() - value.ln()).exp())
                     .collect()
             })
-            .collect();
-        Ok(marginals)
+            .collect())
     }
 
     /// The circuit in the DOT language of Graphviz: leaves are labelled `d<distribution>
@@ -315,29 +401,31 @@ impl ArithmeticCircuit {
         Ok(())
     }
 
-    /// The value of every node for the weights `leaves` (one entry per distribution and value)
-    fn node_values(&self, leaves: &[Vec<Rational>]) -> Vec<Rational> {
-        let mut values: Vec<Rational> = Vec::with_capacity(self.nodes.len());
-        for node in self.nodes.iter() {
+    /// The leaves for the linear `weights`, rounded in the direction of the circuit
+    fn leaves_of(&self, weights: &[Vec<f64>]) -> Vec<Vec<LogValue>> {
+        map(weights, |w| self.rounding.leaf(w))
+    }
+
+    /// The value of every node for the weights `leaves` (one entry per distribution and value),
+    /// with `rounding`. With `normalised` (see `gradient_log`), the sums of all the values of a
+    /// distribution are exactly 1.
+    fn node_values(
+        &self,
+        leaves: &[Vec<LogValue>],
+        normalised: bool,
+        rounding: Rounding,
+    ) -> Vec<LogValue> {
+        let mut values: Vec<LogValue> = Vec::with_capacity(self.nodes.len());
+        for (id, node) in self.nodes.iter().enumerate() {
+            let inputs = || node.inputs().map(|i| values[self.inputs[i].0]);
             let value = match node.kind() {
                 NodeKind::Leaf {
                     distribution,
                     value,
-                } => leaves[distribution][value].clone(),
-                NodeKind::Sum => {
-                    let mut sum = rational(0.0);
-                    for i in node.inputs() {
-                        sum += &values[self.inputs[i].0];
-                    }
-                    sum
-                }
-                NodeKind::Product => {
-                    let mut product = rational(1.0);
-                    for i in node.inputs() {
-                        product *= &values[self.inputs[i].0];
-                    }
-                    product
-                }
+                } => leaves[distribution][value],
+                NodeKind::Sum if normalised && self.is_full_sum(id) => LogValue::ONE,
+                NodeKind::Sum => rounding.sum(inputs()),
+                NodeKind::Product => rounding.product(inputs()),
             };
             values.push(value);
         }
@@ -350,67 +438,53 @@ impl ArithmeticCircuit {
     }
 
     /// The sum of the weights of each free distribution
-    fn free_sums(&self, leaves: &[Vec<Rational>]) -> Vec<Rational> {
+    fn free_sums(&self, leaves: &[Vec<LogValue>]) -> Vec<LogValue> {
         self.free
             .iter()
-            .map(|(d, values)| {
-                values
-                    .iter()
-                    .fold(rational(0.0), |acc, v| acc + &leaves[*d][*v])
-            })
+            .map(|(d, values)| self.rounding.sum(values.iter().map(|v| leaves[*d][*v])))
             .collect()
     }
 
-    /// The value of the circuit for the weights `leaves`, exactly
-    pub(crate) fn evaluate_rational(&self, leaves: &[Vec<Rational>]) -> Rational {
-        let root = match self.root {
-            Some(root) => self.node_values(leaves)[root.0].clone(),
-            None => return rational(0.0),
+    /// The value of the circuit for the weights `leaves`, rounded in its direction; with
+    /// `normalised` as in `gradient_log`
+    pub(crate) fn evaluate_log(&self, leaves: &[Vec<LogValue>], normalised: bool) -> LogValue {
+        let Some(root) = self.root else {
+            return LogValue::ZERO;
         };
-        self.free_sums(leaves)
-            .iter()
-            .fold(root, |acc, sum| acc * sum)
+        let root = self.node_values(leaves, normalised, self.rounding)[root.0];
+        self.rounding
+            .product(std::iter::once(root).chain(self.free_sums(leaves)))
     }
 
     /// The value of the circuit for the weights `leaves`, and its derivative with respect to each
-    /// of them, exactly (see the module documentation).
+    /// of them, rounded to nearest (see the module documentation).
     ///
-    /// With `normalised`, the weights of each distribution sum to 1 and the derivatives that go
-    /// through a sum of all the values of a distribution are left out. That sum is 1 whatever the
-    /// weights that sum to 1, so moving them along such weights does not change it: through a
-    /// softmax $p_v = e^{\theta_v} / \sum_u e^{\theta_u}$, the leaves of the sum contribute
+    /// With `normalised`, the weights of each distribution sum to 1, the sums of all the values
+    /// of a distribution are taken as exactly 1, and the derivatives that go through them are
+    /// left out. Such a sum is 1 whatever the weights that sum to 1, so moving them along such
+    /// weights does not change it: through a softmax $p_v = e^{\theta_v} / \sum_u e^{\theta_u}$,
+    /// the leaves of the sum contribute
     /// $\sum_v \frac{\partial p_v}{\partial \theta_k} = \sum_v p_v (\delta_{vk} - p_k) = p_k -
     /// p_k \sum_v p_v = 0$ to the derivative in $\theta_k$. The learning uses it, and saves the
     /// propagation through these sums.
-    pub(crate) fn gradient_rational(
+    pub(crate) fn gradient_log(
         &self,
-        leaves: &[Vec<Rational>],
+        leaves: &[Vec<LogValue>],
         normalised: bool,
-    ) -> (Rational, Vec<Vec<Rational>>) {
-        let mut gradient = leaves
-            .iter()
-            .map(|d| vec![rational(0.0); d.len()])
-            .collect::<Vec<Vec<Rational>>>();
+    ) -> (LogValue, Vec<Vec<LogValue>>) {
+        let mut gradient = map(leaves, |_| LogValue::ZERO);
         let Some(root) = self.root else {
-            return (rational(0.0), gradient);
+            return (LogValue::ZERO, gradient);
         };
-        // The value is r * S_1 * ... * S_k, with r that of the root and S_i the sum of the
-        // weights of free distribution i: its derivative is that of r times the product of the
-        // S_i for a leaf of the nodes, and r times the product of the other S_j for a value of
-        // free distribution i (prefix and suffix products again).
-        let sums = self.free_sums(leaves);
-        let mut suffix_sums = vec![rational(1.0); sums.len() + 1];
-        for i in (0..sums.len()).rev() {
-            suffix_sums[i] = &suffix_sums[i + 1] * &sums[i];
-        }
-        let free_product = suffix_sums[0].clone();
-        let values = self.node_values(leaves);
-        let mut derivatives = vec![rational(0.0); self.nodes.len()];
-        derivatives[root.0] = rational(1.0);
+        // The values to nearest, whatever the direction of the circuit
+        let values = self.node_values(leaves, normalised, Rounding::Nearest);
+        let mut derivatives = vec![LogValue::ZERO; self.nodes.len()];
+        derivatives[root.0] = LogValue::ONE;
         // The nodes come after their inputs, so going down the indexes visits a node after all
         // its parents: its derivative is complete when it is passed on.
         for id in (0..=root.0).rev() {
-            if derivatives[id] == 0 || (normalised && self.is_full_sum(id)) {
+            let derivative = derivatives[id];
+            if derivative.is_zero() || (normalised && self.is_full_sum(id)) {
                 continue;
             }
             let node = &self.nodes[id];
@@ -418,71 +492,69 @@ impl ArithmeticCircuit {
                 .inputs()
                 .map(|i| self.inputs[i].0)
                 .collect::<Vec<usize>>();
-            // The inputs come before the node: `below` holds them, `above[0]` is the node
-            let (below, above) = derivatives.split_at_mut(id);
-            let derivative = &above[0];
             match node.kind() {
                 NodeKind::Leaf {
                     distribution,
                     value,
-                } => gradient[distribution][value] += derivative,
+                } => gradient[distribution][value] = gradient[distribution][value].add(derivative),
                 NodeKind::Sum => {
                     for input in inputs {
-                        below[input] += derivative;
+                        derivatives[input] = derivatives[input].add(derivative);
                     }
                 }
                 NodeKind::Product => {
-                    let zeros = inputs.iter().filter(|i| values[**i] == 0).count();
-                    if zeros == 0 {
-                        // The product of the other inputs is the value of the node divided by
-                        // that of the input
-                        let factor = derivative * &values[id];
-                        for input in inputs.iter() {
-                            if !(normalised && self.is_full_sum(*input)) {
-                                below[*input] += &factor / &values[*input];
-                            }
-                        }
-                    } else if zeros == 1 {
-                        // Only the input of value 0 has a product of the others that is not 0
-                        let zero = *inputs.iter().find(|i| values[**i] == 0).unwrap();
-                        let others = inputs
-                            .iter()
-                            .filter(|i| **i != zero)
-                            .fold(rational(1.0), |acc, i| acc * &values[*i]);
-                        below[zero] += derivative * others;
+                    // The derivative in input i is that of the node times the product of the
+                    // other inputs, prefix[i] * suffix[i + 1]: no division, and inputs of value
+                    // 0 need no special case (their logarithm is -inf)
+                    let mut suffix = vec![LogValue::ONE; inputs.len() + 1];
+                    for i in (0..inputs.len()).rev() {
+                        suffix[i] = suffix[i + 1].mul(values[inputs[i]]);
                     }
-                    // With two inputs of value 0 or more, every product of the others is 0
+                    let mut prefix = derivative;
+                    for (i, input) in inputs.iter().enumerate() {
+                        if !(normalised && self.is_full_sum(*input)) {
+                            derivatives[*input] =
+                                derivatives[*input].add(prefix.mul(suffix[i + 1]));
+                        }
+                        prefix = prefix.mul(values[*input]);
+                    }
                 }
             }
         }
-        for values in gradient.iter_mut() {
-            for g in values.iter_mut() {
-                *g *= &free_product;
-            }
+        // The value is r S_1 ... S_k, with r that of the root and S_i the sum of the weights of
+        // free distribution i: its derivative is that of r times the product of the S_i for a
+        // leaf of the nodes, and r times the product of the other S_j for a value of free
+        // distribution i (prefix and suffix products again)
+        let sums = self
+            .free
+            .iter()
+            .map(|(d, values)| LogValue::sum(values.iter().map(|v| leaves[*d][*v])))
+            .collect::<Vec<LogValue>>();
+        let mut suffix_sums = vec![LogValue::ONE; sums.len() + 1];
+        for i in (0..sums.len()).rev() {
+            suffix_sums[i] = suffix_sums[i + 1].mul(sums[i]);
         }
-        let mut prefix = rational(1.0);
+        let free_product = suffix_sums[0];
+        for g in gradient.iter_mut().flatten() {
+            *g = g.mul(free_product);
+        }
+        let mut prefix = values[root.0];
         for (i, (d, free_values)) in self.free.iter().enumerate() {
-            let others = &values[root.0] * &prefix * &suffix_sums[i + 1];
+            let others = prefix.mul(suffix_sums[i + 1]);
             for v in free_values {
-                gradient[*d][*v] += &others;
+                gradient[*d][*v] = gradient[*d][*v].add(others);
             }
-            prefix *= &sums[i];
+            prefix = prefix.mul(sums[i]);
         }
-        (&values[root.0] * &free_product, gradient)
+        (values[root.0].mul(free_product), gradient)
     }
 }
 
-fn to_rationals(weights: &[Vec<f64>]) -> Vec<Vec<Rational>> {
-    weights
-        .iter()
-        .map(|d| d.iter().map(|w| rational(*w)).collect())
-        .collect()
-}
-
-fn to_floats(values: &[Vec<Rational>]) -> Vec<Vec<f64>> {
+/// `values` with `f` applied to each entry
+fn map<A: Copy, B>(values: &[Vec<A>], f: impl Fn(A) -> B) -> Vec<Vec<B>> {
     values
         .iter()
-        .map(|d| d.iter().map(rational_to_f64).collect())
+        .map(|d| d.iter().map(|v| f(*v)).collect())
         .collect()
 }
 
@@ -495,7 +567,6 @@ mod tests {
         Leaf {
             distribution,
             value,
-            weight: rational(1.0),
         }
     }
 
@@ -541,7 +612,6 @@ mod tests {
             Leaf {
                 distribution: 0,
                 value: 0,
-                weight: rational(0.3),
             },
             l
         );
@@ -586,10 +656,11 @@ mod tests {
         let root = circuit.add_node(root);
         circuit.set_root(root);
         assert!(close(0.25, circuit.value()));
-        let values = circuit.node_values(&to_rationals(&[vec![0.25]]));
+        let leaves = map(&[vec![0.25]], LogValue::from_linear);
+        let values = circuit.node_values(&leaves, false, Rounding::Nearest);
         assert_eq!(
-            (rational(1.0), rational(0.0)),
-            (values[product.0].clone(), values[sum.0].clone())
+            (LogValue::ONE, LogValue::ZERO),
+            (values[product.0], values[sum.0])
         );
     }
 
@@ -660,19 +731,59 @@ mod tests {
         // softmax parameter of a distribution, sum_v df/dp_v p_v (delta_vk - p_k), is the same
         // with or without the derivatives through the full sums.
         let circuit = small_circuit();
-        let weights = to_rationals(&[vec![0.25, 0.75], vec![0.5, 0.5]]);
-        let (value, all) = circuit.gradient_rational(&weights, false);
-        let (same, skipped) = circuit.gradient_rational(&weights, true);
-        assert_eq!(value, same);
+        let weights = [vec![0.25, 0.75], vec![0.5, 0.5]];
+        let leaves = map(&weights, LogValue::from_linear);
+        let (value, all) = circuit.gradient_log(&leaves, false);
+        let (same, skipped) = circuit.gradient_log(&leaves, true);
+        assert!(close(value.to_linear(), same.to_linear()));
         for d in 0..2 {
             for k in 0..2 {
-                let through_softmax = |g: &[Vec<Rational>]| {
-                    (0..2).fold(rational(0.0), |acc, v| {
-                        let delta = if v == k { rational(1.0) } else { rational(0.0) };
-                        acc + &g[d][v] * &weights[d][v] * (delta - &weights[d][k])
+                let through_softmax = |g: &[Vec<LogValue>]| {
+                    (0..2).fold(0.0, |acc, v| {
+                        let delta = if v == k { 1.0 } else { 0.0 };
+                        acc + g[d][v].to_linear() * weights[d][v] * (delta - weights[d][k])
                     })
                 };
-                assert_eq!(through_softmax(&all), through_softmax(&skipped));
+                assert!(close(through_softmax(&all), through_softmax(&skipped)));
+            }
+        }
+    }
+
+    #[test]
+    fn a_circuit_rounded_down_or_up_brackets_the_value() {
+        // f = 0.7 for the compiled weights (see `the_value_follows_the_weights`)
+        let mut circuit = small_circuit();
+        let nearest = circuit.log_value();
+        circuit.set_rounding(Rounding::Down);
+        let (down, down_linear) = (circuit.log_value(), circuit.value());
+        circuit.set_rounding(Rounding::Up);
+        let (up, up_linear) = (circuit.log_value(), circuit.value());
+        assert!(down < nearest && nearest < up && up - down < 1e-14);
+        assert!(down_linear <= 0.7 && 0.7 <= up_linear);
+    }
+
+    #[test]
+    fn values_below_the_smallest_f64_keep_their_logarithm() {
+        // With every weight multiplied by 1e-200, f = (a0 + a1) b0 + a0 (b0 + b1) is multiplied by
+        // 1e-400: its value underflows to 0, not its logarithm, nor the marginals, which do not
+        // change (the models keep their shares)
+        let circuit = small_circuit();
+        let small = [vec![0.3e-200, 0.7e-200], vec![0.4e-200, 0.6e-200]];
+        assert_eq!(0.0, circuit.evaluate(&small).unwrap());
+        let log = circuit.log_evaluate(&small).unwrap();
+        assert!(
+            (log - (0.7f64.ln() - 400.0 * 10f64.ln())).abs() < 1e-9,
+            "{log}"
+        );
+        let (log_value, log_gradient) = circuit.log_gradient(&small).unwrap();
+        assert!((log_value - log).abs() < 1e-12);
+        // df/da1 = b0 = 0.4e-200
+        assert!((log_gradient[0][1] - 0.4e-200f64.ln()).abs() < 1e-12);
+        let tiny = circuit.marginals(&small).unwrap();
+        let normal = circuit.marginals(circuit.weights()).unwrap();
+        for d in 0..2 {
+            for v in 0..2 {
+                assert!(close(normal[d][v], tiny[d][v]), "{d} {v}");
             }
         }
     }

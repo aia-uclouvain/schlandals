@@ -28,11 +28,14 @@
 //! the parents of $c$ (chain rule):
 //!
 //! - if $n$ is a sum, $\partial n / \partial c = 1$;
-//! - if $n = \prod_j c_j$ is a product, $\partial n / \partial c_i = \prod_{j \ne i} c_j$. When
-//!   no input is 0, it is $n / c_i$. When one input $c_z$ is 0, it is 0 for every other input,
-//!   and $\prod_{j \ne z} c_j$ for $c_z$; with two inputs or more of value 0, it is 0 for all.
+//! - if $n = \prod_{j=1}^k c_j$ is a product, $\partial n / \partial c_i = \prod_{j \ne i} c_j$,
+//!   computed as the prefix product $\prod_{j < i} c_j$ times the suffix product
+//!   $\prod_{j > i} c_j$: $2k$ products for the $k$ inputs, no division, and inputs of value 0
+//!   need no special case.
 //!
-//! The leaf of value $v$ of distribution $d$ then holds $\partial f / \partial w_{dv}$.
+//! The leaf of value $v$ of distribution $d$ then holds $\partial f / \partial w_{dv}$. Every
+//! derivative is a sum of products of non-negative weights, so it is at least 0 and has a
+//! logarithm: the whole pass runs in log space, as the values.
 //!
 //! # Marginals
 //!
@@ -46,15 +49,29 @@
 //! 2. the terms of $f$ that contain $w_{dv}$ are the models that choose $v$ for $d$, and they weigh
 //!    $w_{dv} A$ together;
 //! 3. dividing by the weight $f$ of all the models,
-//!    $$P(d = v \mid \text{models}) = \frac{w_{dv}}{f} \frac{\partial f}{\partial w_{dv}}.$$
+//!    $$P(d = v \mid \text{models}) = \frac{w_{dv}}{f} \frac{\partial f}{\partial w_{dv}},$$
+//!    computed as $\exp(\ln w_{dv} + \ln \partial f / \partial w_{dv} - \ln f)$: a number between
+//!    0 and 1, even when $f$ is below the smallest `f64`.
+//!
+//! # Rounding
+//!
+//! The circuit computes in log space, as the search does (see
+//! [Rounding](crate::search#rounding)): each node holds the natural logarithm of its value, so the
+//! long products of small weights do not underflow, and [`ArithmeticCircuit::log_value`],
+//! [`ArithmeticCircuit::log_evaluate`] and [`ArithmeticCircuit::log_gradient`] give the
+//! logarithms when the values are below the smallest `f64`. The value of an exact circuit is
+//! rounded to nearest. The circuit of a lower bound rounds every operation down, and that of an
+//! upper bound every operation up (see [`crate::compilation::Compilation::Bounds`]), so that they
+//! stay bounds despite the rounding. The gradient and the marginals are rounded to nearest: they
+//! are not bounds.
 //!
 //! # Design notes
 //!
 //! - **The weights are an argument, and evaluation does not change the circuit**: each call works
 //!   in its own buffer, so one circuit can be evaluated for several weights at once, from several
 //!   threads.
-//! - **The arithmetic is exact** (rationals) and the interface is in `f64`, so that the
-//!   representation can change (floating point, log space) without changing the interface.
+//! - **Linear `f64` by default, with `log_*` variants**: the weights are given as they are, and
+//!   the logarithms are there for the queries whose counts underflow.
 
 pub(crate) mod circuit;
 mod node;

@@ -182,8 +182,6 @@ impl LogValue {
     }
 
     /// The product of `values`, rounded to nearest; 1 if there is none
-    // The circuits use it, in the next step of the move to log space
-    #[allow(dead_code)]
     pub(crate) fn product(values: impl IntoIterator<Item = Self>) -> Self {
         values.into_iter().fold(Self::ONE, Self::mul)
     }
@@ -199,8 +197,6 @@ impl LogValue {
     }
 
     /// The sum with `other`, rounded to nearest
-    // The circuits use it, in the next step of the move to log space
-    #[allow(dead_code)]
     pub(crate) fn add(self, other: Self) -> Self {
         Self::sum([self, other])
     }
@@ -216,8 +212,6 @@ impl LogValue {
     }
 
     /// The sum of `values`, rounded to nearest; 0 if there is none
-    // The circuits use it, in the next step of the move to log space
-    #[allow(dead_code)]
     pub(crate) fn sum(values: impl IntoIterator<Item = Self>) -> Self {
         log_sum_exp(values).0
     }

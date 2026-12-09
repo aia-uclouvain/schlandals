@@ -140,6 +140,7 @@
 //! # Ok::<(), schlandals::Error>(())
 //! ```
 
+use crate::ac::circuit::Rounding;
 use crate::caching::CachingScheme;
 use crate::components::ComponentExtractor;
 use crate::diagnostics::{self, data_log};
@@ -230,15 +231,18 @@ impl CompilationConfig {
 /// The circuits of a compiled problem.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
+// `Bounds` holds two circuits and `Exact` one; a compilation is built once and moved rarely, so
+// boxing them would only make the matches heavier
+#[allow(clippy::large_enum_variant)]
 pub enum Compilation {
     /// The circuit of all the models of the problem
     Exact(ArithmeticCircuit),
     /// Circuits that bound the weighted count of the models from below and from above, for any
     /// non-negative weights (see the [module documentation](self))
     Bounds {
-        /// The circuit of some of the models
+        /// The circuit of some of the models, whose evaluation rounds down
         lower: ArithmeticCircuit,
-        /// The circuit of the models and of some non-models
+        /// The circuit of the models and of some non-models, whose evaluation rounds up
         upper: ArithmeticCircuit,
     },
 }
@@ -310,6 +314,9 @@ pub fn compile(problem: &Arc<Problem>, config: &CompilationConfig) -> Result<Com
         None => Compilation::Exact(lower),
         Some(mut upper) => {
             upper.set_weights(problem.weights());
+            // Each circuit stays a bound despite the rounding of its evaluation
+            lower.set_rounding(Rounding::Down);
+            upper.set_rounding(Rounding::Up);
             Compilation::Bounds { lower, upper }
         }
     })
@@ -521,7 +528,9 @@ mod tests {
         let Compilation::Bounds { lower, upper } = compile(&problem, &config).unwrap() else {
             panic!("an exact compilation");
         };
-        assert_eq!((0.0, 1.0), (lower.value(), upper.value()));
+        // (the upper circuit rounds up: at least 1, by a few ulps)
+        assert_eq!(0.0, lower.value());
+        assert!(1.0 <= upper.value() && upper.value() < 1.0 + 1e-12);
         let doubled = upper.evaluate(&[vec![1.2, 0.8], vec![2.1, 0.9]]).unwrap();
         assert!(close(6.0, doubled), "{doubled}");
     }

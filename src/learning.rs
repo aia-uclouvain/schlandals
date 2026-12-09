@@ -128,11 +128,13 @@
 //! # Ok::<(), schlandals::Error>(())
 //! ```
 
+use crate::ac::ArithmeticCircuit;
 use crate::common::{rational, rational_to_f64};
 use crate::compilation::{Compilation, CompilationConfig, compile};
 use crate::diagnostics::data_log;
 use crate::error::{Error, Result};
 use crate::modelling::problem::Problem;
+use crate::numeric::LogValue;
 use crate::parallel::worker_pool;
 use malachite::base::num::arithmetic::traits::{Abs, Pow};
 use malachite::rational::Rational;
@@ -591,7 +593,7 @@ impl Learner {
                     };
                     circuits
                         .into_iter()
-                        .map(|circuit| circuit.gradient_rational(&probabilities, true))
+                        .map(|circuit| gradient_rational(circuit, &probabilities, true))
                         .collect()
                 })
                 .collect()
@@ -650,6 +652,29 @@ impl Learner {
             }
         }
     }
+}
+
+/// The value of `circuit` and its derivatives for the rational `weights`, through the log-space
+/// evaluation of the circuit (the learning itself moves to log space in the next step)
+fn gradient_rational(
+    circuit: &ArithmeticCircuit,
+    weights: &[Vec<Rational>],
+    normalised: bool,
+) -> (Rational, Vec<Vec<Rational>>) {
+    let leaves = weights
+        .iter()
+        .map(|d| {
+            d.iter()
+                .map(|w| LogValue::from_linear(rational_to_f64(w)))
+                .collect()
+        })
+        .collect::<Vec<Vec<LogValue>>>();
+    let (value, gradient) = circuit.gradient_log(&leaves, normalised);
+    let gradient = gradient
+        .iter()
+        .map(|d| d.iter().map(|g| rational(g.to_linear())).collect())
+        .collect();
+    (rational(value.to_linear()), gradient)
 }
 
 /// The circuits of each query, compiled on the worker pool
@@ -813,8 +838,8 @@ mod tests {
         let forward = learner.forward(Loss::MSE);
         for (q, compilation) in learner.circuits.iter().enumerate() {
             let (lower, upper) = (
-                rational_to_f64(&compilation.lower().evaluate_rational(&weights)),
-                rational_to_f64(&compilation.upper().evaluate_rational(&weights)),
+                rational_to_f64(&gradient_rational(compilation.lower(), &weights, false).0),
+                rational_to_f64(&gradient_rational(compilation.upper(), &weights, false).0),
             );
             assert!(lower <= exact[q] + 1e-9 && exact[q] <= upper + 1e-9);
             let prediction = rational_to_f64(&forward.predictions[q]);
@@ -873,9 +898,9 @@ mod tests {
             }
             let p = bounds.rational_probabilities();
             for (q, compilation) in bounds.circuits.iter().enumerate() {
-                let (_, lb) = compilation.lower().gradient_rational(&p, false);
-                let (_, ub) = compilation.upper().gradient_rational(&p, false);
-                let (_, df) = exact.circuits[q].lower().gradient_rational(&p, false);
+                let (_, lb) = gradient_rational(compilation.lower(), &p, false);
+                let (_, ub) = gradient_rational(compilation.upper(), &p, false);
+                let (_, df) = gradient_rational(exact.circuits[q].lower(), &p, false);
                 for d in 0..2 {
                     for k in 0..2 {
                         let theta = |derivative: &[Vec<Rational>]| {
