@@ -22,7 +22,7 @@
 use crate::modelling::index::{ClauseIndex, DistributionIndex, VariableIndex};
 use crate::modelling::literal::Literal;
 use crate::modelling::problem::Problem;
-use crate::numeric::LogValue;
+use crate::semiring::LogProbability;
 use crate::sparse_set::SparseSet;
 use search_trail::{
     BoolManager, F64Manager, OptionBoolManager, ReversibleBool, ReversibleF64,
@@ -129,10 +129,12 @@ impl SearchState {
             .map(|d| DistributionState {
                 size: trail.manage_usize(problem[d].domain_size),
                 clauses: sparse_set_of(problem[d].clauses(), &mut trail),
-                remaining_down: trail
-                    .manage_f64(LogValue::linear_sum_down(weights_of(problem, d, |_| true)).ln()),
-                remaining_up: trail
-                    .manage_f64(LogValue::linear_sum_up(weights_of(problem, d, |_| true)).ln()),
+                remaining_down: trail.manage_f64(
+                    LogProbability::linear_sum_down(weights_of(problem, d, |_| true)).ln(),
+                ),
+                remaining_up: trail.manage_f64(
+                    LogProbability::linear_sum_up(weights_of(problem, d, |_| true)).ln(),
+                ),
             })
             .collect();
         let mut state = Self {
@@ -380,16 +382,16 @@ impl SearchState {
     }
 
     /// The sum of the weights of the variables of the distribution not set to false, rounded down
-    pub(crate) fn remaining_down(&self, distribution: DistributionIndex) -> LogValue {
-        LogValue::from_ln(
+    pub(crate) fn remaining_down(&self, distribution: DistributionIndex) -> LogProbability {
+        LogProbability::from_ln(
             self.trail
                 .get_f64(self.distributions[distribution.0].remaining_down),
         )
     }
 
     /// The sum of the weights of the variables of the distribution not set to false, rounded up
-    pub(crate) fn remaining_up(&self, distribution: DistributionIndex) -> LogValue {
-        LogValue::from_ln(
+    pub(crate) fn remaining_up(&self, distribution: DistributionIndex) -> LogProbability {
+        LogProbability::from_ln(
             self.trail
                 .get_f64(self.distributions[distribution.0].remaining_up),
         )
@@ -398,8 +400,9 @@ impl SearchState {
     /// Accounts for a value of `distribution` just set to false
     fn remove_value(&mut self, problem: &Problem, distribution: DistributionIndex) {
         let not_false = |v: VariableIndex| self.value(v) != Some(false);
-        let down = LogValue::linear_sum_down(weights_of(problem, distribution, not_false)).ln();
-        let up = LogValue::linear_sum_up(weights_of(problem, distribution, not_false)).ln();
+        let down =
+            LogProbability::linear_sum_down(weights_of(problem, distribution, not_false)).ln();
+        let up = LogProbability::linear_sum_up(weights_of(problem, distribution, not_false)).ln();
         let state = &self.distributions[distribution.0];
         let (remaining_down, remaining_up, size) =
             (state.remaining_down, state.remaining_up, state.size);

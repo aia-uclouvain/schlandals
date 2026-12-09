@@ -134,9 +134,9 @@ use crate::components::ComponentExtractor;
 use crate::diagnostics;
 use crate::error::{Error, Result};
 use crate::modelling::problem::Problem;
-use crate::numeric::LogValue;
 use crate::propagator::Propagator;
 use crate::search_state::SearchState;
+use crate::semiring::LogProbability;
 use crate::solver::{GenericSolver, SolverParameters, generic_solver};
 use std::sync::Arc;
 
@@ -222,13 +222,13 @@ impl SearchConfig {
 /// Bounds on the probability of a problem, found by [`solve`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Solution {
-    lower_bound: LogValue,
-    upper_bound: LogValue,
+    lower_bound: LogProbability,
+    upper_bound: LogProbability,
 }
 
 impl Solution {
     /// The solution with these bounds
-    pub(crate) fn new(lower_bound: LogValue, upper_bound: LogValue) -> Self {
+    pub(crate) fn new(lower_bound: LogProbability, upper_bound: LogProbability) -> Self {
         Self {
             lower_bound,
             upper_bound,
@@ -338,19 +338,22 @@ mod tests {
 
     #[test]
     fn the_estimate_is_the_geometric_mean_of_the_bounds() {
-        let w = LogValue::from_linear;
+        let w = LogProbability::from_linear;
         let s = Solution::new(w(0.25), w(1.0));
         assert!((s.estimate() - 0.5).abs() < 1e-12);
         assert!((s.epsilon() - 1.0).abs() < 1e-12);
         assert!((s.log_estimate() - 0.5f64.ln()).abs() < 1e-12);
-        let zero = Solution::new(LogValue::ZERO, w(0.5));
+        let zero = Solution::new(LogProbability::ZERO, w(0.5));
         assert_eq!(f64::INFINITY, zero.epsilon());
         assert_eq!(
             (0.0, f64::NEG_INFINITY),
             (zero.estimate(), zero.log_estimate())
         );
         // Far below the smallest f64, the bounds are 0 and the logarithms are kept
-        let tiny = Solution::new(LogValue::from_ln(-2000.0), LogValue::from_ln(-1999.0));
+        let tiny = Solution::new(
+            LogProbability::from_ln(-2000.0),
+            LogProbability::from_ln(-1999.0),
+        );
         assert_eq!(0.0, tiny.lower_bound());
         assert_eq!(
             (-2000.0, -1999.0),

@@ -114,8 +114,8 @@ use crate::ac::ArithmeticCircuit;
 use crate::compilation::{Compilation, CompilationConfig, compile};
 use crate::error::{Error, Result};
 use crate::modelling::problem::Problem;
-use crate::numeric::LogValue;
 use crate::parallel::worker_pool;
+use crate::semiring::LogProbability;
 use rayon::prelude::*;
 use std::sync::Arc;
 
@@ -204,8 +204,8 @@ impl Queries {
                 .map(|(compilation, weights)| {
                     let leaves = weights
                         .iter()
-                        .map(|d| d.iter().map(|w| LogValue::from_ln(*w)).collect())
-                        .collect::<Vec<Vec<LogValue>>>();
+                        .map(|d| d.iter().map(|w| LogProbability::from_ln(*w)).collect())
+                        .collect::<Vec<Vec<LogProbability>>>();
                     match compilation {
                         Compilation::Bounds { lower, upper } => Evaluation {
                             lower: output(lower, &leaves),
@@ -250,7 +250,7 @@ fn check(query: usize, circuit: &ArithmeticCircuit, log_weights: &[Vec<f64>]) ->
 
 /// The log-count of `circuit` for the weights `leaves`, rounded in its direction, and its shares
 /// (see the module documentation)
-fn output(circuit: &ArithmeticCircuit, leaves: &[Vec<LogValue>]) -> CircuitOutput {
+fn output(circuit: &ArithmeticCircuit, leaves: &[Vec<LogProbability>]) -> CircuitOutput {
     let value = circuit.evaluate_log(leaves, false);
     let (nearest, derivatives) = circuit.gradient_log(leaves, false);
     let shares = derivatives

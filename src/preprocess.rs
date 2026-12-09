@@ -1,9 +1,9 @@
 use crate::components::{ComponentExtractor, ComponentIndex};
 use crate::modelling::index::{ClauseIndex, DistributionIndex, VariableIndex};
 use crate::modelling::problem::*;
-use crate::numeric::LogValue;
 use crate::propagator::Propagator;
 use crate::search_state::SearchState;
+use crate::semiring::LogProbability;
 use rustc_hash::FxHashMap;
 
 pub(crate) struct Preprocessor<'b> {
@@ -36,7 +36,7 @@ impl<'b> Preprocessor<'b> {
     /// problem has no model, and otherwise the mass of the propagation, rounded down and up: the
     /// weights of the values set to true and the remaining masses of the distributions left in
     /// no clause.
-    pub(crate) fn preprocess(&mut self) -> Option<(LogValue, LogValue)> {
+    pub(crate) fn preprocess(&mut self) -> Option<(LogProbability, LogProbability)> {
         for variable in self.problem.variables_iter() {
             if self.problem[variable].is_probabilitic()
                 && self.problem[variable].weight().unwrap() == 0.0

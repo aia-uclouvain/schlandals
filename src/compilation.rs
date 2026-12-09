@@ -140,7 +140,6 @@
 //! # Ok::<(), schlandals::Error>(())
 //! ```
 
-use crate::ac::circuit::Rounding;
 use crate::caching::CachingScheme;
 use crate::components::ComponentExtractor;
 use crate::diagnostics::{self, data_log};
@@ -149,6 +148,7 @@ use crate::modelling::problem::Problem;
 use crate::propagator::Propagator;
 use crate::search::check_epsilon;
 use crate::search_state::SearchState;
+use crate::semiring::Rounding;
 use crate::solver::{GenericSolver, SolverParameters, generic_solver};
 use std::sync::Arc;
 

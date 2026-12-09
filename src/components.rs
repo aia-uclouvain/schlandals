@@ -15,8 +15,8 @@
 use crate::caching::*;
 use crate::modelling::index::{ClauseIndex, DistributionIndex, VariableIndex};
 use crate::modelling::problem::Problem;
-use crate::numeric::LogValue;
 use crate::search_state::SearchState;
+use crate::semiring::LogProbability;
 use search_trail::{ReversibleUsize, UsizeManager};
 
 /// Abstraction used as a typesafe way of retrieving a `Component`
@@ -79,13 +79,13 @@ pub(crate) struct Component {
     number_distribution: usize,
     /// The mass of the sub-problem represented by the component, rounded up: the product of the
     /// remaining masses of its distributions, an upper bound on its count
-    max_probability: LogValue,
+    max_probability: LogProbability,
     /// Representation of the component for hash
     key: CacheKey,
 }
 
 impl Component {
-    pub(crate) fn max_probability(&self) -> LogValue {
+    pub(crate) fn max_probability(&self) -> LogProbability {
         self.max_probability
     }
 
@@ -112,7 +112,7 @@ impl ComponentExtractor {
             variables_cache: vec![],
             removed_cache: vec![],
         };
-        extractor.reset_layout(g, LogValue::ONE);
+        extractor.reset_layout(g, LogProbability::ONE);
         extractor
     }
 
@@ -122,7 +122,7 @@ impl ComponentExtractor {
         &mut self,
         g: &Problem,
         state: &mut SearchState,
-        max_probability: LogValue,
+        max_probability: LogProbability,
     ) {
         self.base = state.trail_mut().manage_usize(0);
         self.limit = state.trail_mut().manage_usize(1);
@@ -136,7 +136,7 @@ impl ComponentExtractor {
     }
 
     /// A single root component holding every clause and distribution of `g`
-    fn reset_layout(&mut self, g: &Problem, max_probability: LogValue) {
+    fn reset_layout(&mut self, g: &Problem, max_probability: LogProbability) {
         self.clauses = (0..g.number_clauses()).map(ClauseIndex).collect();
         self.clause_positions = (0..g.number_clauses()).collect();
         self.distributions = (0..g.number_distributions())
@@ -196,7 +196,7 @@ impl ComponentExtractor {
         comp_distribution_start: usize,
         comp_number_distribution: &mut usize,
         hash: &mut u64,
-        max_probability: &mut LogValue,
+        max_probability: &mut LogProbability,
         state: &SearchState,
     ) {
         while let Some(clause) = self.exploration_stack.pop() {
@@ -307,7 +307,7 @@ impl ComponentExtractor {
                 let mut size = 0;
                 let mut hash: u64 = 0;
                 let mut number_distribution = 0;
-                let mut max_probability = LogValue::ONE;
+                let mut max_probability = LogProbability::ONE;
                 self.exploration_stack.push(clause);
                 self.clauses_cache.clear();
                 self.variables_cache.clear();

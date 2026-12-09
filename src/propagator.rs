@@ -34,8 +34,8 @@ use search_trail::{ReversibleUsize, UsizeManager};
 use crate::components::{ComponentExtractor, ComponentIndex};
 use crate::modelling::index::{ClauseIndex, DistributionIndex, VariableIndex};
 use crate::modelling::problem::Problem;
-use crate::numeric::LogValue;
 use crate::search_state::SearchState;
+use crate::semiring::LogProbability;
 
 use super::modelling::literal::Literal;
 
@@ -54,7 +54,7 @@ pub(crate) struct Propagator {
     unconstrained_distributions: Vec<DistributionIndex>,
     /// The mass of the last propagation (the weights of the values it set to true and the
     /// remaining masses of the distributions it left in no clause), rounded down and up
-    propagation_prob: (LogValue, LogValue),
+    propagation_prob: (LogProbability, LogProbability),
 }
 
 impl Propagator {
@@ -66,7 +66,7 @@ impl Propagator {
             assignments: vec![],
             base_assignments: state.trail_mut().manage_usize(0),
             unconstrained_distributions: vec![],
-            propagation_prob: (LogValue::ZERO, LogValue::ZERO),
+            propagation_prob: (LogProbability::ZERO, LogProbability::ZERO),
         }
     }
 
@@ -108,7 +108,7 @@ impl Propagator {
     }
 
     /// The mass of the last propagation, rounded down and up
-    pub(crate) fn get_propagation_prob(&self) -> (LogValue, LogValue) {
+    pub(crate) fn get_propagation_prob(&self) -> (LogProbability, LogProbability) {
         self.propagation_prob
     }
 
@@ -212,7 +212,7 @@ impl Propagator {
             .trail_mut()
             .set_usize(self.base_assignments, self.assignments.len());
         self.unconstrained_distributions.clear();
-        self.propagation_prob = (LogValue::ONE, LogValue::ONE);
+        self.propagation_prob = (LogProbability::ONE, LogProbability::ONE);
         while let Some((variable, value)) = self.propagation_stack.pop() {
             if let Some(v) = state.value(variable) {
                 if v == value {
@@ -261,8 +261,8 @@ impl Propagator {
                     let weight = g[variable].weight().unwrap();
                     let (down, up) = self.propagation_prob;
                     self.propagation_prob = (
-                        down.mul_down(LogValue::from_linear_down(weight)),
-                        up.mul_up(LogValue::from_linear_up(weight)),
+                        down.mul_down(LogProbability::from_linear_down(weight)),
+                        up.mul_up(LogProbability::from_linear_up(weight)),
                     );
                     for v in g[distribution]
                         .iter_variables()

@@ -5,7 +5,7 @@ use super::node::{Node, NodeKind};
 use crate::error::{Error, Result};
 use crate::modelling::index::VariableIndex;
 use crate::modelling::problem::Problem;
-use crate::numeric::LogValue;
+use crate::semiring::{LogProbability, Rounding};
 use rustc_hash::FxHashMap;
 use std::fmt::Write;
 
@@ -198,42 +198,42 @@ impl ArithmeticCircuit {
 
 // --- EVALUATION ---
 
-/// How a circuit rounds its value: to nearest for an exact circuit, down for the circuit of a
-/// lower bound and up for that of an upper bound, so that they stay bounds despite the rounding
-/// (see the module documentation)
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Rounding {
-    Nearest,
-    Down,
-    Up,
+/// The operations of a circuit on its values, rounded as the circuit asks (see the module
+/// documentation): to nearest for an exact circuit, down for the circuit of a lower bound and up
+/// for that of an upper bound
+trait Rounded {
+    fn leaf(self, weight: f64) -> LogProbability;
+    fn sum(self, values: impl IntoIterator<Item = LogProbability>) -> LogProbability;
+    fn product(self, values: impl IntoIterator<Item = LogProbability>) -> LogProbability;
+    fn to_linear(self, value: LogProbability) -> f64;
 }
 
-impl Rounding {
-    fn leaf(self, weight: f64) -> LogValue {
+impl Rounded for Rounding {
+    fn leaf(self, weight: f64) -> LogProbability {
         match self {
-            Rounding::Nearest => LogValue::from_linear(weight),
-            Rounding::Down => LogValue::from_linear_down(weight),
-            Rounding::Up => LogValue::from_linear_up(weight),
+            Rounding::Nearest => LogProbability::from_linear(weight),
+            Rounding::Down => LogProbability::from_linear_down(weight),
+            Rounding::Up => LogProbability::from_linear_up(weight),
         }
     }
 
-    fn sum(self, values: impl IntoIterator<Item = LogValue>) -> LogValue {
+    fn sum(self, values: impl IntoIterator<Item = LogProbability>) -> LogProbability {
         match self {
-            Rounding::Nearest => LogValue::sum(values),
-            Rounding::Down => LogValue::sum_down(values),
-            Rounding::Up => LogValue::sum_up(values),
+            Rounding::Nearest => LogProbability::sum(values),
+            Rounding::Down => LogProbability::sum_down(values),
+            Rounding::Up => LogProbability::sum_up(values),
         }
     }
 
-    fn product(self, values: impl IntoIterator<Item = LogValue>) -> LogValue {
+    fn product(self, values: impl IntoIterator<Item = LogProbability>) -> LogProbability {
         match self {
-            Rounding::Nearest => LogValue::product(values),
-            Rounding::Down => LogValue::product_down(values),
-            Rounding::Up => LogValue::product_up(values),
+            Rounding::Nearest => LogProbability::product(values),
+            Rounding::Down => LogProbability::product_down(values),
+            Rounding::Up => LogProbability::product_up(values),
         }
     }
 
-    fn to_linear(self, value: LogValue) -> f64 {
+    fn to_linear(self, value: LogProbability) -> f64 {
         match self {
             Rounding::Nearest => value.to_linear(),
             Rounding::Down => value.to_linear_down(),
@@ -312,9 +312,9 @@ impl ArithmeticCircuit {
     /// As [`evaluate`](Self::evaluate).
     pub fn log_gradient(&self, weights: &[Vec<f64>]) -> Result<(f64, Vec<Vec<f64>>)> {
         self.check(weights)?;
-        let leaves = map(weights, LogValue::from_linear);
+        let leaves = map(weights, LogProbability::from_linear);
         let (value, gradient) = self.gradient_log(&leaves, false);
-        Ok((value.ln(), map(&gradient, LogValue::ln)))
+        Ok((value.ln(), map(&gradient, LogProbability::ln)))
     }
 
     /// The probability of each value given that the formula holds, for `weights`: the weight of
@@ -328,7 +328,7 @@ impl ArithmeticCircuit {
     /// of positive weight for `weights`.
     pub fn marginals(&self, weights: &[Vec<f64>]) -> Result<Vec<Vec<f64>>> {
         self.check(weights)?;
-        let leaves = map(weights, LogValue::from_linear);
+        let leaves = map(weights, LogProbability::from_linear);
         let (value, gradient) = self.gradient_log(&leaves, false);
         if value.is_zero() {
             return Err(Error::invalid_argument(
@@ -402,7 +402,7 @@ impl ArithmeticCircuit {
     }
 
     /// The leaves for the linear `weights`, rounded in the direction of the circuit
-    fn leaves_of(&self, weights: &[Vec<f64>]) -> Vec<Vec<LogValue>> {
+    fn leaves_of(&self, weights: &[Vec<f64>]) -> Vec<Vec<LogProbability>> {
         map(weights, |w| self.rounding.leaf(w))
     }
 
@@ -411,11 +411,11 @@ impl ArithmeticCircuit {
     /// distribution are exactly 1.
     fn node_values(
         &self,
-        leaves: &[Vec<LogValue>],
+        leaves: &[Vec<LogProbability>],
         normalised: bool,
         rounding: Rounding,
-    ) -> Vec<LogValue> {
-        let mut values: Vec<LogValue> = Vec::with_capacity(self.nodes.len());
+    ) -> Vec<LogProbability> {
+        let mut values: Vec<LogProbability> = Vec::with_capacity(self.nodes.len());
         for (id, node) in self.nodes.iter().enumerate() {
             let inputs = || node.inputs().map(|i| values[self.inputs[i].0]);
             let value = match node.kind() {
@@ -423,7 +423,7 @@ impl ArithmeticCircuit {
                     distribution,
                     value,
                 } => leaves[distribution][value],
-                NodeKind::Sum if normalised && self.is_full_sum(id) => LogValue::ONE,
+                NodeKind::Sum if normalised && self.is_full_sum(id) => LogProbability::ONE,
                 NodeKind::Sum => rounding.sum(inputs()),
                 NodeKind::Product => rounding.product(inputs()),
             };
@@ -438,7 +438,7 @@ impl ArithmeticCircuit {
     }
 
     /// The sum of the weights of each free distribution
-    fn free_sums(&self, leaves: &[Vec<LogValue>]) -> Vec<LogValue> {
+    fn free_sums(&self, leaves: &[Vec<LogProbability>]) -> Vec<LogProbability> {
         self.free
             .iter()
             .map(|(d, values)| self.rounding.sum(values.iter().map(|v| leaves[*d][*v])))
@@ -447,9 +447,13 @@ impl ArithmeticCircuit {
 
     /// The value of the circuit for the weights `leaves`, rounded in its direction; with
     /// `normalised` as in `gradient_log`
-    pub(crate) fn evaluate_log(&self, leaves: &[Vec<LogValue>], normalised: bool) -> LogValue {
+    pub(crate) fn evaluate_log(
+        &self,
+        leaves: &[Vec<LogProbability>],
+        normalised: bool,
+    ) -> LogProbability {
         let Some(root) = self.root else {
-            return LogValue::ZERO;
+            return LogProbability::ZERO;
         };
         let root = self.node_values(leaves, normalised, self.rounding)[root.0];
         self.rounding
@@ -469,17 +473,17 @@ impl ArithmeticCircuit {
     /// propagation through these sums.
     pub(crate) fn gradient_log(
         &self,
-        leaves: &[Vec<LogValue>],
+        leaves: &[Vec<LogProbability>],
         normalised: bool,
-    ) -> (LogValue, Vec<Vec<LogValue>>) {
-        let mut gradient = map(leaves, |_| LogValue::ZERO);
+    ) -> (LogProbability, Vec<Vec<LogProbability>>) {
+        let mut gradient = map(leaves, |_| LogProbability::ZERO);
         let Some(root) = self.root else {
-            return (LogValue::ZERO, gradient);
+            return (LogProbability::ZERO, gradient);
         };
         // The values to nearest, whatever the direction of the circuit
         let values = self.node_values(leaves, normalised, Rounding::Nearest);
-        let mut derivatives = vec![LogValue::ZERO; self.nodes.len()];
-        derivatives[root.0] = LogValue::ONE;
+        let mut derivatives = vec![LogProbability::ZERO; self.nodes.len()];
+        derivatives[root.0] = LogProbability::ONE;
         // The nodes come after their inputs, so going down the indexes visits a node after all
         // its parents: its derivative is complete when it is passed on.
         for id in (0..=root.0).rev() {
@@ -506,7 +510,7 @@ impl ArithmeticCircuit {
                     // The derivative in input i is that of the node times the product of the
                     // other inputs, prefix[i] * suffix[i + 1]: no division, and inputs of value
                     // 0 need no special case (their logarithm is -inf)
-                    let mut suffix = vec![LogValue::ONE; inputs.len() + 1];
+                    let mut suffix = vec![LogProbability::ONE; inputs.len() + 1];
                     for i in (0..inputs.len()).rev() {
                         suffix[i] = suffix[i + 1].mul(values[inputs[i]]);
                     }
@@ -528,9 +532,9 @@ impl ArithmeticCircuit {
         let sums = self
             .free
             .iter()
-            .map(|(d, values)| LogValue::sum(values.iter().map(|v| leaves[*d][*v])))
-            .collect::<Vec<LogValue>>();
-        let mut suffix_sums = vec![LogValue::ONE; sums.len() + 1];
+            .map(|(d, values)| LogProbability::sum(values.iter().map(|v| leaves[*d][*v])))
+            .collect::<Vec<LogProbability>>();
+        let mut suffix_sums = vec![LogProbability::ONE; sums.len() + 1];
         for i in (0..sums.len()).rev() {
             suffix_sums[i] = suffix_sums[i + 1].mul(sums[i]);
         }
@@ -656,10 +660,10 @@ mod tests {
         let root = circuit.add_node(root);
         circuit.set_root(root);
         assert!(close(0.25, circuit.value()));
-        let leaves = map(&[vec![0.25]], LogValue::from_linear);
+        let leaves = map(&[vec![0.25]], LogProbability::from_linear);
         let values = circuit.node_values(&leaves, false, Rounding::Nearest);
         assert_eq!(
-            (LogValue::ONE, LogValue::ZERO),
+            (LogProbability::ONE, LogProbability::ZERO),
             (values[product.0], values[sum.0])
         );
     }
@@ -732,13 +736,13 @@ mod tests {
         // with or without the derivatives through the full sums.
         let circuit = small_circuit();
         let weights = [vec![0.25, 0.75], vec![0.5, 0.5]];
-        let leaves = map(&weights, LogValue::from_linear);
+        let leaves = map(&weights, LogProbability::from_linear);
         let (value, all) = circuit.gradient_log(&leaves, false);
         let (same, skipped) = circuit.gradient_log(&leaves, true);
         assert!(close(value.to_linear(), same.to_linear()));
         for d in 0..2 {
             for k in 0..2 {
-                let through_softmax = |g: &[Vec<LogValue>]| {
+                let through_softmax = |g: &[Vec<LogProbability>]| {
                     (0..2).fold(0.0, |acc, v| {
                         let delta = if v == k { 1.0 } else { 0.0 };
                         acc + g[d][v].to_linear() * weights[d][v] * (delta - weights[d][k])

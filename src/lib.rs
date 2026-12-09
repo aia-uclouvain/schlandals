@@ -17,12 +17,13 @@
 //! - [`ac`]: the [`ac::ArithmeticCircuit`], evaluated, differentiated and queried for any weights.
 //! - [`learning`]: [`learning::Queries`] compiled once and evaluated, with their derivatives,
 //!   for the weights a neural network gives.
+//! - [`semiring`]: the semirings the counts are computed in ([`semiring::LogProbability`] for
+//!   probabilities, [`semiring::MaxLogProbability`] for the most probable model).
 //! - [`diagnostics`]: record statistics of the runs to a JSON-lines file.
 //! - [`error`]: the [`Error`] the functions return.
 //! - [`parallel`]: the number of threads of the worker pool ([`set_num_threads`]).
 //!
-//! Internal, from the bottom up: `numeric` (non-negative values in log space, with directed
-//! rounding) and `sparse_set`, `search_state` (the reversible state of a
+//! Internal, from the bottom up: `sparse_set`, `search_state` (the reversible state of a
 //! search), `caching`, `components`, `parsers` and `propagator`, `branching` and `preprocess`,
 //! then `solver`, which `search`, `compilation` and `learning` drive.
 
@@ -39,13 +40,13 @@ pub mod error;
 pub mod learning;
 mod logger;
 pub mod modelling;
-mod numeric;
 pub mod parallel;
 mod parsers;
 mod preprocess;
 mod propagator;
 pub mod search;
 mod search_state;
+pub mod semiring;
 mod solver;
 mod sparse_set;
 

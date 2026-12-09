@@ -1,4 +1,4 @@
-use crate::numeric::LogValue;
+use crate::semiring::LogProbability;
 
 /// The heuristic that chooses the distribution to branch on.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -31,12 +31,12 @@ pub enum Caching {
 /// upper one rounded up
 #[derive(Clone)]
 pub(crate) struct Solution {
-    lower_bound: LogValue,
-    upper_bound: LogValue,
+    lower_bound: LogProbability,
+    upper_bound: LogProbability,
 }
 
 impl Solution {
-    pub(crate) fn new(lower_bound: LogValue, upper_bound: LogValue) -> Self {
+    pub(crate) fn new(lower_bound: LogProbability, upper_bound: LogProbability) -> Self {
         Self {
             lower_bound,
             upper_bound,
@@ -44,13 +44,13 @@ impl Solution {
     }
 
     /// Whether the bounds are within a factor $(1 + \varepsilon)^2$ (see
-    /// [`LogValue::is_within`]; never for $\varepsilon = 0$ unless both are 0)
+    /// [`LogProbability::is_within`]; never for $\varepsilon = 0$ unless both are 0)
     pub(crate) fn has_converged(&self, epsilon: f64) -> bool {
         self.upper_bound.is_within(self.lower_bound, epsilon)
     }
 
     /// The bounds, in log space
-    pub(crate) fn log_bounds(&self) -> (LogValue, LogValue) {
+    pub(crate) fn log_bounds(&self) -> (LogProbability, LogProbability) {
         (self.lower_bound, self.upper_bound)
     }
 

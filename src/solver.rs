@@ -16,9 +16,9 @@ use crate::logger::Logger;
 use crate::logger::PEAK_ALLOC;
 use crate::modelling::index::{DistributionIndex, VariableIndex};
 use crate::modelling::problem::Problem;
-use crate::numeric::LogValue;
 use crate::preprocess::{Preprocessor, reduce};
 use crate::propagator::Propagator;
+use crate::semiring::LogProbability;
 use std::time::Instant;
 
 /// A value that propagation set to true
@@ -59,7 +59,7 @@ pub(crate) struct Solver<const S: bool, const C: bool> {
     statistics: Logger<S>,
     /// Product of the weights of the values that preprocessing set to true, and of the remaining
     /// mass of the distributions that it left in no clause, rounded down and up
-    preproc_in: Option<(LogValue, LogValue)>,
+    preproc_in: Option<(LogProbability, LogProbability)>,
     /// Whether the last discrepancy iteration explored the whole problem
     last_complete: bool,
     /// The sub-problems being explored, from the root, when the search stops on the global
@@ -72,7 +72,7 @@ pub(crate) struct Solver<const S: bool, const C: bool> {
     /// earlier one in the cache, by their index in `cache_keys`
     cut_explorations: FxHashMap<usize, CacheEntry>,
     /// The global bounds when the search stopped on them, of the problem left by preprocessing
-    stop_bounds: Option<(LogValue, LogValue)>,
+    stop_bounds: Option<(LogProbability, LogProbability)>,
     /// The caches present in the cache. Used during compilation to reconstruct the AC from the
     /// cache (follow the children of a node)
     cache_keys: Vec<CacheKey>,
@@ -184,7 +184,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             &mut self.component_extractor,
         );
         match preprocessor.preprocess() {
-            None => Some(Solution::new(LogValue::ZERO, LogValue::ZERO)),
+            None => Some(Solution::new(LogProbability::ZERO, LogProbability::ZERO)),
             Some(mass) => {
                 self.preproc_in = Some(mass);
                 None
@@ -194,11 +194,11 @@ impl<const S: bool, const C: bool> Solver<S, C> {
 
     /// The product of the remaining masses of all the distributions, rounded down and up: the
     /// count of the problem once preprocessing left no clause
-    fn all_mass(&self) -> (LogValue, LogValue) {
+    fn all_mass(&self) -> (LogProbability, LogProbability) {
         let distributions = || self.problem.distributions_iter();
         (
-            LogValue::product_down(distributions().map(|d| self.state.remaining_down(d))),
-            LogValue::product_up(distributions().map(|d| self.state.remaining_up(d))),
+            LogProbability::product_down(distributions().map(|d| self.state.remaining_down(d))),
+            LogProbability::product_up(distributions().map(|d| self.state.remaining_up(d))),
         )
     }
 
@@ -213,7 +213,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         let reduction = reduce(&self.problem, &self.state);
         self.problem = Arc::new(reduction.problem);
         self.state = SearchState::new(&self.problem);
-        let max_probability = LogValue::product_up(
+        let max_probability = LogProbability::product_up(
             self.problem
                 .distributions_iter()
                 .map(|d| self.state.remaining_up(d)),
@@ -313,9 +313,9 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             // `lower` sums the values explored, `explored_upper` the upper bounds of the values
             // explored, and a value not explored counts its weight times `other_mass`, the mass of
             // the other distributions
-            let mut lower = LogValue::ZERO;
-            let mut explored_upper = LogValue::ZERO;
-            let other_mass = LogValue::product_up(
+            let mut lower = LogProbability::ZERO;
+            let mut explored_upper = LogProbability::ZERO;
+            let other_mass = LogProbability::product_up(
                 self.component_extractor
                     .component_distribution_iter(component)
                     .filter(|d| *d != distribution)
@@ -330,9 +330,10 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                 .map(|v| self.problem[*v].weight().unwrap())
                 .collect::<Vec<f64>>();
             // The upper bound when the values from `first` on are not explored
-            let upper_from = |explored_upper: LogValue, first: usize| {
+            let upper_from = |explored_upper: LogProbability, first: usize| {
                 explored_upper.add_up(
-                    LogValue::linear_sum_up(weights[first..].iter().copied()).mul_up(other_mass),
+                    LogProbability::linear_sum_up(weights[first..].iter().copied())
+                        .mul_up(other_mass),
                 )
             };
             // The number of values explored, in order
@@ -394,7 +395,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                                 .collect::<Vec<ComponentIndex>>();
                             // The mass of the sub-components after each one, for the global
                             // bounds
-                            let mut masses_after = vec![LogValue::ONE; sub_components.len()];
+                            let mut masses_after = vec![LogProbability::ONE; sub_components.len()];
                             if parameters.stops_globally() {
                                 for i in (0..sub_components.len().saturating_sub(1)).rev() {
                                     masses_after[i] = masses_after[i + 1].mul_up(
@@ -428,7 +429,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                                         lower_factor: if last {
                                             branch_lower
                                         } else {
-                                            LogValue::ZERO
+                                            LogProbability::ZERO
                                         },
                                         upper_factor: branch_upper.mul_up(masses_after[i]),
                                     });
@@ -783,22 +784,26 @@ impl<const S: bool, const C: bool> Solver<S, C> {
 /// progress.
 struct Frame {
     /// $R^\ell_j$: the lower bound of the values finished, rounded down
-    lower_rest: LogValue,
+    lower_rest: LogProbability,
     /// $R^u_j$: the upper bound of the values finished and of those not explored yet, rounded up
-    upper_rest: LogValue,
+    upper_rest: LogProbability,
     /// $P^\ell_j$: the propagated mass of the branch times the lower bounds of the sub-components
     /// explored before $C_{j+1}$, and 0 if some are not reached yet; rounded down
-    lower_factor: LogValue,
+    lower_factor: LogProbability,
     /// $P^u_j$: the propagated mass of the branch times the upper bounds of the sub-components
     /// explored before $C_{j+1}$ and the mass of those not reached yet; rounded up
-    upper_factor: LogValue,
+    upper_factor: LogProbability,
 }
 
 /// The bounds of the root from those of the deepest sub-problem being explored, `lower` and
 /// `upper`, going up `frames` (the root first): at each frame,
 /// $\ell \leftarrow R^\ell_j + P^\ell_j \ell$ and $u \leftarrow R^u_j + P^u_j u$, rounded down
 /// and up.
-fn global_bounds(frames: &[Frame], lower: LogValue, upper: LogValue) -> (LogValue, LogValue) {
+fn global_bounds(
+    frames: &[Frame],
+    lower: LogProbability,
+    upper: LogProbability,
+) -> (LogProbability, LogProbability) {
     frames
         .iter()
         .rev()
@@ -825,7 +830,7 @@ fn split_epsilon(epsilon: f64, components: usize) -> f64 {
 #[derive(Clone)]
 pub(crate) struct CacheEntry {
     /// The current bounds on the count of the sub-problem, rounded down and up
-    bounds: (LogValue, LogValue),
+    bounds: (LogProbability, LogProbability),
     /// Maximum discrepancy used for that node
     discrepancy: usize,
     /// The epsilon of the last exploration of the sub-problem (infinite before the first)
@@ -847,7 +852,7 @@ impl CacheEntry {
     /// The entry of a sub-problem not explored yet, at the index `cache_key_index` of the keys
     pub(crate) fn new(cache_key_index: usize) -> Self {
         Self {
-            bounds: (LogValue::ZERO, LogValue::ZERO),
+            bounds: (LogProbability::ZERO, LogProbability::ZERO),
             discrepancy: 0,
             epsilon: f64::INFINITY,
             distribution: None,
@@ -933,7 +938,7 @@ impl Branch {
 }
 
 struct SearchResult {
-    bounds: (LogValue, LogValue),
+    bounds: (LogProbability, LogProbability),
     cache_index: usize,
     complete: bool,
 }
@@ -1037,7 +1042,7 @@ mod tests {
         // Two frames above the deepest sub-problem, of bounds [l, u] = [0.25, 0.5]:
         // bounds = R_0 + P_0 (R_1 + P_1 b) = R_0 + P_0 R_1 + P_0 P_1 b, so the factor of R_1 is
         // G_1 = P_0 and that of the deepest bounds G_2 = P_0 P_1
-        let w = LogValue::from_linear;
+        let w = LogProbability::from_linear;
         let frames = [
             Frame {
                 lower_rest: w(0.125),
@@ -1048,7 +1053,7 @@ mod tests {
             Frame {
                 lower_rest: w(0.125),
                 upper_rest: w(0.5),
-                lower_factor: LogValue::ZERO,
+                lower_factor: LogProbability::ZERO,
                 upper_factor: w(0.75),
             },
         ];
