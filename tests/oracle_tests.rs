@@ -19,6 +19,7 @@
 //! every negative clause.
 
 use schlandals::compilation::{self, Compilation, CompilationConfig};
+use schlandals::learning::Queries;
 use schlandals::modelling::ProblemBuilder;
 use schlandals::search::{self, Branching, SearchConfig};
 use std::io::Write;
@@ -1089,6 +1090,72 @@ fn approximated_subproblems_keep_the_guarantee_for_many_components_and_epsilons(
                 };
                 let context = format!("seed {seed}, {blocks} blocks");
                 assert_bounds(&instance, Branching::MinInDegree, mode, &context);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_shares_of_the_queries_are_the_shares_of_the_models() {
+    // For random queries and random weights given as logarithms (not normalised, as a network
+    // may give them), the log-value of a query is the log of its count, and the share of a
+    // value, d ln f / d ln p, is the weight of the models that choose it over the weight of all
+    // the models: both by enumeration
+    let mut rng = Rng::new(42);
+    let instances = (0..100)
+        .map(|seed| Instance::random_query(seed).0)
+        .collect::<Vec<Instance>>();
+    let problems = instances
+        .iter()
+        .map(|instance| {
+            let mut builder = ProblemBuilder::new();
+            for weights in &instance.distributions {
+                builder.add_distribution(weights.clone()).unwrap();
+            }
+            for clause in &instance.clauses {
+                builder.add_clause(clause.clone()).unwrap();
+            }
+            Arc::new(builder.build())
+        })
+        .collect::<Vec<_>>();
+    let queries = Queries::compile(&problems, &CompilationConfig::default()).unwrap();
+    let reweighted = instances
+        .iter()
+        .map(|instance| Instance {
+            distributions: instance
+                .distributions
+                .iter()
+                .map(|d| d.iter().map(|_| rng.range(1, 30) as f64 / 10.0).collect())
+                .collect(),
+            n_deterministic: instance.n_deterministic,
+            clauses: instance.clauses.clone(),
+        })
+        .collect::<Vec<Instance>>();
+    let log_weights = reweighted
+        .iter()
+        .map(|i| {
+            i.distributions
+                .iter()
+                .map(|d| d.iter().map(|w| w.ln()).collect())
+                .collect()
+        })
+        .collect::<Vec<Vec<Vec<f64>>>>();
+    let evaluations = queries.forward(&log_weights).unwrap();
+    for (q, (instance, evaluation)) in reweighted.iter().zip(evaluations).enumerate() {
+        let (count, by_value) = instance.brute_force_marginals();
+        assert!(
+            (count.ln() - evaluation.lower.log_value).abs() < 1e-9,
+            "query {q}: {count} {}",
+            evaluation.lower.log_value
+        );
+        for (d, values) in by_value.iter().enumerate() {
+            for (v, weight) in values.iter().enumerate() {
+                let share = evaluation.lower.shares[d][v];
+                assert!(
+                    (weight / count - share).abs() < 1e-9,
+                    "query {q}, value {v} of {d}: {} {share}",
+                    weight / count
+                );
             }
         }
     }

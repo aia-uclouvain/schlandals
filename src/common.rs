@@ -27,15 +27,6 @@ pub enum Caching {
     OmitImplicit,
 }
 
-/// The loss minimised by the learning.
-#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Loss {
-    /// Mean absolute error
-    MAE,
-    /// Mean squared error
-    MSE,
-}
-
 /// Bounds on the count of a problem found by the solver, the lower one rounded down and the
 /// upper one rounded up
 #[derive(Clone)]

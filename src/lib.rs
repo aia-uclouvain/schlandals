@@ -15,8 +15,8 @@
 //! - [`compilation`]: [`compilation::compile`] a problem into an arithmetic circuit with a
 //!   [`compilation::CompilationConfig`].
 //! - [`ac`]: the [`ac::ArithmeticCircuit`], evaluated, differentiated and queried for any weights.
-//! - [`learning`]: [`learning::train`] the weights of the distributions from queries with a
-//!   [`learning::LearningConfig`].
+//! - [`learning`]: [`learning::Queries`] compiled once and evaluated, with their derivatives,
+//!   for the weights a neural network gives.
 //! - [`diagnostics`]: record statistics of the runs to a JSON-lines file.
 //! - [`error`]: the [`Error`] the functions return.
 //! - [`parallel`]: the number of threads of the worker pool ([`set_num_threads`]).
