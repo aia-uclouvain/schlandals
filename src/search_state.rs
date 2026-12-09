@@ -22,10 +22,8 @@
 use crate::modelling::index::{ClauseIndex, DistributionIndex, VariableIndex};
 use crate::modelling::literal::Literal;
 use crate::modelling::problem::Problem;
+use crate::numeric::LogValue;
 use crate::sparse_set::SparseSet;
-use malachite::base::num::conversion::traits::RoundingFrom;
-use malachite::base::rounding_modes::RoundingMode::Nearest;
-use malachite::rational::Rational;
 use search_trail::{
     BoolManager, F64Manager, OptionBoolManager, ReversibleBool, ReversibleF64,
     ReversibleOptionBool, ReversibleUsize, SaveAndRestore, StateManager, UsizeManager,
@@ -64,8 +62,11 @@ struct DistributionState {
     size: ReversibleUsize,
     /// The clauses still constraining the distribution
     clauses: SparseSet<ClauseIndex>,
-    /// Sum of the weight of the unfixed variables in the distribution
-    remaining: ReversibleF64,
+    /// The logarithm of the sum of the weights of the variables of the distribution not set to
+    /// false, rounded down and up. Recomputed from the weights when a value is removed, never by
+    /// subtracting it: a difference of masses loses the precision of the small ones.
+    remaining_down: ReversibleF64,
+    remaining_up: ReversibleF64,
 }
 
 pub(crate) struct SearchState {
@@ -75,6 +76,18 @@ pub(crate) struct SearchState {
     distributions: Vec<DistributionState>,
     /// For each variable, the clauses in which one of its literals is watched
     watchers: Vec<Vec<ClauseIndex>>,
+}
+
+/// The weights of the values of `distribution` that `keep`
+fn weights_of<'a>(
+    problem: &'a Problem,
+    distribution: DistributionIndex,
+    keep: impl Fn(VariableIndex) -> bool + 'a,
+) -> impl Iterator<Item = f64> + 'a {
+    problem[distribution]
+        .iter_variables()
+        .filter(move |v| keep(*v))
+        .map(move |v| problem[v].weight().unwrap())
 }
 
 /// A reversible set filled with the given (distinct) elements, in their order
@@ -116,7 +129,10 @@ impl SearchState {
             .map(|d| DistributionState {
                 size: trail.manage_usize(problem[d].domain_size),
                 clauses: sparse_set_of(problem[d].clauses(), &mut trail),
-                remaining: trail.manage_f64(problem[d].total_mass()),
+                remaining_down: trail
+                    .manage_f64(LogValue::linear_sum_down(weights_of(problem, d, |_| true)).ln()),
+                remaining_up: trail
+                    .manage_f64(LogValue::linear_sum_up(weights_of(problem, d, |_| true)).ln()),
             })
             .collect();
         let mut state = Self {
@@ -166,8 +182,8 @@ impl SearchState {
         self.value(variable).is_some()
     }
 
-    /// Sets a variable to true or false. If it is probabilistic and set to false, its weight is
-    /// removed from the remaining mass of its distribution.
+    /// Sets a variable to true or false. If it is probabilistic and set to false, the remaining
+    /// mass of its distribution is computed again without it.
     pub(crate) fn set_variable(&mut self, problem: &Problem, variable: VariableIndex, value: bool) {
         self.trail
             .set_option_bool(self.variables[variable.0].value, value);
@@ -175,7 +191,7 @@ impl SearchState {
         // If probabilistic and false, update the counter
         if !value && problem[variable].is_probabilitic() {
             let distribution = problem[variable].distribution().unwrap();
-            self.remove_probability_mass(distribution, problem[variable].weight().unwrap());
+            self.remove_value(problem, distribution);
         }
     }
 
@@ -363,25 +379,34 @@ impl SearchState {
             .get_usize(self.distributions[distribution.0].size)
     }
 
-    /// Returns the sum of the weights of the unfixed variables of the distribution
-    pub(crate) fn remaining(&self, distribution: DistributionIndex) -> f64 {
-        self.trail
-            .get_f64(self.distributions[distribution.0].remaining)
+    /// The sum of the weights of the variables of the distribution not set to false, rounded down
+    pub(crate) fn remaining_down(&self, distribution: DistributionIndex) -> LogValue {
+        LogValue::from_ln(
+            self.trail
+                .get_f64(self.distributions[distribution.0].remaining_down),
+        )
     }
 
-    pub(crate) fn set_remaining(&mut self, distribution: DistributionIndex, value: Rational) {
-        let remaining = f64::rounding_from(value, Nearest).0;
-        self.trail
-            .set_f64(self.distributions[distribution.0].remaining, remaining);
+    /// The sum of the weights of the variables of the distribution not set to false, rounded up
+    pub(crate) fn remaining_up(&self, distribution: DistributionIndex) -> LogValue {
+        LogValue::from_ln(
+            self.trail
+                .get_f64(self.distributions[distribution.0].remaining_up),
+        )
     }
 
-    fn remove_probability_mass(&mut self, distribution: DistributionIndex, removed: Rational) {
+    /// Accounts for a value of `distribution` just set to false
+    fn remove_value(&mut self, problem: &Problem, distribution: DistributionIndex) {
+        let not_false = |v: VariableIndex| self.value(v) != Some(false);
+        let down = LogValue::linear_sum_down(weights_of(problem, distribution, not_false)).ln();
+        let up = LogValue::linear_sum_up(weights_of(problem, distribution, not_false)).ln();
         let state = &self.distributions[distribution.0];
-        let old_value = self.trail.get_f64(state.remaining);
-        let new_value = old_value - f64::rounding_from(removed, Nearest).0;
-        self.trail.set_f64(state.remaining, new_value);
-        let old_size = self.trail.get_usize(state.size);
-        self.trail.set_usize(state.size, old_size - 1);
+        let (remaining_down, remaining_up, size) =
+            (state.remaining_down, state.remaining_up, state.size);
+        self.trail.set_f64(remaining_down, down);
+        self.trail.set_f64(remaining_up, up);
+        let old_size = self.trail.get_usize(size);
+        self.trail.set_usize(size, old_size - 1);
     }
 
     pub(crate) fn is_constrained(&self, distribution: DistributionIndex) -> bool {
@@ -462,7 +487,6 @@ impl SaveAndRestore for SearchState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::common::rational;
     use crate::modelling::problem::examples::{lit, two_paths};
 
     // Indexes in `two_paths`: variables 1..6 of the input are 0..5, clauses C0..C3 are 0..3.
@@ -482,6 +506,16 @@ mod tests {
         iter.map(|c| c.0).collect()
     }
 
+    /// Whether the remaining mass of `distribution`, rounded down and up, is `mass` up to
+    /// rounding
+    fn has_mass(state: &SearchState, distribution: DistributionIndex, mass: f64) -> bool {
+        let (down, up) = (
+            state.remaining_down(distribution),
+            state.remaining_up(distribution),
+        );
+        down.ln() <= mass.ln() && mass.ln() <= up.ln() && up.ln() - down.ln() < 1e-14
+    }
+
     #[test]
     fn the_initial_state_has_nothing_fixed_and_everything_active() {
         let problem = two_paths();
@@ -489,7 +523,7 @@ mod tests {
         assert!(problem.variables_iter().all(|v| !state.is_fixed(v)));
         assert!(problem.clauses_iter().all(|c| state.is_active(c)));
         assert_eq!(2, state.size(D0));
-        assert!((state.remaining(D0) - 1.0).abs() < 1e-12);
+        assert!(has_mass(&state, D0, 1.0));
         assert!(state.is_constrained(D0) && state.is_constrained(D1));
         assert!(state.has_deterministic_in_body(c(1)));
         assert!(!state.has_deterministic_in_body(c(0)));
@@ -518,11 +552,11 @@ mod tests {
         state.set_variable(&problem, V1, false);
         assert_eq!(Some(false), state.value(V1));
         assert_eq!(1, state.size(D0));
-        assert!((state.remaining(D0) - 0.4).abs() < 1e-12);
+        assert!(has_mass(&state, D0, 0.4));
         state.restore_state();
         assert_eq!(None, state.value(V1));
         assert_eq!(2, state.size(D0));
-        assert!((state.remaining(D0) - 1.0).abs() < 1e-12);
+        assert!(has_mass(&state, D0, 1.0));
     }
 
     #[test]
@@ -532,6 +566,9 @@ mod tests {
         state.set_variable(&problem, V1, true);
         assert_eq!(Some(true), state.value(V1));
         assert_eq!(2, state.size(D0));
+        // The true value still counts in the mass when the other one is set to false
+        state.set_variable(&problem, V2, false);
+        assert!(has_mass(&state, D0, 0.6));
         // Deterministic variables have no distribution to update.
         state.set_variable(&problem, V5, false);
         assert_eq!(Some(false), state.value(V5));
@@ -673,8 +710,6 @@ mod tests {
         assert!(!state.is_constrained(D1));
         state.restore_state();
         assert!(state.is_constrained(D0) && state.is_constrained(D1));
-        state.set_remaining(D1, rational(0.25));
-        assert!((state.remaining(D1) - 0.25).abs() < 1e-12);
     }
 
     #[test]

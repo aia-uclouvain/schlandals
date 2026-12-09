@@ -1,8 +1,5 @@
 use super::*;
-use crate::common::rational;
 use crate::modelling::problem::Problem;
-use malachite::base::num::arithmetic::traits::Abs;
-use malachite::rational::Rational;
 use rustc_hash::FxHashMap;
 use std::ffi::OsString;
 use std::fs;
@@ -101,7 +98,7 @@ impl Parser for UaiParser {
             content_index += scope_size + 1;
         }
 
-        let mut distributions: Vec<Vec<Rational>> = vec![];
+        let mut distributions: Vec<Vec<f64>> = vec![];
         let mut clauses: Vec<CPTConstraint> = vec![];
 
         // Now we parse the actual factors with their probabilities.
@@ -145,19 +142,19 @@ impl Parser for UaiParser {
             let mut choice_idx = 0;
             for _ in 0..number_distribution {
                 let mut distribution = (0..distribution_size)
-                    .map(|j| rational(content[content_index + j].parse::<f64>().unwrap()))
-                    .collect::<Vec<Rational>>();
+                    .map(|j| content[content_index + j].parse::<f64>().unwrap())
+                    .collect::<Vec<f64>>();
                 // Ensures the distributions sums up to 1 in case the string representation is
                 // wrong (e.g., a distribution with three values 0.333 0.333 0.333, then the first
                 // one will be 0.334)
-                let diff = (rational(1.0) - distribution.iter().sum::<Rational>()).abs();
+                let diff = (1.0 - distribution.iter().sum::<f64>()).abs();
                 distribution[0] += diff;
                 content_index += distribution_size;
 
                 let distribution_no_zero = (0..distribution.len())
                     .filter(|j| distribution[*j] != 0.0)
-                    .map(|j| distribution[j].clone())
-                    .collect::<Vec<Rational>>();
+                    .map(|j| distribution[j])
+                    .collect::<Vec<f64>>();
                 if distribution_no_zero.len() == 1 {
                     for (i, p) in distribution.iter().enumerate() {
                         if *p != 0.0 {
@@ -184,11 +181,10 @@ impl Parser for UaiParser {
                     .join(" ");
                 match distribution_cache.get(&cache_key) {
                     Some(v) => {
-                        let mut sorted_proba =
-                            distribution
-                                .iter()
-                                .enumerate()
-                                .collect::<Vec<(usize, &Rational)>>();
+                        let mut sorted_proba = distribution
+                            .iter()
+                            .enumerate()
+                            .collect::<Vec<(usize, &f64)>>();
                         sorted_proba.sort_by(|a, b| a.1.partial_cmp(b.1).unwrap());
                         let mut v_idx = 0;
                         for (j, p) in sorted_proba.iter().copied() {
@@ -209,7 +205,7 @@ impl Parser for UaiParser {
                     }
                     None => {
                         distributions.push(distribution_no_zero);
-                        let mut cache_entry: Vec<(Rational, isize)> = vec![];
+                        let mut cache_entry: Vec<(f64, isize)> = vec![];
                         for probability in distribution.iter() {
                             if *probability == 0.0 {
                                 choice_idx += 1;
@@ -227,7 +223,7 @@ impl Parser for UaiParser {
                                 indicator_variables,
                                 Some(variable_index),
                             ));
-                            cache_entry.push((probability.clone(), variable_index));
+                            cache_entry.push((*probability, variable_index));
                             variable_index += 1;
                         }
                         cache_entry.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
@@ -266,7 +262,7 @@ impl Parser for UaiParser {
         create_problem(&distributions, &clauses)
     }
 
-    fn distributions_from_file(&self) -> Vec<Vec<Rational>> {
+    fn distributions_from_file(&self) -> Vec<Vec<f64>> {
         vec![]
     }
 }

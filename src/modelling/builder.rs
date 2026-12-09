@@ -9,8 +9,7 @@
 //! added), so that `build` cannot fail.
 //!
 //! The weights of a distribution may have any non-negative, finite total: the solver works with the
-//! mass of each distribution, so non-probabilistic weights are accepted. They are converted
-//! exactly to rationals.
+//! mass of each distribution, so non-probabilistic weights are accepted.
 //!
 //! A weight of 0 means that the value is impossible: preprocessing sets it to false, so it is in
 //! neither the search nor a compiled circuit, which keeps them smaller. A circuit evaluated or
@@ -42,9 +41,7 @@ use super::hashing::HashGenerator;
 use super::index::VariableIndex;
 use super::literal::Literal;
 use super::problem::Problem;
-use crate::common::{rational, rational_to_f64};
 use crate::error::{Error, Result};
-use malachite::rational::Rational;
 
 /// The seed used when none is given
 pub const DEFAULT_SEED: u64 = 0x5c41_a4da_15ba_d5ee;
@@ -52,7 +49,7 @@ pub const DEFAULT_SEED: u64 = 0x5c41_a4da_15ba_d5ee;
 /// Collects the distributions and clauses of a problem, checking each one, and builds the
 /// `Problem`.
 pub struct ProblemBuilder {
-    distributions: Vec<Vec<Rational>>,
+    distributions: Vec<Vec<f64>>,
     clauses: Vec<Vec<isize>>,
     seed: u64,
 }
@@ -92,21 +89,14 @@ impl ProblemBuilder {
                 "distribution {distribution} has a weight that is not finite ({w})"
             )));
         }
-        self.add_distribution_rational(weights.into_iter().map(rational).collect())
-    }
-
-    /// Adds a distribution with the given weights, as rationals (the parsers read them so).
-    pub(crate) fn add_distribution_rational(&mut self, weights: Vec<Rational>) -> Result<()> {
-        let distribution = self.distributions.len();
         if weights.is_empty() {
             return Err(Error::invalid_problem(format!(
                 "distribution {distribution} has no value"
             )));
         }
-        if let Some(w) = weights.iter().find(|w| **w < 0) {
+        if let Some(w) = weights.iter().find(|w| **w < 0.0) {
             return Err(Error::invalid_problem(format!(
-                "distribution {distribution} has a negative weight ({})",
-                rational_to_f64(w)
+                "distribution {distribution} has a negative weight ({w})"
             )));
         }
         self.distributions.push(weights);
@@ -279,14 +269,12 @@ mod tests {
     }
 
     #[test]
-    fn rational_weights_are_kept_exactly() {
+    fn weights_are_kept_exactly() {
         let mut builder = ProblemBuilder::new();
-        builder
-            .add_distribution_rational(vec![rational(0.1), rational(0.9)])
-            .unwrap();
+        builder.add_distribution(vec![0.1, 0.9]).unwrap();
         builder.add_clause(vec![3, -1]).unwrap();
         let problem = builder.build();
-        assert_eq!(Some(rational(0.9)), problem[VariableIndex(0)].weight());
+        assert_eq!(Some(0.9), problem[VariableIndex(0)].weight());
     }
 
     #[test]
@@ -297,7 +285,7 @@ mod tests {
         builder.add_clause(vec![4, -1]).unwrap();
         let problem = builder.build();
         assert_eq!(4, problem.number_variables());
-        assert_eq!(Some(rational(0.5)), problem[VariableIndex(0)].weight());
+        assert_eq!(Some(0.5), problem[VariableIndex(0)].weight());
         assert_eq!(Some(0), problem[VariableIndex(2)].index_in_distribution());
         let literals: Vec<Literal> = problem[crate::modelling::index::ClauseIndex(0)]
             .iter()

@@ -111,6 +111,31 @@ impl LogValue {
         Self(up(ln, LIBM_ULPS * ulp(ln)))
     }
 
+    /// The sum of the linear `values`, each at least 0, rounded down: the sum of the weights of
+    /// the remaining values of a distribution (see [`LogValue::linear_sum_up`])
+    pub(crate) fn linear_sum_down(values: impl IntoIterator<Item = f64>) -> Self {
+        let (sum, error) = linear_sum(values);
+        Self(down(sum.0, error))
+    }
+
+    /// The sum of the linear `values`, each at least 0, rounded up. The sum of $n$ non-negative
+    /// `f64` has a relative error of at most $(n - 1) u$ (Higham, chapter 4), an absolute error of
+    /// $\ln$ of the same size, and `ln` adds its [`LIBM_ULPS`] ulps; the bound used is twice that.
+    pub(crate) fn linear_sum_up(values: impl IntoIterator<Item = f64>) -> Self {
+        let (sum, error) = linear_sum(values);
+        Self(up(sum.0, error))
+    }
+
+    /// Whether this upper bound is within $(1 + \varepsilon)^2$ times `lower`, with
+    /// $\varepsilon$ = `epsilon`: $\ln u \le \ln \ell + 2 \ln(1 + \varepsilon)$, with the right
+    /// side rounded down (`ln_1p` within its [`LIBM_ULPS`] ulps, and the addition). So the test
+    /// never passes for bounds beyond the factor.
+    pub(crate) fn is_within(self, lower: Self, epsilon: f64) -> bool {
+        let margin = 2.0 * epsilon.ln_1p();
+        let margin = down(margin, 2.0 * LIBM_ULPS * ulp(margin));
+        self.0 <= down(lower.0 + margin, 0.0)
+    }
+
     /// The value, rounded to nearest; 0 if it is below the smallest `f64`
     pub(crate) fn to_linear(self) -> f64 {
         self.0.exp()
@@ -157,6 +182,8 @@ impl LogValue {
     }
 
     /// The product of `values`, rounded to nearest; 1 if there is none
+    // The circuits use it, in the next step of the move to log space
+    #[allow(dead_code)]
     pub(crate) fn product(values: impl IntoIterator<Item = Self>) -> Self {
         values.into_iter().fold(Self::ONE, Self::mul)
     }
@@ -172,6 +199,8 @@ impl LogValue {
     }
 
     /// The sum with `other`, rounded to nearest
+    // The circuits use it, in the next step of the move to log space
+    #[allow(dead_code)]
     pub(crate) fn add(self, other: Self) -> Self {
         Self::sum([self, other])
     }
@@ -187,6 +216,8 @@ impl LogValue {
     }
 
     /// The sum of `values`, rounded to nearest; 0 if there is none
+    // The circuits use it, in the next step of the move to log space
+    #[allow(dead_code)]
     pub(crate) fn sum(values: impl IntoIterator<Item = Self>) -> Self {
         log_sum_exp(values).0
     }
@@ -237,6 +268,18 @@ fn log_sum_exp(values: impl IntoIterator<Item = LogValue>) -> (LogValue, f64) {
     let n = values.len() as f64;
     let error = 2.0 * (LIBM_ULPS + n + LIBM_ULPS * n.ln() + result.abs()) * UNIT_ROUNDOFF;
     (LogValue(result), error)
+}
+
+/// The logarithm of the sum of the linear `values` rounded to nearest, and the bound on its
+/// absolute error (see [`LogValue::linear_sum_up`])
+fn linear_sum(values: impl IntoIterator<Item = f64>) -> (LogValue, f64) {
+    let (sum, n) = values.into_iter().fold((0.0, 0usize), |(sum, n), v| {
+        debug_assert!(v >= 0.0, "the value {v}");
+        (sum + v, n + 1)
+    });
+    let ln = sum.ln();
+    let error = 2.0 * ((n.saturating_sub(1)) as f64 * UNIT_ROUNDOFF + LIBM_ULPS * ulp(ln));
+    (LogValue(ln), error)
 }
 
 /// The distance from `x` to the next `f64` away from 0, the ulp of `x`
@@ -409,6 +452,42 @@ mod tests {
             assert!(exact >= LogValue::sum_down(values.clone()).0);
             assert!(exact <= LogValue::sum_up(values).0);
         }
+    }
+
+    #[test]
+    fn the_test_of_the_epsilon_never_accepts_wider_bounds() {
+        let w = |x: f64| LogValue::from_linear(x);
+        // 1.21 = 1.1^2: within for 0.1, not for 0.09; equal bounds are within any epsilon
+        // above 0, and only zero bounds are within epsilon 0 (the test is strict there)
+        assert!(w(1.2).is_within(w(1.0), 0.1));
+        assert!(!w(1.2).is_within(w(1.0), 0.09));
+        assert!(w(0.5).is_within(w(0.5), 1e-9));
+        assert!(!w(0.5).is_within(w(0.5), 0.0));
+        assert!(LogValue::ZERO.is_within(LogValue::ZERO, 0.0));
+        assert!(!w(0.1).is_within(LogValue::ZERO, 1.0));
+        // At the limit, the test fails rather than accept bounds a hair wider than the factor
+        let lower = w(0.3);
+        let upper = LogValue(lower.0 + 2.0 * 0.5f64.ln_1p());
+        assert!(!upper.is_within(lower, 0.5));
+    }
+
+    #[test]
+    fn rounded_linear_sums_bound_the_exact_sum() {
+        let mut rng = Rng(0x0F0F_1234_ABCD_9876);
+        for _ in 0..2_000 {
+            let n = 1 + (rng.next() % 12) as usize;
+            let values = (0..n).map(|_| rng.uniform(0.0, 1.0)).collect::<Vec<f64>>();
+            let mut exact = Float::from(0.0f64);
+            for v in values.iter() {
+                exact = exact.add_prec(Float::from(*v), PRECISION).0;
+            }
+            let exact = exact.ln_prec(PRECISION).0;
+            let low = LogValue::linear_sum_down(values.clone()).0;
+            let high = LogValue::linear_sum_up(values.clone()).0;
+            assert!(exact >= low && exact <= high, "{values:?}: {low} {high}");
+        }
+        assert!(LogValue::linear_sum_down([0.0, 0.0]).is_zero());
+        assert!(LogValue::linear_sum_up([]).is_zero());
     }
 
     #[test]

@@ -29,9 +29,9 @@
 //! - `build_info` (written by [`enable`], always the first line): `version`, `profile` (`debug`
 //!   or `release`) and `target` (architecture and operating system).
 //! - `preprocessing` (end of preprocessing, when the problem is reduced): `probability_in`, the
-//!   product of the weights of the values that preprocessing forced, by which the bounds of the
-//!   search are multiplied; `probability_out`, the mass of the assignments that preprocessing
-//!   found to falsify the formula; the numbers of `variables`, `clauses` and `distributions`
+//!   product of the weights of the values that preprocessing forced and of the remaining masses
+//!   of the distributions it left in no clause, by which the bounds of the search are multiplied
+//!   (rounded down); the numbers of `variables`, `clauses` and `distributions`
 //!   before and after (`*_before`, `*_after`); `elapsed_s`.
 //! - `discrepancy_iteration` (limited discrepancy search, after each iteration): `discrepancy`,
 //!   `lower_bound`, `upper_bound`, `epsilon` and `elapsed_s`.

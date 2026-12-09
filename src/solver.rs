@@ -16,9 +16,9 @@ use crate::logger::Logger;
 use crate::logger::PEAK_ALLOC;
 use crate::modelling::index::{DistributionIndex, VariableIndex};
 use crate::modelling::problem::Problem;
+use crate::numeric::LogValue;
 use crate::preprocess::{Preprocessor, reduce};
 use crate::propagator::Propagator;
-use malachite::rational::Rational;
 use std::time::Instant;
 
 /// A value that propagation set to true
@@ -57,13 +57,9 @@ pub(crate) struct Solver<const S: bool, const C: bool> {
     cache: FxHashMap<CacheKey, CacheEntry>,
     /// Statistics gathered during the solving
     statistics: Logger<S>,
-    /// Mass of all the assignments of the problem, before preprocessing
-    total_mass: Option<Rational>,
     /// Product of the weights of the values that preprocessing set to true, and of the remaining
-    /// mass of the distributions that it left in no clause
-    preproc_in: Option<Rational>,
-    /// Mass of the assignments that preprocessing found to falsify the formula
-    preproc_out: Option<Rational>,
+    /// mass of the distributions that it left in no clause, rounded down and up
+    preproc_in: Option<(LogValue, LogValue)>,
     /// Whether the last discrepancy iteration explored the whole problem
     last_complete: bool,
     /// The sub-problems being explored, from the root, when the search stops on the global
@@ -76,7 +72,7 @@ pub(crate) struct Solver<const S: bool, const C: bool> {
     /// earlier one in the cache, by their index in `cache_keys`
     cut_explorations: FxHashMap<usize, CacheEntry>,
     /// The global bounds when the search stopped on them, of the problem left by preprocessing
-    stop_bounds: Option<(f64, f64)>,
+    stop_bounds: Option<(LogValue, LogValue)>,
     /// The caches present in the cache. Used during compilation to reconstruct the AC from the
     /// cache (follow the children of a node)
     cache_keys: Vec<CacheKey>,
@@ -98,9 +94,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             propagator,
             cache: FxHashMap::default(),
             statistics: Logger::default(),
-            total_mass: None,
             preproc_in: None,
-            preproc_out: None,
             last_complete: true,
             frames: vec![],
             stopped: false,
@@ -118,21 +112,16 @@ impl<const S: bool, const C: bool> Solver<S, C> {
 
     /// Solves the problem represented by this solver using a DPLL-search based method.
     pub(crate) fn search(&mut self, parameters: &SolverParameters) -> Solution {
-        let max = self
-            .problem
-            .distributions_iter()
-            .map(|d| rational(self.state.remaining(d)))
-            .product::<Rational>();
         self.state.save_state();
-        if let Some(sol) = self.preprocess(&max) {
+        if let Some(sol) = self.preprocess() {
             self.statistics.log_search(parameters.start.elapsed());
             return sol;
         }
+        let all_mass = self.all_mass();
         self.restructure_after_preprocess(parameters);
 
         if self.problem.number_clauses() == 0 {
-            let p = max - self.preproc_out.clone().unwrap();
-            return Solution::new(p.clone(), p);
+            return Solution::new(all_mass.0, all_mass.1);
         }
         if !parameters.lds {
             let sol = self.do_discrepancy_iteration(usize::MAX, parameters.epsilon, parameters);
@@ -164,7 +153,10 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                 {
                     complete_sol = Some(solution);
                 }
+                // A complete iteration ends the search: its bounds, rounded down and up, differ
+                // by the rounding even when the epsilon is 0
                 if parameters.start.elapsed().as_secs() >= parameters.timeout
+                    || self.last_complete
                     || complete_sol
                         .as_ref()
                         .unwrap()
@@ -181,9 +173,9 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         }
     }
 
-    /// Preprocess the problem, if the problem is solved during the preprocess, return a solution.
-    /// Returns None otherwise
-    fn preprocess(&mut self, max: &Rational) -> Option<Solution> {
+    /// Preprocesses the problem. Returns the solution if preprocessing found the problem
+    /// unsatisfiable, and `None` otherwise, with the mass of the propagation in `preproc_in`.
+    fn preprocess(&mut self) -> Option<Solution> {
         self.propagator.init(self.problem.number_clauses());
         let mut preprocessor = Preprocessor::new(
             &self.problem,
@@ -191,23 +183,27 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             &mut self.propagator,
             &mut self.component_extractor,
         );
-        let preproc = preprocessor.preprocess();
-        if preproc.is_none() {
-            return Some(Solution::new(rational(0.0), rational(0.0)));
+        match preprocessor.preprocess() {
+            None => Some(Solution::new(LogValue::ZERO, LogValue::ZERO)),
+            Some(mass) => {
+                self.preproc_in = Some(mass);
+                None
+            }
         }
-        self.preproc_in = Some(preproc.unwrap());
-        let max_after_preproc = self
-            .problem
-            .distributions_iter()
-            .map(|d| rational(self.state.remaining(d)))
-            .product::<Rational>();
-        self.total_mass = Some(max.clone());
-        self.preproc_out = Some(max - max_after_preproc);
-        None
+    }
+
+    /// The product of the remaining masses of all the distributions, rounded down and up: the
+    /// count of the problem once preprocessing left no clause
+    fn all_mass(&self) -> (LogValue, LogValue) {
+        let distributions = || self.problem.distributions_iter();
+        (
+            LogValue::product_down(distributions().map(|d| self.state.remaining_down(d))),
+            LogValue::product_up(distributions().map(|d| self.state.remaining_up(d))),
+        )
     }
 
     /// Replaces the problem by what preprocessing left of it, and starts a new search state on
-    /// it. The distributions keep the mass that preprocessing left them.
+    /// it. The distributions keep the values that preprocessing left them, and so their mass.
     fn restructure_after_preprocess(&mut self, parameters: &SolverParameters) {
         let before = (
             self.problem.number_variables(),
@@ -215,18 +211,13 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             self.problem.number_distributions(),
         );
         let reduction = reduce(&self.problem, &self.state);
-        let distribution_max = reduction
-            .old_distributions
-            .iter()
-            .map(|d| rational(self.state.remaining(*d)))
-            .collect::<Vec<Rational>>();
         self.problem = Arc::new(reduction.problem);
         self.state = SearchState::new(&self.problem);
-        for (id, distribution) in self.problem.distributions_iter().enumerate() {
-            self.state
-                .set_remaining(distribution, distribution_max[id].clone());
-        }
-        let max_probability = distribution_max.iter().product::<Rational>();
+        let max_probability = LogValue::product_up(
+            self.problem
+                .distributions_iter()
+                .map(|d| self.state.remaining_up(d)),
+        );
         self.component_extractor
             .reset(&self.problem, &mut self.state, max_probability);
         self.propagator
@@ -237,8 +228,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
 
         data_log!(
             "preprocessing",
-            probability_in = self.preproc_in.as_ref().map(rational_to_f64),
-            probability_out = self.preproc_out.as_ref().map(rational_to_f64),
+            probability_in = self.preproc_in.map(|(down, _)| down.to_linear()),
             variables_before = before.0,
             clauses_before = before.1,
             distributions_before = before.2,
@@ -255,30 +245,22 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         eps: f64,
         parameters: &SolverParameters,
     ) -> Solution {
-        // The search found the mass `p_in` of models and `p_out` of non-models of the reduced
-        // problem. An assignment of the original problem that preprocessing did not falsify is the
-        // values it forced, a value of each distribution it left in no clause, and an assignment
-        // of the reduced problem; so its mass is `preproc_in` times that of the reduced
-        // assignment. Hence lb = preproc_in * p_in and, the non-models being those preprocessing
-        // found and the extensions of the reduced ones,
-        // ub = total_mass - (preproc_out + preproc_in * p_out).
+        // An assignment of the original problem that preprocessing did not falsify is the values
+        // it forced, a value of each distribution it left in no clause, and an assignment of the
+        // reduced problem; so its mass is `preproc_in` times that of the reduced assignment, and
+        // the bounds of the problem are `preproc_in` times those of the reduced one (see the
+        // documentation of `compilation`).
         let result = self.pwmc(ComponentIndex(0), discrepancy, eps, parameters);
         self.last_complete = result.complete;
-        let preproc_in = self.preproc_in.clone().unwrap();
-        let lb = result.bounds.0.clone() * &preproc_in;
-        let ub = self.total_mass.clone().unwrap()
-            - (self.preproc_out.clone().unwrap() + result.bounds.1.clone() * &preproc_in);
+        let (in_down, in_up) = self.preproc_in.unwrap();
+        let (lower, upper) = result.bounds;
         // The search returns the global bounds it stopped on, or tighter ones, in the problem
-        // left by preprocessing
-        if let Some((lower, upper)) = self.stop_bounds {
-            let mass = self.component_extractor[ComponentIndex(0)].max_probability();
-            let (l, u) = (
-                rational_to_f64(&result.bounds.0),
-                rational_to_f64(&(mass - &result.bounds.1)),
-            );
-            debug_assert!(lower <= l * (1.0 + 1e-9) && u <= upper * (1.0 + 1e-9));
+        // left by preprocessing (up to the rounding of the two computations)
+        if let Some((stop_lower, stop_upper)) = self.stop_bounds {
+            debug_assert!(stop_lower.ln() <= lower.ln() + 1e-9);
+            debug_assert!(upper.ln() <= stop_upper.ln() + 1e-9);
         }
-        Solution::new(lb, ub)
+        Solution::new(in_down.mul_down(lower), in_up.mul_up(upper))
     }
 
     fn pwmc(
@@ -323,27 +305,36 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             && !(stopping && cache_entry.discrepancy > 0);
         let mut complete = cache_entry.is_complete() || explore;
         if explore {
-            let mut new_p_in = rational(0.0);
-            let mut new_p_out = rational(0.0);
             let distribution = cache_entry.distribution.unwrap();
             // When compiling, the record of this exploration (see `CacheEntry`)
             let mut branches = vec![];
             let mut others = vec![];
-            let unsat_factor = self
-                .component_extractor
-                .component_distribution_iter(component)
-                .filter(|d| *d != distribution)
-                .map(|d| rational(self.state.remaining(d)))
-                .product::<Rational>();
-            let max_probability = self
-                .component_extractor
-                .component_distribution_iter(component)
-                .map(|d| rational(self.state.remaining(d)))
-                .product::<Rational>();
+            // The bounds of the sub-problem, built as in the documentation of `compilation`:
+            // `lower` sums the values explored, `explored_upper` the upper bounds of the values
+            // explored, and a value not explored counts its weight times `other_mass`, the mass of
+            // the other distributions
+            let mut lower = LogValue::ZERO;
+            let mut explored_upper = LogValue::ZERO;
+            let other_mass = LogValue::product_up(
+                self.component_extractor
+                    .component_distribution_iter(component)
+                    .filter(|d| *d != distribution)
+                    .map(|d| self.state.remaining_up(d)),
+            );
             let values = self.problem[distribution]
                 .iter_variables()
                 .filter(|v| !self.state.is_fixed(*v))
                 .collect::<Vec<VariableIndex>>();
+            let weights = values
+                .iter()
+                .map(|v| self.problem[*v].weight().unwrap())
+                .collect::<Vec<f64>>();
+            // The upper bound when the values from `first` on are not explored
+            let upper_from = |explored_upper: LogValue, first: usize| {
+                explored_upper.add_up(
+                    LogValue::linear_sum_up(weights[first..].iter().copied()).mul_up(other_mass),
+                )
+            };
             // The number of values explored, in order
             let mut explored = 0;
             for variable in values.iter().copied() {
@@ -354,15 +345,12 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                     complete = false;
                     break;
                 }
-                if parameters.approx_subproblems {
-                    let ub = max_probability.clone() - new_p_out.clone();
-                    let lb = new_p_in.clone();
-                    if ub <= lb * rational((1.0 + eps) * (1.0 + eps)) {
-                        complete = false;
-                        break;
-                    }
+                if parameters.approx_subproblems
+                    && upper_from(explored_upper, explored).is_within(lower, eps)
+                {
+                    complete = false;
+                    break;
                 }
-                let v_weight = self.problem[variable].weight().unwrap();
                 self.state.save_state();
                 match self.propagator.propagate_variable(
                     variable,
@@ -372,31 +360,14 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                     component,
                     &mut self.component_extractor,
                 ) {
-                    Err(_) => {
-                        self.statistics.unsat();
-                        new_p_out += v_weight * unsat_factor.clone();
-                    }
+                    // Every assignment with the value is a non-model: it counts in neither bound
+                    Err(_) => self.statistics.unsat(),
                     Ok(_) => {
-                        let p = self.propagator.get_propagation_prob();
-                        let removed = unsat_factor.clone()
-                            - self
-                                .component_extractor
-                                .component_distribution_iter(component)
-                                .filter(|d| *d != distribution)
-                                .map(|d| rational(self.state.remaining(d)))
-                                .product::<Rational>();
-                        new_p_out += removed * v_weight;
-
-                        // Decomposing into independent components. `prod_p_in` is the product
-                        // of their lower bounds, `prod_p_out` that of their upper bounds.
-                        let mut prod_p_in = rational(1.0);
-                        let mut prod_p_out = rational(1.0);
-                        let prod_maximum_probability = self
-                            .component_extractor
-                            .component_distribution_iter(component)
-                            .filter(|d| self.state.is_constrained(*d))
-                            .map(|d| rational(self.state.remaining(d)))
-                            .product::<Rational>();
+                        // The bounds of the branch: the propagated mass times the bounds of the
+                        // sub-components
+                        let (p_down, p_up) = self.propagator.get_propagation_prob();
+                        let mut branch_lower = p_down;
+                        let mut branch_upper = p_up;
                         // The leaves of the branch, only needed to build a circuit
                         let (forced_distribution_var, unconstrained_distribution_var) = if C {
                             self.forced_from_propagation()
@@ -423,24 +394,23 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                                 .collect::<Vec<ComponentIndex>>();
                             // The mass of the sub-components after each one, for the global
                             // bounds
-                            let mut masses_after = vec![1.0; sub_components.len()];
+                            let mut masses_after = vec![LogValue::ONE; sub_components.len()];
                             if parameters.stops_globally() {
                                 for i in (0..sub_components.len().saturating_sub(1)).rev() {
-                                    masses_after[i] = masses_after[i + 1]
-                                        * rational_to_f64(
-                                            &self.component_extractor[sub_components[i + 1]]
-                                                .max_probability(),
-                                        );
+                                    masses_after[i] = masses_after[i + 1].mul_up(
+                                        self.component_extractor[sub_components[i + 1]]
+                                            .max_probability(),
+                                    );
                                 }
                             }
                             for (i, sub_component) in sub_components.iter().copied().enumerate() {
-                                let sub_maximum_probability =
+                                let sub_mass =
                                     self.component_extractor[sub_component].max_probability();
-                                if prod_p_in == 0.0 {
+                                if branch_lower.is_zero() {
                                     // The lower bound of the branch is already 0. The
                                     // sub-component is not explored, and its count is bounded
                                     // from above by its mass.
-                                    prod_p_out *= sub_maximum_probability;
+                                    branch_upper = branch_upper.mul_up(sub_mass);
                                     if C {
                                         branch
                                             .unexplored
@@ -452,24 +422,15 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                                 // the global bounds (see `Frame`)
                                 if parameters.stops_globally() {
                                     let last = i + 1 == sub_components.len();
-                                    let p_f64 = rational_to_f64(&p);
                                     self.frames.push(Frame {
-                                        lower_rest: rational_to_f64(&new_p_in),
-                                        // A difference of masses, computed exactly: in floating
-                                        // point it would lose the small bounds
-                                        upper_rest: rational_to_f64(
-                                            &(max_probability.clone()
-                                                - &new_p_out
-                                                - p.clone() * &prod_maximum_probability),
-                                        ),
+                                        lower_rest: lower,
+                                        upper_rest: upper_from(explored_upper, explored + 1),
                                         lower_factor: if last {
-                                            p_f64 * rational_to_f64(&prod_p_in)
+                                            branch_lower
                                         } else {
-                                            0.0
+                                            LogValue::ZERO
                                         },
-                                        upper_factor: p_f64
-                                            * rational_to_f64(&prod_p_out)
-                                            * masses_after[i],
+                                        upper_factor: branch_upper.mul_up(masses_after[i]),
                                     });
                                 }
                                 let sub_solution = self.pwmc(
@@ -484,40 +445,37 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                                 if !sub_solution.complete {
                                     complete = false;
                                 }
-                                prod_p_in *= &sub_solution.bounds.0;
-                                prod_p_out *= sub_maximum_probability - &sub_solution.bounds.1;
+                                branch_lower = branch_lower.mul_down(sub_solution.bounds.0);
+                                branch_upper = branch_upper.mul_up(sub_solution.bounds.1);
                                 if C {
                                     branch.children_keys.push(sub_solution.cache_index);
                                 }
                             }
                         }
                         if C {
-                            branch.in_lower = prod_p_in > 0.0;
-                            branch.in_upper = prod_p_out > 0.0;
+                            branch.in_lower = !branch_lower.is_zero();
+                            branch.in_upper = !branch_upper.is_zero();
                             if branch.in_upper {
                                 branches.push(ValueRecord::Explored(branch));
                             }
                         }
-                        prod_p_out = prod_maximum_probability - prod_p_out;
-                        new_p_in += prod_p_in * &p;
-                        new_p_out += prod_p_out * &p;
+                        lower = lower.add_down(branch_lower);
+                        explored_upper = explored_upper.add_up(branch_upper);
                         self.restore();
                     }
                 }
                 self.restore();
                 explored += 1;
                 if parameters.stops_globally() && !self.stopped {
-                    let (lower, upper) = global_bounds(
-                        &self.frames,
-                        rational_to_f64(&new_p_in),
-                        rational_to_f64(&(max_probability.clone() - &new_p_out)),
-                    );
-                    if upper <= lower * global_factor(parameters.epsilon) {
+                    let (global_lower, global_upper) =
+                        global_bounds(&self.frames, lower, upper_from(explored_upper, explored));
+                    if global_upper.is_within(global_lower, parameters.epsilon) {
                         self.stopped = true;
-                        self.stop_bounds = Some((lower, upper));
+                        self.stop_bounds = Some((global_lower, global_upper));
                     }
                 }
             }
+            let upper = upper_from(explored_upper, explored);
             // The values not explored are counted as models in the upper bound, with any value
             // of the other distributions of the sub-problem
             if C && explored < values.len() {
@@ -534,13 +492,13 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             let interrupted = !complete
                 && (self.stopped || parameters.start.elapsed().as_secs() >= parameters.timeout);
             if interrupted && cache_entry.discrepancy > 0 {
-                let bounds = (new_p_in, new_p_out);
+                let bounds = (lower, upper);
                 let mut cache_index = cache_entry.cache_key_index;
                 if C {
                     cache_index = self.cache_keys.len();
                     self.cache_keys.push(cache_key.clone());
                     let mut record = CacheEntry::new(cache_index);
-                    record.bounds = bounds.clone();
+                    record.bounds = bounds;
                     record.branches = branches;
                     record.others = others;
                     self.cut_explorations.insert(cache_index, record);
@@ -554,12 +512,12 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             }
             cache_entry.discrepancy = discrepancy;
             cache_entry.epsilon = eps;
-            cache_entry.bounds = (new_p_in, new_p_out);
+            cache_entry.bounds = (lower, upper);
             cache_entry.branches = branches;
             cache_entry.others = others;
         }
         let result = SearchResult {
-            bounds: cache_entry.bounds.clone(),
+            bounds: cache_entry.bounds,
             cache_index: cache_entry.cache_key_index,
             complete,
         };
@@ -599,15 +557,10 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         &mut self,
         parameters: &SolverParameters,
     ) -> (ArithmeticCircuit, Option<ArithmeticCircuit>) {
-        let max = self
-            .problem
-            .distributions_iter()
-            .map(|d| rational(self.state.remaining(d)))
-            .product::<Rational>();
         self.state.save_state();
         // Preprocessing that finds the formula unsatisfiable leaves nothing to reduce: the
         // circuit is empty, of value 0 whatever the weights
-        if self.preprocess(&max).is_some() {
+        if self.preprocess().is_some() {
             return (ArithmeticCircuit::default(), None);
         }
         // Create the DAC and add elements from the preprocessing
@@ -636,6 +589,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                 }
                 let (sol, _) = last.as_ref().unwrap();
                 if parameters.start.elapsed().as_secs() >= parameters.timeout
+                    || self.last_complete
                     || sol.has_converged(parameters.epsilon)
                 {
                     let (sol, circuits) = last.unwrap();
@@ -827,41 +781,33 @@ impl<const S: bool, const C: bool> Solver<S, C> {
 /// `search`): its bounds are `lower_rest + lower_factor * l` and `upper_rest + upper_factor * u`,
 /// with $[l, u]$ the bounds of the sub-component $C_{j+1}$ being explored in the branch in
 /// progress.
-///
-/// The values are `f64`: the test runs after every value, and the products of rationals along
-/// the path cost more than the search itself. Their rounding errors are relative, and
-/// `global_factor` absorbs them.
 struct Frame {
-    /// $R^\ell_j$: the lower bound of the values finished
-    lower_rest: f64,
-    /// $R^u_j$: the upper bound of the values finished and of those not explored yet
-    upper_rest: f64,
+    /// $R^\ell_j$: the lower bound of the values finished, rounded down
+    lower_rest: LogValue,
+    /// $R^u_j$: the upper bound of the values finished and of those not explored yet, rounded up
+    upper_rest: LogValue,
     /// $P^\ell_j$: the propagated mass of the branch times the lower bounds of the sub-components
-    /// explored before $C_{j+1}$, and 0 if some are not reached yet
-    lower_factor: f64,
+    /// explored before $C_{j+1}$, and 0 if some are not reached yet; rounded down
+    lower_factor: LogValue,
     /// $P^u_j$: the propagated mass of the branch times the upper bounds of the sub-components
-    /// explored before $C_{j+1}$ and the mass of those not reached yet
-    upper_factor: f64,
-}
-
-/// The factor that the upper bound of the root must be within, times its lower bound, for the
-/// search to stop: $(1 + \varepsilon)^2$, made smaller by a relative $10^{-9}$ so that the
-/// rounding errors of the test in floating point cannot stop the search with bounds beyond it.
-fn global_factor(epsilon: f64) -> f64 {
-    (1.0 + epsilon) * (1.0 + epsilon) * (1.0 - 1e-9)
+    /// explored before $C_{j+1}$ and the mass of those not reached yet; rounded up
+    upper_factor: LogValue,
 }
 
 /// The bounds of the root from those of the deepest sub-problem being explored, `lower` and
 /// `upper`, going up `frames` (the root first): at each frame,
-/// $\ell \leftarrow R^\ell_j + P^\ell_j \ell$ and $u \leftarrow R^u_j + P^u_j u$.
-fn global_bounds(frames: &[Frame], lower: f64, upper: f64) -> (f64, f64) {
+/// $\ell \leftarrow R^\ell_j + P^\ell_j \ell$ and $u \leftarrow R^u_j + P^u_j u$, rounded down
+/// and up.
+fn global_bounds(frames: &[Frame], lower: LogValue, upper: LogValue) -> (LogValue, LogValue) {
     frames
         .iter()
         .rev()
         .fold((lower, upper), |(lower, upper), frame| {
             (
-                frame.lower_factor * lower + frame.lower_rest,
-                frame.upper_factor * upper + frame.upper_rest,
+                frame
+                    .lower_rest
+                    .add_down(frame.lower_factor.mul_down(lower)),
+                frame.upper_rest.add_up(frame.upper_factor.mul_up(upper)),
             )
         })
 }
@@ -878,8 +824,8 @@ fn split_epsilon(epsilon: f64, components: usize) -> f64 {
 /// explored as well as various informations used by the solvers.
 #[derive(Clone)]
 pub(crate) struct CacheEntry {
-    /// The current bounds on the sub-problem
-    bounds: Bounds,
+    /// The current bounds on the count of the sub-problem, rounded down and up
+    bounds: (LogValue, LogValue),
     /// Maximum discrepancy used for that node
     discrepancy: usize,
     /// The epsilon of the last exploration of the sub-problem (infinite before the first)
@@ -901,7 +847,7 @@ impl CacheEntry {
     /// The entry of a sub-problem not explored yet, at the index `cache_key_index` of the keys
     pub(crate) fn new(cache_key_index: usize) -> Self {
         Self {
-            bounds: (rational(0.0), rational(0.0)),
+            bounds: (LogValue::ZERO, LogValue::ZERO),
             discrepancy: 0,
             epsilon: f64::INFINITY,
             distribution: None,
@@ -987,7 +933,7 @@ impl Branch {
 }
 
 struct SearchResult {
-    bounds: (Rational, Rational),
+    bounds: (LogValue, LogValue),
     cache_index: usize,
     complete: bool,
 }
@@ -1088,34 +1034,34 @@ mod tests {
 
     #[test]
     fn the_global_bounds_add_up_the_frames_with_their_path_factors() {
-        // Two frames above the deepest sub-problem, of bounds [l, u] = [0.2, 0.5]:
+        // Two frames above the deepest sub-problem, of bounds [l, u] = [0.25, 0.5]:
         // bounds = R_0 + P_0 (R_1 + P_1 b) = R_0 + P_0 R_1 + P_0 P_1 b, so the factor of R_1 is
-        // G_1 = P_0 and that of the deepest bounds G_2 = P_0 P_1. The values are exact in binary.
+        // G_1 = P_0 and that of the deepest bounds G_2 = P_0 P_1
+        let w = LogValue::from_linear;
         let frames = [
             Frame {
-                lower_rest: 0.125,
-                upper_rest: 0.25,
-                lower_factor: 0.5,
-                upper_factor: 0.25,
+                lower_rest: w(0.125),
+                upper_rest: w(0.25),
+                lower_factor: w(0.5),
+                upper_factor: w(0.25),
             },
             Frame {
-                lower_rest: 0.125,
-                upper_rest: 0.5,
-                lower_factor: 0.0,
-                upper_factor: 0.75,
+                lower_rest: w(0.125),
+                upper_rest: w(0.5),
+                lower_factor: LogValue::ZERO,
+                upper_factor: w(0.75),
             },
         ];
-        let (lower, upper) = global_bounds(&frames, 0.25, 0.5);
-        assert_eq!(0.125 + 0.5 * 0.125 + 0.5 * 0.0 * 0.25, lower);
-        assert_eq!(0.25 + 0.25 * 0.5 + 0.25 * 0.75 * 0.5, upper);
+        let (lower, upper) = global_bounds(&frames, w(0.25), w(0.5));
+        let (expected_lower, expected_upper): (f64, f64) = (
+            0.125 + 0.5 * 0.125 + 0.5 * 0.0 * 0.25,
+            0.25 + 0.25 * 0.5 + 0.25 * 0.75 * 0.5,
+        );
+        // Rounded down and up, within a few ulps
+        assert!(lower.ln() <= expected_lower.ln() && expected_lower.ln() - lower.ln() < 1e-14);
+        assert!(upper.ln() >= expected_upper.ln() && upper.ln() - expected_upper.ln() < 1e-14);
         // Without frames, the bounds of the deepest sub-problem are those of the root
-        assert_eq!((0.25, 0.5), global_bounds(&[], 0.25, 0.5));
-    }
-
-    #[test]
-    fn the_stop_factor_is_just_below_the_guarantee() {
-        let factor = global_factor(0.1);
-        assert!(factor < 1.21 && factor > 1.21 * (1.0 - 1e-8));
+        assert_eq!((w(0.25), w(0.5)), global_bounds(&[], w(0.25), w(0.5)));
     }
 
     #[test]

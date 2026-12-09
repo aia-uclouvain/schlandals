@@ -39,8 +39,6 @@ pub mod error;
 pub mod learning;
 mod logger;
 pub mod modelling;
-// Used from the next commits of the move from rationals to log space
-#[allow(dead_code)]
 mod numeric;
 pub mod parallel;
 mod parsers;

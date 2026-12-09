@@ -13,11 +13,10 @@
 //! It should only be used for debugging purpose to isolate bugs
 
 use crate::caching::*;
-use crate::common::rational;
 use crate::modelling::index::{ClauseIndex, DistributionIndex, VariableIndex};
 use crate::modelling::problem::Problem;
+use crate::numeric::LogValue;
 use crate::search_state::SearchState;
-use malachite::rational::Rational;
 use search_trail::{ReversibleUsize, UsizeManager};
 
 /// Abstraction used as a typesafe way of retrieving a `Component`
@@ -78,16 +77,16 @@ pub(crate) struct Component {
     distribution_start: usize,
     /// Number of distribution in the component
     number_distribution: usize,
-    /// Maximum probability of the sub-problem represented by the component (i.e., all remaining
-    /// valid interpretation are models)
-    max_probability: Rational,
+    /// The mass of the sub-problem represented by the component, rounded up: the product of the
+    /// remaining masses of its distributions, an upper bound on its count
+    max_probability: LogValue,
     /// Representation of the component for hash
     key: CacheKey,
 }
 
 impl Component {
-    pub(crate) fn max_probability(&self) -> Rational {
-        self.max_probability.clone()
+    pub(crate) fn max_probability(&self) -> LogValue {
+        self.max_probability
     }
 
     pub(crate) fn get_cache_key(&self) -> CacheKey {
@@ -113,7 +112,7 @@ impl ComponentExtractor {
             variables_cache: vec![],
             removed_cache: vec![],
         };
-        extractor.reset_layout(g, rational(1.0));
+        extractor.reset_layout(g, LogValue::ONE);
         extractor
     }
 
@@ -123,7 +122,7 @@ impl ComponentExtractor {
         &mut self,
         g: &Problem,
         state: &mut SearchState,
-        max_probability: Rational,
+        max_probability: LogValue,
     ) {
         self.base = state.trail_mut().manage_usize(0);
         self.limit = state.trail_mut().manage_usize(1);
@@ -137,7 +136,7 @@ impl ComponentExtractor {
     }
 
     /// A single root component holding every clause and distribution of `g`
-    fn reset_layout(&mut self, g: &Problem, max_probability: Rational) {
+    fn reset_layout(&mut self, g: &Problem, max_probability: LogValue) {
         self.clauses = (0..g.number_clauses()).map(ClauseIndex).collect();
         self.clause_positions = (0..g.number_clauses()).collect();
         self.distributions = (0..g.number_distributions())
@@ -197,7 +196,7 @@ impl ComponentExtractor {
         comp_distribution_start: usize,
         comp_number_distribution: &mut usize,
         hash: &mut u64,
-        max_probability: &mut Rational,
+        max_probability: &mut LogValue,
         state: &SearchState,
     ) {
         while let Some(clause) = self.exploration_stack.pop() {
@@ -244,7 +243,8 @@ impl ComponentExtractor {
                                     self.distribution_positions[distribution.0] = new_d_pos;
                                     self.distribution_positions[moved_d.0] = current_d_pos;
                                 }
-                                *max_probability *= rational(state.remaining(distribution));
+                                *max_probability =
+                                    max_probability.mul_up(state.remaining_up(distribution));
                                 *comp_number_distribution += 1;
                                 for v in g[distribution].iter_variables() {
                                     // The values set to false are in the key: they decide the
@@ -307,7 +307,7 @@ impl ComponentExtractor {
                 let mut size = 0;
                 let mut hash: u64 = 0;
                 let mut number_distribution = 0;
-                let mut max_probability = rational(1.0);
+                let mut max_probability = LogValue::ONE;
                 self.exploration_stack.push(clause);
                 self.clauses_cache.clear();
                 self.variables_cache.clear();
@@ -547,7 +547,7 @@ mod test_component_detection {
 #[cfg(test)]
 mod cache_key_tests {
     use super::*;
-    use crate::common::{Caching, rational_to_f64};
+    use crate::common::Caching;
     use crate::modelling::builder::ProblemBuilder;
 
     /// A = {1: 0.5, 2: 0.3, 3: 0.2}, B = {4: 0.5, 5: 0.5}, and the clauses 6 <- 1, 4 and not 6:
@@ -573,7 +573,7 @@ mod cache_key_tests {
         let component = &extractor[found[0]];
         (
             component.get_cache_key(),
-            rational_to_f64(&component.max_probability()),
+            component.max_probability().to_linear(),
         )
     }
 

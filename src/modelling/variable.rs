@@ -5,14 +5,13 @@
 //! in which it is still constrained are in the search state (`crate::search_state`).
 
 use super::index::{ClauseIndex, DistributionIndex, push_if_not_last, rename_clauses};
-use malachite::rational::Rational;
 use rustc_hash::FxHashMap;
 
 /// Data structure that actually holds the data of a  variable of the input problem
 #[derive(Debug)]
 pub(crate) struct Variable {
     /// The weight of the variable. None if the variable is deterministic
-    weight: Option<Rational>,
+    weight: Option<f64>,
     /// Index of the variable in the distribution (from the initial problem, after sorting them by
     /// weight)
     index_in_distribution: Option<usize>,
@@ -43,7 +42,7 @@ impl Variable {
     }
 
     /// Sets the weight of the variable to the given value
-    pub(super) fn set_weight(&mut self, weight: Rational) {
+    pub(super) fn set_weight(&mut self, weight: f64) {
         self.weight = Some(weight);
     }
 
@@ -68,8 +67,8 @@ impl Variable {
     }
 
     /// Returns the weight of the variable
-    pub(crate) fn weight(&self) -> Option<Rational> {
-        self.weight.clone()
+    pub(crate) fn weight(&self) -> Option<f64> {
+        self.weight
     }
 
     pub(crate) fn index_in_distribution(&self) -> Option<usize> {
@@ -113,7 +112,7 @@ impl Variable {
         clauses_map: &FxHashMap<ClauseIndex, ClauseIndex>,
     ) -> Variable {
         let mut variable = Variable {
-            weight: self.weight.clone(),
+            weight: self.weight,
             index_in_distribution: self.index_in_distribution,
             distribution: self.distribution.map(|d| distributions_map[&d]),
             clauses_positive: self.clauses_positive.clone(),

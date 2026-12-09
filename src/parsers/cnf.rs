@@ -27,9 +27,7 @@
 //!     2. The head of the implications can not be a probabilistic variable
 
 use super::*;
-use crate::common::rational;
 use crate::modelling::problem::Problem;
-use malachite::rational::Rational;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
@@ -88,8 +86,8 @@ impl Parser for CnfParser {
         create_problem(&distributions, &clauses)
     }
 
-    fn distributions_from_file(&self) -> Vec<Vec<Rational>> {
-        let mut distributions: Vec<Vec<Rational>> = vec![];
+    fn distributions_from_file(&self) -> Vec<Vec<f64>> {
+        let mut distributions: Vec<Vec<f64>> = vec![];
         let file = File::open(&self.input).unwrap();
         let reader = BufReader::new(&file);
         for l in reader.lines() {
@@ -97,10 +95,10 @@ impl Parser for CnfParser {
                 Err(e) => panic!("Problem while parsing the distributions: {}", e),
                 Ok(line) => {
                     if line.starts_with("c p distribution") {
-                        let weights: Vec<Rational> = line
+                        let weights: Vec<f64> = line
                             .split_whitespace()
                             .skip(3)
-                            .map(|token| rational(token.parse::<f64>().unwrap()))
+                            .map(|token| token.parse::<f64>().unwrap())
                             .collect();
                         distributions.push(weights);
                     }

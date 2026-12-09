@@ -31,12 +31,11 @@
 
 use search_trail::{ReversibleUsize, UsizeManager};
 
-use crate::common::rational;
 use crate::components::{ComponentExtractor, ComponentIndex};
 use crate::modelling::index::{ClauseIndex, DistributionIndex, VariableIndex};
 use crate::modelling::problem::Problem;
+use crate::numeric::LogValue;
 use crate::search_state::SearchState;
-use malachite::rational::Rational;
 
 use super::modelling::literal::Literal;
 
@@ -53,7 +52,9 @@ pub(crate) struct Propagator {
     assignments: Vec<Literal>,
     base_assignments: ReversibleUsize,
     unconstrained_distributions: Vec<DistributionIndex>,
-    propagation_prob: Rational,
+    /// The mass of the last propagation (the weights of the values it set to true and the
+    /// remaining masses of the distributions it left in no clause), rounded down and up
+    propagation_prob: (LogValue, LogValue),
 }
 
 impl Propagator {
@@ -65,7 +66,7 @@ impl Propagator {
             assignments: vec![],
             base_assignments: state.trail_mut().manage_usize(0),
             unconstrained_distributions: vec![],
-            propagation_prob: rational(0.0),
+            propagation_prob: (LogValue::ZERO, LogValue::ZERO),
         }
     }
 
@@ -106,9 +107,9 @@ impl Propagator {
         }
     }
 
-    /// Returns the propagation probability of the last call to propagate
-    pub(crate) fn get_propagation_prob(&self) -> Rational {
-        self.propagation_prob.clone()
+    /// The mass of the last propagation, rounded down and up
+    pub(crate) fn get_propagation_prob(&self) -> (LogValue, LogValue) {
+        self.propagation_prob
     }
 
     /// Returns an iterator over the assignments made during the last propagation
@@ -153,7 +154,11 @@ impl Propagator {
             .any(|v| state.value(v) == Some(true))
         {
             self.unconstrained_distributions.push(distribution);
-            self.propagation_prob *= rational(state.remaining(distribution));
+            let (down, up) = self.propagation_prob;
+            self.propagation_prob = (
+                down.mul_down(state.remaining_down(distribution)),
+                up.mul_up(state.remaining_up(distribution)),
+            );
         }
     }
 
@@ -207,7 +212,7 @@ impl Propagator {
             .trail_mut()
             .set_usize(self.base_assignments, self.assignments.len());
         self.unconstrained_distributions.clear();
-        self.propagation_prob = rational(1.0);
+        self.propagation_prob = (LogValue::ONE, LogValue::ONE);
         while let Some((variable, value)) = self.propagation_stack.pop() {
             if let Some(v) = state.value(variable) {
                 if v == value {
@@ -253,7 +258,12 @@ impl Propagator {
                 }
                 if value {
                     state.set_unconstrained(distribution);
-                    self.propagation_prob *= g[variable].weight().unwrap();
+                    let weight = g[variable].weight().unwrap();
+                    let (down, up) = self.propagation_prob;
+                    self.propagation_prob = (
+                        down.mul_down(LogValue::from_linear_down(weight)),
+                        up.mul_up(LogValue::from_linear_up(weight)),
+                    );
                     for v in g[distribution]
                         .iter_variables()
                         .filter(|va| !state.is_fixed(*va) && *va != variable)
@@ -451,8 +461,12 @@ mod tests {
         let result = propagator.propagate(&problem, &mut state, ComponentIndex(0), &mut extractor);
         assert!(result.is_ok());
         assert_eq!(Some(false), state.value(VariableIndex(2)));
-        let mass = crate::common::rational_to_f64(&propagator.get_propagation_prob());
-        assert!((mass - 0.48).abs() < 1e-12, "{mass}");
+        let (down, up) = propagator.get_propagation_prob();
+        assert!(
+            down.ln() <= 0.48f64.ln() && 0.48f64.ln() <= up.ln(),
+            "{down:?} {up:?}"
+        );
+        assert!(up.ln() - down.ln() < 1e-14, "{down:?} {up:?}");
         // Only A is summed by the compiler: B has a value set to true
         assert_eq!(
             vec![DistributionIndex(0)],

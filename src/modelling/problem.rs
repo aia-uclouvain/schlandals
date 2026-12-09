@@ -11,8 +11,6 @@ use super::hashing::HashGenerator;
 use super::index::*;
 use super::literal::*;
 use super::variable::*;
-use crate::common::rational_to_f64;
-use malachite::rational::Rational;
 
 use rustc_hash::FxHashMap;
 
@@ -60,25 +58,19 @@ impl Problem {
     /// returned.
     pub(super) fn add_distributions(
         &mut self,
-        distributions: &[Vec<Rational>],
+        distributions: &[Vec<f64>],
     ) -> FxHashMap<usize, usize> {
         let mut mapping: FxHashMap<usize, usize> = FxHashMap::default();
         let mut current_start = 0;
         for (d_id, weights) in distributions.iter().enumerate() {
-            let total_mass = weights.iter().map(rational_to_f64).sum::<f64>();
-            let distribution = Distribution::new(
-                d_id,
-                VariableIndex(current_start),
-                weights.len(),
-                total_mass,
-            );
+            let distribution = Distribution::new(d_id, VariableIndex(current_start), weights.len());
             let distribution_id = DistributionIndex(self.distributions.len());
             self.distributions.push(distribution);
             let mut weight_with_ids = weights
                 .iter()
                 .enumerate()
-                .map(|(i, w)| (w.clone(), i))
-                .collect::<Vec<(Rational, usize)>>();
+                .map(|(i, w)| (*w, i))
+                .collect::<Vec<(f64, usize)>>();
             weight_with_ids.sort_by(|x, y| y.0.partial_cmp(&x.0).unwrap());
             // j is the new index while i is the initial index
             // So the variable will be store at current_start + j instead of current_start + i (+ 1
@@ -87,7 +79,7 @@ impl Problem {
                 let new_index = current_start + j;
                 let initial_index = current_start + i;
                 self.variables[new_index].set_distribution(distribution_id);
-                self.variables[new_index].set_weight(w.clone());
+                self.variables[new_index].set_weight(*w);
                 self.variables[new_index].set_distribution_index(*i);
                 mapping.insert(initial_index + 1, new_index + 1);
             }
@@ -266,7 +258,7 @@ impl Problem {
                 let mut weights = vec![0.0; distribution.iter_variables().count()];
                 for v in distribution.iter_variables() {
                     let value = self[v].index_in_distribution().unwrap();
-                    weights[value] = rational_to_f64(&self[v].weight().unwrap());
+                    weights[value] = self[v].weight().unwrap();
                 }
                 weights
             })

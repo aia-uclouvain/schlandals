@@ -31,7 +31,7 @@ impl Leaf {
         Self {
             distribution: problem[distribution].old_index(),
             value: problem[variable].index_in_distribution().unwrap(),
-            weight: problem[variable].weight().unwrap(),
+            weight: rational(problem[variable].weight().unwrap()),
         }
     }
 }

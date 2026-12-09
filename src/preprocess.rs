@@ -1,10 +1,9 @@
-use crate::common::rational;
 use crate::components::{ComponentExtractor, ComponentIndex};
 use crate::modelling::index::{ClauseIndex, DistributionIndex, VariableIndex};
 use crate::modelling::problem::*;
+use crate::numeric::LogValue;
 use crate::propagator::Propagator;
 use crate::search_state::SearchState;
-use malachite::rational::Rational;
 use rustc_hash::FxHashMap;
 
 pub(crate) struct Preprocessor<'b> {
@@ -33,9 +32,11 @@ impl<'b> Preprocessor<'b> {
         }
     }
 
-    pub(crate) fn preprocess(&mut self) -> Option<Rational> {
-        let mut p = rational(1.0);
-
+    /// Propagates the values of weight 0 (to false) and the unit clauses. Returns `None` if the
+    /// problem has no model, and otherwise the mass of the propagation, rounded down and up: the
+    /// weights of the values set to true and the remaining masses of the distributions left in
+    /// no clause.
+    pub(crate) fn preprocess(&mut self) -> Option<(LogValue, LogValue)> {
         for variable in self.problem.variables_iter() {
             if self.problem[variable].is_probabilitic()
                 && self.problem[variable].weight().unwrap() == 0.0
@@ -69,21 +70,16 @@ impl<'b> Preprocessor<'b> {
             ComponentIndex(0),
             self.component_extractor,
         ) {
-            Err(_) => return None,
-            Ok(_) => {
-                p *= self.propagator.get_propagation_prob();
-            }
-        };
-        Some(p)
+            Err(_) => None,
+            Ok(_) => Some(self.propagator.get_propagation_prob()),
+        }
     }
 }
 
-/// The problem left after preprocessing, and which distribution of the old problem each of its
-/// distributions is.
+/// The problem left after preprocessing. Each of its distributions knows its index in the input
+/// (`Distribution::old_index`).
 pub(crate) struct Reduction {
     pub(crate) problem: Problem,
-    /// For each distribution of the reduced problem, its index in the old problem
-    pub(crate) old_distributions: Vec<DistributionIndex>,
 }
 
 /// Returns the problem without what preprocessing made useless: the clauses no longer active, the
@@ -129,13 +125,8 @@ pub(crate) fn reduce(problem: &Problem, state: &SearchState) -> Reduction {
         );
         (variables, distributions)
     };
-    let mut old_distributions = vec![DistributionIndex(0); distributions.len()];
-    for (old, new) in distributions.iter() {
-        old_distributions[new.0] = *old;
-    }
     Reduction {
         problem: problem.reduced(&variables, &distributions, &clauses),
-        old_distributions,
     }
 }
 
@@ -148,6 +139,14 @@ mod tests {
         ClauseIndex(i)
     }
 
+    /// The index in the input of each distribution of `problem`
+    fn old_indices(problem: &Problem) -> Vec<usize> {
+        problem
+            .distributions_iter()
+            .map(|d| problem[d].old_index())
+            .collect()
+    }
+
     #[test]
     fn inactive_clauses_are_removed_and_the_others_renamed() {
         let problem = two_paths();
@@ -158,10 +157,7 @@ mod tests {
         // C1, C2 and C3 become 0, 1 and 2; no variable or distribution is removed.
         assert_eq!(3, reduced.number_clauses());
         assert_eq!(6, reduced.number_variables());
-        assert_eq!(
-            vec![DistributionIndex(0), DistributionIndex(1)],
-            reduction.old_distributions
-        );
+        assert_eq!(vec![0, 1], old_indices(reduced));
         assert_eq!(
             vec![lit(6), lit(-5), lit(-3)],
             reduced[c(0)].literals().to_vec()
@@ -217,7 +213,7 @@ mod tests {
         state.deactivate(c(0));
         state.deactivate(c(2));
         let reduction = reduce(&problem, &state);
-        assert_eq!(vec![DistributionIndex(1)], reduction.old_distributions);
+        assert_eq!(vec![1], old_indices(&reduction.problem));
         assert_eq!(1, reduction.problem.number_distributions());
         assert_eq!(
             VariableIndex(0),

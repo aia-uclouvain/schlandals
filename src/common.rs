@@ -1,3 +1,4 @@
+use crate::numeric::LogValue;
 use malachite::base::num::conversion::traits::RoundingFrom;
 use malachite::base::rounding_modes::RoundingMode::Nearest;
 use malachite::rational::Rational;
@@ -15,8 +16,6 @@ where
 pub(crate) fn rational_to_f64(r: &Rational) -> f64 {
     f64::rounding_from(r, Nearest).0
 }
-
-pub(crate) type Bounds = (Rational, Rational);
 
 /// The heuristic that chooses the distribution to branch on.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -54,42 +53,47 @@ pub enum Loss {
     MSE,
 }
 
-/// This structure represent a (possibly partial) solution found by the solver.
-/// It is represented by a lower- and upper-bound on the true probability.
+/// Bounds on the count of a problem found by the solver, the lower one rounded down and the
+/// upper one rounded up
 #[derive(Clone)]
 pub(crate) struct Solution {
-    /// Lower bound on the true probability
-    lower_bound: Rational,
-    /// Upper bound on the true probability
-    upper_bound: Rational,
+    lower_bound: LogValue,
+    upper_bound: LogValue,
 }
 
 impl Solution {
-    pub(crate) fn new(lower_bound: Rational, upper_bound: Rational) -> Self {
+    pub(crate) fn new(lower_bound: LogValue, upper_bound: LogValue) -> Self {
         Self {
             lower_bound,
             upper_bound,
         }
     }
 
+    /// Whether the bounds are within a factor $(1 + \varepsilon)^2$ (see
+    /// [`LogValue::is_within`]; never for $\varepsilon = 0$ unless both are 0)
     pub(crate) fn has_converged(&self, epsilon: f64) -> bool {
-        let conv_factor = rational((1.0 + epsilon + 0.0000001).powf(2.0));
-        self.upper_bound <= self.lower_bound.clone() * conv_factor
+        self.upper_bound.is_within(self.lower_bound, epsilon)
     }
 
+    /// The bounds, in log space
+    pub(crate) fn log_bounds(&self) -> (LogValue, LogValue) {
+        (self.lower_bound, self.upper_bound)
+    }
+
+    /// The bounds, the lower one rounded down and the upper one up
     pub(crate) fn bounds(&self) -> (f64, f64) {
         (
-            rational_to_f64(&self.lower_bound),
-            rational_to_f64(&self.upper_bound),
+            self.lower_bound.to_linear_down(),
+            self.upper_bound.to_linear_up(),
         )
     }
 
+    /// $\sqrt{u / \ell} - 1$, infinite when $\ell = 0$
     pub(crate) fn epsilon(&self) -> f64 {
-        let (lb, ub) = self.bounds();
-        if lb != 0.0 {
-            (ub / lb).sqrt() - 1.0
+        if self.lower_bound.is_zero() {
+            f64::INFINITY
         } else {
-            f64::MAX
+            ((self.upper_bound.ln() - self.lower_bound.ln()) / 2.0).exp_m1()
         }
     }
 }

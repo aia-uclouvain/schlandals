@@ -22,18 +22,15 @@ pub(crate) struct Distribution {
     /// The clauses in which a variable of the distribution appears, in the order in which they
     /// were added. We assume that the distribution do not appear twice in the same clause.
     clauses: Vec<ClauseIndex>,
-    /// Sum of the weights of the variables of the distribution
-    total_mass: f64,
 }
 
 impl Distribution {
-    pub(super) fn new(id: usize, first: VariableIndex, size: usize, total_mass: f64) -> Self {
+    pub(super) fn new(id: usize, first: VariableIndex, size: usize) -> Self {
         Self {
             id,
             first,
             domain_size: size,
             clauses: vec![],
-            total_mass,
         }
     }
 
@@ -48,11 +45,6 @@ impl Distribution {
     /// Returns the clauses in which a variable of the distribution appears
     pub(crate) fn clauses(&self) -> &[ClauseIndex] {
         &self.clauses
-    }
-
-    /// Returns the sum of the weights of the variables of the distribution
-    pub(crate) fn total_mass(&self) -> f64 {
-        self.total_mass
     }
 
     /// Returns the initial index of the distribution in the problem
@@ -84,7 +76,6 @@ impl Distribution {
             first: self.first,
             domain_size: self.domain_size,
             clauses: self.clauses.clone(),
-            total_mass: self.total_mass,
         };
         distribution.rename_clauses(clauses_map);
         distribution
@@ -109,7 +100,7 @@ mod tests {
 
     #[test]
     fn the_variables_of_a_distribution_are_contiguous() {
-        let mut d = Distribution::new(0, VariableIndex(3), 3, 1.0);
+        let mut d = Distribution::new(0, VariableIndex(3), 3);
         assert_eq!(
             vec![VariableIndex(3), VariableIndex(4), VariableIndex(5)],
             d.iter_variables().collect::<Vec<VariableIndex>>()
@@ -125,7 +116,7 @@ mod tests {
 
     #[test]
     fn clauses_keep_their_order_without_duplicates_and_can_be_renamed() {
-        let mut d = Distribution::new(0, VariableIndex(0), 2, 1.0);
+        let mut d = Distribution::new(0, VariableIndex(0), 2);
         for c in [1, 1, 4, 6] {
             d.add_clause(ClauseIndex(c));
         }

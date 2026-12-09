@@ -4,8 +4,8 @@
 //!
 //! [`solve`] explores the problem with the configuration of a [`SearchConfig`] and returns a
 //! [`Solution`]: a lower and an upper bound on the probability, and their geometric mean as an
-//! estimate. Without an epsilon and without a time limit the bounds are equal, up to floating
-//! point, and are the probability. With an epsilon $\varepsilon$ the search stops as soon as
+//! estimate. Without an epsilon and without a time limit the bounds differ only by the rounding
+//! (see [Rounding](#rounding)) and contain the probability. With an epsilon $\varepsilon$ the search stops as soon as
 //! the bounds $\ell \le p \le u$ satisfy $u \le \ell (1 + \varepsilon)^2$. The estimate
 //! $\sqrt{\ell u}$ is then within a factor $1 + \varepsilon$ of the probability $p$: from
 //! $\ell \le p$ and $u \le \ell (1 + \varepsilon)^2$,
@@ -15,6 +15,21 @@
 //!
 //! Statistics of the run are written to the data log when one is enabled
 //! ([`crate::diagnostics`]); the search never prints.
+//!
+//! # Rounding
+//!
+//! The counts are sums of products of non-negative weights, which the search keeps as their
+//! natural logarithms, in `f64`: the products of many small probabilities do not underflow, and
+//! [`Solution::log_lower_bound`] and [`Solution::log_upper_bound`] give them when the bounds
+//! themselves are below the smallest `f64`. Every operation on the lower bound is rounded down,
+//! and every operation on the upper bound up, so that $\ell \le p \le u$ holds despite the
+//! rounding: the lower bound is never above the upper one. Products are rounded this way by
+//! stepping to the next `f64`; sums use `exp` and `ln_1p`, and are widened by their error bound,
+//! assuming that these functions are within 2 ulps of the exact result (glibc documents at most
+//! 1). There is no subtraction: the upper bound is computed as a sum of products too (see
+//! [`crate::compilation`]), so no small bound loses its precision to a difference of masses. The
+//! test of the epsilon is rounded the safe way: the search never stops with bounds wider than
+//! $(1 + \varepsilon)^2$.
 //!
 //! # Stopping on the global bounds
 //!
@@ -52,8 +67,7 @@
 //! multiplies both bounds by the same factor, which the test can ignore.
 //!
 //! The search keeps $R_j$ and $P_j$ for each sub-problem of the path, and the test is one pass up
-//! the path, in floating point (products of rationals along the path would cost more than the
-//! search), with a margin of $10^{-9}$ for the rounding errors; the bounds returned are exact. When it passes, every sub-problem stops at its next value, and the bounds returned
+//! the path, with the operations of the bounds (see the rounding below). When it passes, every sub-problem stops at its next value, and the bounds returned
 //! at the root are those tested (or tighter). A sub-problem whose exploration is cut that way
 //! keeps its earlier exploration in the cache, if it had one: the sub-problems finished before
 //! used it.
@@ -120,6 +134,7 @@ use crate::components::ComponentExtractor;
 use crate::diagnostics;
 use crate::error::{Error, Result};
 use crate::modelling::problem::Problem;
+use crate::numeric::LogValue;
 use crate::propagator::Propagator;
 use crate::search_state::SearchState;
 use crate::solver::{GenericSolver, SolverParameters, generic_solver};
@@ -207,42 +222,62 @@ impl SearchConfig {
 /// Bounds on the probability of a problem, found by [`solve`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Solution {
-    lower_bound: f64,
-    upper_bound: f64,
+    lower_bound: LogValue,
+    upper_bound: LogValue,
 }
 
 impl Solution {
     /// The solution with these bounds
-    pub(crate) fn new(lower_bound: f64, upper_bound: f64) -> Self {
+    pub(crate) fn new(lower_bound: LogValue, upper_bound: LogValue) -> Self {
         Self {
             lower_bound,
             upper_bound,
         }
     }
 
-    /// A lower bound on the probability
+    /// A lower bound on the probability, rounded down: 0 if it is below the smallest `f64` (see
+    /// [`Solution::log_lower_bound`])
     pub fn lower_bound(&self) -> f64 {
-        self.lower_bound
+        self.lower_bound.to_linear_down()
     }
 
-    /// An upper bound on the probability
+    /// An upper bound on the probability, rounded up
     pub fn upper_bound(&self) -> f64 {
-        self.upper_bound
+        self.upper_bound.to_linear_up()
+    }
+
+    /// The natural logarithm of the lower bound, $-\infty$ for 0: it does not underflow
+    pub fn log_lower_bound(&self) -> f64 {
+        self.lower_bound.ln()
+    }
+
+    /// The natural logarithm of the upper bound
+    pub fn log_upper_bound(&self) -> f64 {
+        self.upper_bound.ln()
     }
 
     /// The geometric mean of the bounds, $\sqrt{\ell u}$
     pub fn estimate(&self) -> f64 {
-        (self.lower_bound * self.upper_bound).sqrt()
+        self.log_estimate().exp()
+    }
+
+    /// The natural logarithm of the estimate, $(\ln \ell + \ln u) / 2$
+    pub fn log_estimate(&self) -> f64 {
+        if self.lower_bound.is_zero() {
+            f64::NEG_INFINITY
+        } else {
+            (self.lower_bound.ln() + self.upper_bound.ln()) / 2.0
+        }
     }
 
     /// The smallest $\varepsilon$ such that the estimate is within a factor $1 + \varepsilon$ of
     /// any value between the bounds $\ell$ and $u$: $\sqrt{u / \ell} - 1$, infinite when
     /// $\ell = 0$.
     pub fn epsilon(&self) -> f64 {
-        if self.lower_bound > 0.0 {
-            (self.upper_bound / self.lower_bound).sqrt() - 1.0
-        } else {
+        if self.lower_bound.is_zero() {
             f64::INFINITY
+        } else {
+            ((self.upper_bound.ln() - self.lower_bound.ln()) / 2.0).exp_m1()
         }
     }
 }
@@ -281,7 +316,7 @@ pub fn solve(problem: &Arc<Problem>, config: &SearchConfig) -> Result<Solution> 
             unreachable!("a compiler was built for a search")
         }
     };
-    let (lower_bound, upper_bound) = solution.bounds();
+    let (lower_bound, upper_bound) = solution.log_bounds();
     Ok(Solution::new(lower_bound, upper_bound))
 }
 
@@ -303,10 +338,24 @@ mod tests {
 
     #[test]
     fn the_estimate_is_the_geometric_mean_of_the_bounds() {
-        let s = Solution::new(0.25, 1.0);
+        let w = LogValue::from_linear;
+        let s = Solution::new(w(0.25), w(1.0));
         assert!((s.estimate() - 0.5).abs() < 1e-12);
         assert!((s.epsilon() - 1.0).abs() < 1e-12);
-        assert_eq!(f64::INFINITY, Solution::new(0.0, 0.5).epsilon());
+        assert!((s.log_estimate() - 0.5f64.ln()).abs() < 1e-12);
+        let zero = Solution::new(LogValue::ZERO, w(0.5));
+        assert_eq!(f64::INFINITY, zero.epsilon());
+        assert_eq!(
+            (0.0, f64::NEG_INFINITY),
+            (zero.estimate(), zero.log_estimate())
+        );
+        // Far below the smallest f64, the bounds are 0 and the logarithms are kept
+        let tiny = Solution::new(LogValue::from_ln(-2000.0), LogValue::from_ln(-1999.0));
+        assert_eq!(0.0, tiny.lower_bound());
+        assert_eq!(
+            (-2000.0, -1999.0),
+            (tiny.log_lower_bound(), tiny.log_upper_bound())
+        );
     }
 
     #[test]

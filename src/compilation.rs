@@ -37,8 +37,8 @@
 //! A term counts the models with $v$, the values that propagation forced, any value of the
 //! distributions in no clause, and a model of each sub-component found below.
 //!
-//! **Upper bound.** The search adds up the non-models it finds, $\mathrm{Out}(C)$, and the upper
-//! bound is $\mathrm{UB}(C) = M(C) - \mathrm{Out}(C)$. For an explored value $v$:
+//! **Upper bound.** The non-models found, $\mathrm{Out}(C)$, give the upper bound
+//! $\mathrm{UB}(C) = M(C) - \mathrm{Out}(C)$. For an explored value $v$:
 //!
 //! 1. if propagation fails, all the assignments with $v$ are non-models: $w_v U$;
 //! 2. if it succeeds, the non-models with $v$ are those that propagation excluded,
@@ -58,13 +58,16 @@
 //!   \sum_{v \text{ explored, propagation succeeds}} p_v \prod_{\text{sub}} \mathrm{UB}(\text{sub}).$$
 //! When the lower bound of a branch is already 0 after some sub-components, the others are not
 //! explored, and their upper bound is their mass: $\mathrm{UB}(\text{sub}) = M(\text{sub})$.
+//! The search computes the upper bound in this last form, a sum of products of non-negative
+//! numbers: in floating point, the difference $M(C) - \mathrm{Out}(C)$ would lose the precision of
+//! the small bounds.
 //!
 //! **At the root.** Preprocessing sets values to true and leaves distributions in no clause,
 //! whose weights multiply to $I$, and excludes assignments of weight $O$; $T$ is the mass of the
-//! problem and $R$ the problem that preprocessing leaves. The search returns
+//! problem and $R$ the problem that preprocessing leaves. The bounds of the problem are
 //! $\ell = I \thinspace \mathrm{In}(R)$ and $u = T - \big(O + I \thinspace \mathrm{Out}(R)\big)$.
 //! By the same argument as in case 2, $T - O = I \thinspace M(R)$, so
-//! $u = I \thinspace \mathrm{UB}(R)$.
+//! $u = I \thinspace \mathrm{UB}(R)$, which is how the search computes it.
 //!
 //! **The circuits.** $\mathrm{In}$ and $\mathrm{UB}$ are sums of products of weights, recorded
 //! from the cache as two circuits. The lower-bound circuit has, for each sub-problem, a sum with

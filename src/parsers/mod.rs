@@ -4,7 +4,6 @@ pub(crate) mod uai;
 
 use crate::modelling::builder::ProblemBuilder;
 use crate::modelling::problem::Problem;
-use malachite::rational::Rational;
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -16,7 +15,7 @@ use uai::*;
 
 pub(crate) trait Parser {
     fn problem_from_file(&self) -> crate::error::Result<Problem>;
-    fn distributions_from_file(&self) -> Vec<Vec<Rational>>;
+    fn distributions_from_file(&self) -> Vec<Vec<f64>>;
 }
 
 pub(crate) fn parser_from_input(
@@ -84,12 +83,12 @@ pub fn read_problem(path: impl AsRef<Path>, query: Option<&str>) -> crate::error
 /// Builds the problem with the given distributions and clauses (see
 /// `crate::modelling::builder::ProblemBuilder` for the encoding).
 pub(crate) fn create_problem(
-    distributions: &[Vec<Rational>],
+    distributions: &[Vec<f64>],
     clauses: &[Vec<isize>],
 ) -> crate::error::Result<Problem> {
     let mut builder = ProblemBuilder::new();
     for distribution in distributions.iter() {
-        builder.add_distribution_rational(distribution.clone())?;
+        builder.add_distribution(distribution.clone())?;
     }
     for clause in clauses.iter() {
         builder.add_clause(clause.clone())?;
