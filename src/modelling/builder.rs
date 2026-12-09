@@ -144,7 +144,7 @@ impl ProblemBuilder {
             .unwrap_or(0)
             .max(number_probabilistic);
         let mut hashes = HashGenerator::new(self.seed);
-        let mut problem = Problem::new(number_variables, &mut hashes);
+        let mut problem = Problem::new(number_variables, &mut hashes, self.seed);
         let variable_mapping = problem.add_distributions(&self.distributions);
         for clause in self.clauses.iter() {
             let literals = clause
@@ -165,7 +165,9 @@ impl ProblemBuilder {
 impl Problem {
     /// The same problem with other weights: `weights[d]` gives the weights of the values of
     /// distribution `d`, in the order of the input (as [`Problem::weights`] returns them). The
-    /// problem is built again, with the default seed, so it must not be a reduced one.
+    /// problem is built again, with the seed it was built with (see
+    /// [`ProblemBuilder::with_seed`]): it is the problem that the builder gives for these weights.
+    /// It must not be a reduced one.
     ///
     /// # Errors
     ///
@@ -190,7 +192,7 @@ impl Problem {
                 )));
             }
         }
-        let mut builder = ProblemBuilder::new();
+        let mut builder = ProblemBuilder::new().with_seed(self.seed());
         for distribution in weights {
             builder.add_distribution(distribution.clone())?;
         }
@@ -350,6 +352,34 @@ mod tests {
         };
         assert_eq!(sorted(&problem), sorted(&reweighted));
         assert_eq!(problem.number_variables(), reweighted.number_variables());
+    }
+
+    #[test]
+    fn with_weights_keeps_the_seed() {
+        // Reweighting a problem built with seed 7 gives the problem that the builder gives with
+        // seed 7 and the new weights, hash values included (they were those of the default seed)
+        let build = |weights: [f64; 2], seed: u64| {
+            let mut builder = ProblemBuilder::new().with_seed(seed);
+            builder.add_distribution(weights.to_vec()).unwrap();
+            builder.add_clause(vec![3, -1]).unwrap();
+            builder.add_clause(vec![-3]).unwrap();
+            builder.build()
+        };
+        let hashes = |p: &Problem| -> Vec<u64> {
+            p.variables_iter()
+                .map(|v| p[v].hash())
+                .chain(p.clauses_iter().map(|c| p[c].hash()))
+                .collect()
+        };
+        let reweighted = build([0.5, 0.5], 7)
+            .with_weights(&[vec![0.2, 0.8]])
+            .unwrap();
+        assert_eq!(7, reweighted.seed());
+        assert_eq!(hashes(&build([0.2, 0.8], 7)), hashes(&reweighted));
+        assert_ne!(
+            hashes(&build([0.2, 0.8], DEFAULT_SEED)),
+            hashes(&reweighted)
+        );
     }
 
     #[test]

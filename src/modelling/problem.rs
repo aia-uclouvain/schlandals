@@ -28,20 +28,28 @@ pub struct Problem {
     /// parent (second) of the new clause: holds the index of the last new clause it was linked to,
     /// plus one.
     link_marks: Vec<(usize, usize)>,
+    /// The seed of the hash values of the variables and clauses (see `ProblemBuilder::with_seed`)
+    seed: u64,
 }
 
 impl Problem {
     // --- PROBLEM CREATION --- //
 
-    /// Creates a new empty implication problem
-    pub(super) fn new(n_var: usize, hashes: &mut HashGenerator) -> Self {
+    /// Creates a new empty implication problem, whose hash values `hashes` draws from `seed`
+    pub(super) fn new(n_var: usize, hashes: &mut HashGenerator, seed: u64) -> Self {
         let variables = (0..n_var).map(|_| Variable::new(hashes.next())).collect();
         Self {
             variables,
             clauses: vec![],
             distributions: vec![],
             link_marks: vec![],
+            seed,
         }
+    }
+
+    /// The seed of the hash values of the variables and clauses
+    pub(crate) fn seed(&self) -> u64 {
+        self.seed
     }
 
     /// Add a distribution to the problem. In this case, a distribution is a set of probabilistic
@@ -227,6 +235,7 @@ impl Problem {
             clauses,
             distributions,
             link_marks: vec![],
+            seed: self.seed,
         }
     }
 
