@@ -2,15 +2,16 @@ use crate::common::Caching;
 use crate::modelling::index::{ClauseIndex, VariableIndex};
 use crate::modelling::problem::Problem;
 use crate::search_state::SearchState;
+use crate::semiring::OrderedSemiring;
 use std::hash::Hash;
 
-pub(crate) struct CachingScheme {
-    strategy: Box<dyn CachingStrategy + Sync + Send>,
+pub(crate) struct CachingScheme<S> {
+    strategy: Box<dyn CachingStrategy<S> + Sync + Send>,
 }
 
-impl CachingScheme {
+impl<S: OrderedSemiring> CachingScheme<S> {
     pub(crate) fn new(caching: Caching) -> Self {
-        let strategy: Box<dyn CachingStrategy + Sync + Send> = match caching {
+        let strategy: Box<dyn CachingStrategy<S> + Sync + Send> = match caching {
             Caching::Hybrid => Box::<Hybrid>::default(),
             Caching::OmitBinary => Box::<OmitBinary>::default(),
             Caching::OmitImplicit => Box::<OmitImplicit>::default(),
@@ -29,7 +30,7 @@ impl CachingScheme {
         variables: &[VariableIndex],
         removed: &[VariableIndex],
         hash: u64,
-        state: &SearchState,
+        state: &SearchState<S>,
     ) -> CacheKey {
         let mut repr = self
             .strategy
@@ -76,13 +77,13 @@ impl PartialEq for CacheKey {
 
 impl Eq for CacheKey {}
 
-pub(crate) trait CachingStrategy {
+pub(crate) trait CachingStrategy<S: OrderedSemiring> {
     fn get_representation(
         &self,
         problem: &Problem,
         clauses: &[ClauseIndex],
         variables: &[VariableIndex],
-        state: &SearchState,
+        state: &SearchState<S>,
     ) -> Vec<usize>;
     fn init(&mut self, number_clauses: usize, number_vars: usize);
 }
@@ -90,13 +91,13 @@ pub(crate) trait CachingStrategy {
 #[derive(Default)]
 pub(crate) struct Hybrid {}
 
-impl CachingStrategy for Hybrid {
+impl<S: OrderedSemiring> CachingStrategy<S> for Hybrid {
     fn get_representation(
         &self,
         _problem: &Problem,
         clauses: &[ClauseIndex],
         variables: &[VariableIndex],
-        _state: &SearchState,
+        _state: &SearchState<S>,
     ) -> Vec<usize> {
         let mut a = variables.iter().map(|v| v.0).collect::<Vec<usize>>();
         let mut b = clauses.iter().map(|c| c.0).collect::<Vec<usize>>();
@@ -111,13 +112,13 @@ impl CachingStrategy for Hybrid {
 #[derive(Default)]
 pub(crate) struct OmitBinary {}
 
-impl CachingStrategy for OmitBinary {
+impl<S: OrderedSemiring> CachingStrategy<S> for OmitBinary {
     fn get_representation(
         &self,
         problem: &Problem,
         clauses: &[ClauseIndex],
         variables: &[VariableIndex],
-        _state: &SearchState,
+        _state: &SearchState<S>,
     ) -> Vec<usize> {
         let mut a = variables.iter().map(|v| v.0).collect::<Vec<usize>>();
         let mut b = clauses
@@ -137,13 +138,13 @@ impl CachingStrategy for OmitBinary {
 #[derive(Default)]
 pub(crate) struct OmitImplicit {}
 
-impl CachingStrategy for OmitImplicit {
+impl<S: OrderedSemiring> CachingStrategy<S> for OmitImplicit {
     fn get_representation(
         &self,
         problem: &Problem,
         clauses: &[ClauseIndex],
         variables: &[VariableIndex],
-        state: &SearchState,
+        state: &SearchState<S>,
     ) -> Vec<usize> {
         let mut a = variables.iter().map(|v| v.0).collect::<Vec<usize>>();
         let mut b = clauses

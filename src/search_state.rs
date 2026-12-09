@@ -5,7 +5,7 @@
 //! of the problem, the reversible values the search reads and updates: the value of a variable
 //! and the clauses in which it is still constrained; whether a clause is active, its constrained
 //! parents and children, and the counters of the {f,t}-reachability; the number of unfixed values,
-//! the remaining probability mass and the constraining clauses of a distribution. They are indexed
+//! the remaining mass (in the semiring of the labels) and the constraining clauses of a distribution. They are indexed
 //! by the same `VariableIndex`, `ClauseIndex` and `DistributionIndex` as the problem.
 //!
 //! It also holds the label of each probabilistic variable, rounded to nearest, down and up, taken
@@ -27,11 +27,11 @@ use crate::modelling::index::{ClauseIndex, DistributionIndex, VariableIndex};
 use crate::modelling::labels::Labels;
 use crate::modelling::literal::Literal;
 use crate::modelling::problem::Problem;
-use crate::semiring::{LogProbability, Rounding};
+use crate::semiring::{OrderedSemiring, Rounding};
 use crate::sparse_set::SparseSet;
 use search_trail::{
-    BoolManager, F64Manager, OptionBoolManager, ReversibleBool, ReversibleF64,
-    ReversibleOptionBool, ReversibleUsize, SaveAndRestore, StateManager, UsizeManager,
+    BoolManager, OptionBoolManager, ReversibleBool, ReversibleOptionBool, ReversibleUsize,
+    SaveAndRestore, StateManager, UsizeManager,
 };
 
 /// The search state of a variable
@@ -61,29 +61,57 @@ struct ClauseState {
     parents: SparseSet<ClauseIndex>,
 }
 
+/// A reversible value of any type: the values it took along the current branch of the search,
+/// the last one current. The trail restores the length of the stack, and the values above it are
+/// dropped by the next `set`.
+struct ReversibleStack<T> {
+    values: Vec<T>,
+    length: ReversibleUsize,
+}
+
+impl<T> ReversibleStack<T> {
+    fn new(value: T, trail: &mut StateManager) -> Self {
+        Self {
+            values: vec![value],
+            length: trail.manage_usize(1),
+        }
+    }
+
+    fn get(&self, trail: &StateManager) -> &T {
+        &self.values[trail.get_usize(self.length) - 1]
+    }
+
+    fn set(&mut self, value: T, trail: &mut StateManager) {
+        let length = trail.get_usize(self.length);
+        self.values.truncate(length);
+        self.values.push(value);
+        trail.set_usize(self.length, length + 1);
+    }
+}
+
 /// The search state of a distribution
-struct DistributionState {
+struct DistributionState<S> {
     /// Number of unfixed variables in the distribution
     size: ReversibleUsize,
     /// The clauses still constraining the distribution
     clauses: SparseSet<ClauseIndex>,
-    /// The logarithm of the sum of the labels of the variables of the distribution not set to
-    /// false, rounded down and up. Recomputed from the labels when a value is removed, never by
-    /// subtracting it: a difference of masses loses the precision of the small ones.
-    remaining_down: ReversibleF64,
-    remaining_up: ReversibleF64,
+    /// The $\oplus$ of the labels of the variables of the distribution not set to false, rounded
+    /// down and up. Recomputed from the labels when a value is removed, never by subtracting it: a
+    /// difference of masses loses the precision of the small ones (and a semiring has no
+    /// subtraction).
+    remaining: ReversibleStack<(S, S)>,
 }
 
-pub(crate) struct SearchState {
+pub(crate) struct SearchState<S> {
     trail: StateManager,
     variables: Vec<VariableState>,
     clauses: Vec<ClauseState>,
-    distributions: Vec<DistributionState>,
+    distributions: Vec<DistributionState<S>>,
     /// For each variable, the clauses in which one of its literals is watched
     watchers: Vec<Vec<ClauseIndex>>,
     /// The label of each variable, rounded to nearest, down and up ($\bar 1$ for a
     /// deterministic variable, which has none)
-    labels: Vec<[LogProbability; 3]>,
+    labels: Vec<[S; 3]>,
 }
 
 /// The position of the labels rounded with `rounding` in the entries of `SearchState::labels`
@@ -100,35 +128,37 @@ fn sparse_set_of(elements: &[ClauseIndex], trail: &mut StateManager) -> SparseSe
     SparseSet::from_distinct(elements, trail)
 }
 
-impl SearchState {
+impl<S: OrderedSemiring> SearchState<S> {
     /// Creates the initial search state of the problem, with the labels `labels` (given in the
     /// order of the input, which may be that of a problem `problem` was reduced from): no variable
     /// is fixed, every clause is active and every distribution has all its mass.
-    pub(crate) fn new(problem: &Problem, labels: &Labels<LogProbability>) -> Self {
+    pub(crate) fn new(problem: &Problem, labels: &Labels<S>) -> Self {
         let mut trail = StateManager::default();
-        let labels: Vec<[LogProbability; 3]> = problem
+        let labels: Vec<[S; 3]> = problem
             .variables_iter()
             .map(|v| match problem[v].distribution() {
-                None => [LogProbability::ONE; 3],
+                None => [S::one(), S::one(), S::one()],
                 Some(d) => {
                     let (d, value) = (
                         problem[d].old_index(),
                         problem[v].index_in_distribution().unwrap(),
                     );
                     [Rounding::Nearest, Rounding::Down, Rounding::Up]
-                        .map(|r| *labels.rounded(d, value, r))
+                        .map(|r| labels.rounded(d, value, r).clone())
                 }
             })
             .collect();
-        let mass = |d: DistributionIndex, rounding: Rounding| {
-            let labels = problem[d]
-                .iter_variables()
-                .map(|v| labels[v.0][position(rounding)]);
-            match rounding {
-                Rounding::Down => LogProbability::sum_down(labels),
-                _ => LogProbability::sum_up(labels),
-            }
-            .ln()
+        let mass = |d: DistributionIndex| {
+            let all = &labels;
+            let labels = |rounding| {
+                problem[d]
+                    .iter_variables()
+                    .map(move |v| all[v.0][position(rounding)].clone())
+            };
+            (
+                S::sum_down(labels(Rounding::Down)),
+                S::sum_up(labels(Rounding::Up)),
+            )
         };
         let variables = problem
             .variables_iter()
@@ -159,8 +189,7 @@ impl SearchState {
             .map(|d| DistributionState {
                 size: trail.manage_usize(problem[d].domain_size),
                 clauses: sparse_set_of(problem[d].clauses(), &mut trail),
-                remaining_down: trail.manage_f64(mass(d, Rounding::Down)),
-                remaining_up: trail.manage_f64(mass(d, Rounding::Up)),
+                remaining: ReversibleStack::new(mass(d), &mut trail),
             })
             .collect();
         let mut state = Self {
@@ -408,35 +437,37 @@ impl SearchState {
             .get_usize(self.distributions[distribution.0].size)
     }
 
-    /// The sum of the weights of the variables of the distribution not set to false, rounded down
-    pub(crate) fn remaining_down(&self, distribution: DistributionIndex) -> LogProbability {
-        LogProbability::from_ln(
-            self.trail
-                .get_f64(self.distributions[distribution.0].remaining_down),
-        )
+    /// The $\oplus$ of the labels of the variables of the distribution not set to false, rounded
+    /// down
+    pub(crate) fn remaining_down(&self, distribution: DistributionIndex) -> &S {
+        &self.distributions[distribution.0]
+            .remaining
+            .get(&self.trail)
+            .0
     }
 
-    /// The sum of the weights of the variables of the distribution not set to false, rounded up
-    pub(crate) fn remaining_up(&self, distribution: DistributionIndex) -> LogProbability {
-        LogProbability::from_ln(
-            self.trail
-                .get_f64(self.distributions[distribution.0].remaining_up),
-        )
+    /// The $\oplus$ of the labels of the variables of the distribution not set to false, rounded
+    /// up
+    pub(crate) fn remaining_up(&self, distribution: DistributionIndex) -> &S {
+        &self.distributions[distribution.0]
+            .remaining
+            .get(&self.trail)
+            .1
     }
 
     /// The label of the probabilistic `variable`, rounded to nearest
-    pub(crate) fn label(&self, variable: VariableIndex) -> LogProbability {
-        self.labels[variable.0][position(Rounding::Nearest)]
+    pub(crate) fn label(&self, variable: VariableIndex) -> &S {
+        &self.labels[variable.0][position(Rounding::Nearest)]
     }
 
     /// The label of the probabilistic `variable`, rounded down
-    pub(crate) fn label_down(&self, variable: VariableIndex) -> LogProbability {
-        self.labels[variable.0][position(Rounding::Down)]
+    pub(crate) fn label_down(&self, variable: VariableIndex) -> &S {
+        &self.labels[variable.0][position(Rounding::Down)]
     }
 
     /// The label of the probabilistic `variable`, rounded up
-    pub(crate) fn label_up(&self, variable: VariableIndex) -> LogProbability {
-        self.labels[variable.0][position(Rounding::Up)]
+    pub(crate) fn label_up(&self, variable: VariableIndex) -> &S {
+        &self.labels[variable.0][position(Rounding::Up)]
     }
 
     /// Accounts for a value of `distribution` just set to false
@@ -446,13 +477,11 @@ impl SearchState {
                 .iter_variables()
                 .filter(|v| self.value(*v) != Some(false))
         };
-        let down = LogProbability::sum_down(remaining().map(|v| self.label_down(v))).ln();
-        let up = LogProbability::sum_up(remaining().map(|v| self.label_up(v))).ln();
-        let state = &self.distributions[distribution.0];
-        let (remaining_down, remaining_up, size) =
-            (state.remaining_down, state.remaining_up, state.size);
-        self.trail.set_f64(remaining_down, down);
-        self.trail.set_f64(remaining_up, up);
+        let down = S::sum_down(remaining().map(|v| self.label_down(v).clone()));
+        let up = S::sum_up(remaining().map(|v| self.label_up(v).clone()));
+        let state = &mut self.distributions[distribution.0];
+        state.remaining.set((down, up), &mut self.trail);
+        let size = state.size;
         let old_size = self.trail.get_usize(size);
         self.trail.set_usize(size, old_size - 1);
     }
@@ -522,7 +551,7 @@ impl SearchState {
     }
 }
 
-impl SaveAndRestore for SearchState {
+impl<S> SaveAndRestore for SearchState<S> {
     fn save_state(&mut self) {
         self.trail.save_state();
     }
@@ -536,6 +565,7 @@ impl SaveAndRestore for SearchState {
 mod tests {
     use super::*;
     use crate::modelling::problem::examples::{lit, two_paths, two_paths_labels};
+    use crate::semiring::{LogProbability, MaxLogProbability};
 
     // Indexes in `two_paths`: variables 1..6 of the input are 0..5, clauses C0..C3 are 0..3.
     const V1: VariableIndex = VariableIndex(0);
@@ -556,7 +586,11 @@ mod tests {
 
     /// Whether the remaining mass of `distribution`, rounded down and up, is `mass` up to
     /// rounding
-    fn has_mass(state: &SearchState, distribution: DistributionIndex, mass: f64) -> bool {
+    fn has_mass(
+        state: &SearchState<LogProbability>,
+        distribution: DistributionIndex,
+        mass: f64,
+    ) -> bool {
         let (down, up) = (
             state.remaining_down(distribution),
             state.remaining_up(distribution),
@@ -672,7 +706,7 @@ mod tests {
         assert!(state.has_deterministic_in_body(c(1)));
     }
 
-    fn watched(state: &SearchState, variable: VariableIndex) -> Vec<usize> {
+    fn watched(state: &SearchState<LogProbability>, variable: VariableIndex) -> Vec<usize> {
         (0..state.number_watchers(variable))
             .map(|i| state.watched_clause(variable, i).0)
             .collect()
@@ -800,5 +834,41 @@ mod tests {
         state.decrement_deterministic_in_body_of_negative_occurrences(V5);
         assert!(!state.has_deterministic_in_body(c(1)));
         assert!(state.has_deterministic_in_body(c(3)));
+    }
+
+    #[test]
+    fn a_reversible_stack_restores_its_values_and_drops_the_dead_ones() {
+        let mut trail = StateManager::default();
+        let mut stack = ReversibleStack::new(String::from("a"), &mut trail);
+        trail.save_state();
+        stack.set(String::from("b"), &mut trail);
+        trail.save_state();
+        stack.set(String::from("c"), &mut trail);
+        assert_eq!("c", stack.get(&trail));
+        trail.restore_state();
+        assert_eq!("b", stack.get(&trail));
+        // After the backtrack, "c" is dead: the next value replaces it
+        stack.set(String::from("d"), &mut trail);
+        assert_eq!("d", stack.get(&trail));
+        assert_eq!(3, stack.values.len());
+        trail.restore_state();
+        assert_eq!("a", stack.get(&trail));
+    }
+
+    #[test]
+    fn the_masses_are_those_of_the_semiring_of_the_labels() {
+        // two_paths in the max semiring: the mass of a distribution is its largest label left
+        let problem = two_paths();
+        let labels =
+            Labels::<MaxLogProbability>::from_weights(&problem, &[vec![0.6, 0.4], vec![0.7, 0.3]])
+                .unwrap();
+        let mut state = SearchState::new(&problem, &labels);
+        let mass = |state: &SearchState<MaxLogProbability>| state.remaining_up(D0).ln().exp();
+        assert!((mass(&state) - 0.6).abs() < 1e-12);
+        state.save_state();
+        state.set_variable(&problem, V1, false);
+        assert!((mass(&state) - 0.4).abs() < 1e-12);
+        state.restore_state();
+        assert!((mass(&state) - 0.6).abs() < 1e-12);
     }
 }

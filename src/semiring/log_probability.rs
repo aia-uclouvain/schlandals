@@ -284,6 +284,11 @@ impl OrderedSemiring for LogProbability {
         LogProbability::is_within(*self, *lower, epsilon)
     }
 
+    /// The probability, 0 below the smallest `f64`
+    fn diagnostic_value(&self) -> Option<f64> {
+        Some(self.to_linear())
+    }
+
     fn sum_down(values: impl IntoIterator<Item = Self>) -> Self {
         LogProbability::sum_down(values)
     }

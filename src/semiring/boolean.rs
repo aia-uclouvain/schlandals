@@ -57,6 +57,11 @@ impl OrderedSemiring for Boolean {
     fn is_within(&self, lower: &Self, _epsilon: f64) -> bool {
         self.leq(lower)
     }
+
+    /// 1 for $\top$ (a model exists), 0 for $\bot$
+    fn diagnostic_value(&self) -> Option<f64> {
+        Some(if self.0 { 1.0 } else { 0.0 })
+    }
 }
 
 impl FromWeight for Boolean {

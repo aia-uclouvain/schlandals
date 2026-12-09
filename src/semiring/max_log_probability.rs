@@ -71,6 +71,11 @@ impl OrderedSemiring for MaxLogProbability {
     fn is_within(&self, lower: &Self, epsilon: f64) -> bool {
         self.0.is_within(lower.0, epsilon)
     }
+
+    /// The weight of the model, 0 below the smallest `f64`
+    fn diagnostic_value(&self) -> Option<f64> {
+        Some(self.0.to_linear())
+    }
 }
 
 impl FromWeight for MaxLogProbability {

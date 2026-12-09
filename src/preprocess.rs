@@ -3,26 +3,27 @@ use crate::modelling::index::{ClauseIndex, DistributionIndex, VariableIndex};
 use crate::modelling::problem::*;
 use crate::propagator::Propagator;
 use crate::search_state::SearchState;
-use crate::semiring::LogProbability;
+use crate::semiring::OrderedSemiring;
 use rustc_hash::FxHashMap;
+use std::cmp::Ordering;
 
-pub(crate) struct Preprocessor<'b> {
+pub(crate) struct Preprocessor<'b, S> {
     /// Implication problem of the input CNF formula
     problem: &'b Problem,
     /// State manager that allows to retrieve previous values when backtracking in the search tree
-    state: &'b mut SearchState,
+    state: &'b mut SearchState<S>,
     /// The propagator
-    propagator: &'b mut Propagator,
+    propagator: &'b mut Propagator<S>,
     /// component extractor
-    component_extractor: &'b mut ComponentExtractor,
+    component_extractor: &'b mut ComponentExtractor<S>,
 }
 
-impl<'b> Preprocessor<'b> {
+impl<'b, S: OrderedSemiring> Preprocessor<'b, S> {
     pub(crate) fn new(
         problem: &'b Problem,
-        state: &'b mut SearchState,
-        propagator: &'b mut Propagator,
-        component_extractor: &'b mut ComponentExtractor,
+        state: &'b mut SearchState<S>,
+        propagator: &'b mut Propagator<S>,
+        component_extractor: &'b mut ComponentExtractor<S>,
     ) -> Self {
         Self {
             problem,
@@ -36,7 +37,7 @@ impl<'b> Preprocessor<'b> {
     /// the problem has no model, and otherwise the mass of the propagation, rounded down and up:
     /// the labels of the values set to true and the remaining masses of the distributions left in
     /// no clause.
-    pub(crate) fn preprocess(&mut self) -> Option<(LogProbability, LogProbability)> {
+    pub(crate) fn preprocess(&mut self) -> Option<(S, S)> {
         for variable in self.problem.variables_iter() {
             if self.problem[variable].is_probabilitic() && self.state.label(variable).is_zero() {
                 self.propagator.add_to_propagation_stack(variable, false);
@@ -87,7 +88,7 @@ pub(crate) struct Reduction {
 ///
 /// The values of each distribution are placed from the largest label to the smallest, the values
 /// of equal labels in the order of the input: the search tries them in that order.
-pub(crate) fn reduce(problem: &Problem, state: &SearchState) -> Reduction {
+pub(crate) fn reduce<S: OrderedSemiring>(problem: &Problem, state: &SearchState<S>) -> Reduction {
     fn numbered<I: Copy + Eq + std::hash::Hash>(
         kept: impl Iterator<Item = I>,
         new: fn(usize) -> I,
@@ -106,7 +107,7 @@ pub(crate) fn reduce(problem: &Problem, state: &SearchState) -> Reduction {
             kept.chunk_by_mut(|a, b| problem[*a].distribution() == problem[*b].distribution())
         {
             if problem[values[0]].is_probabilitic() {
-                values.sort_by(|a, b| state.label(*b).ln().total_cmp(&state.label(*a).ln()));
+                values.sort_by(|a, b| decreasing(state.label(*a), state.label(*b)));
             }
         }
         kept.into_iter()
@@ -146,6 +147,16 @@ pub(crate) fn reduce(problem: &Problem, state: &SearchState) -> Reduction {
     };
     Reduction {
         problem: problem.reduced(&variables, &distributions, &clauses),
+    }
+}
+
+/// The order of `a` and `b` from the largest to the smallest, for the order of the semiring, which
+/// must be total for the labels: equal when each is at most the other
+fn decreasing<S: OrderedSemiring>(a: &S, b: &S) -> Ordering {
+    match (a.leq(b), b.leq(a)) {
+        (true, false) => Ordering::Greater,
+        (false, true) => Ordering::Less,
+        _ => Ordering::Equal,
     }
 }
 
@@ -319,5 +330,17 @@ mod tests {
             down.ln() <= 0.5f64.ln() && 0.5f64.ln() <= up.ln(),
             "{down:?} {up:?}"
         );
+    }
+
+    #[test]
+    fn the_order_of_the_values_is_that_of_the_semiring() {
+        use crate::semiring::Boolean;
+        // Decreasing: true before false, and equal elements keep their order
+        assert_eq!(Ordering::Less, decreasing(&Boolean(true), &Boolean(false)));
+        assert_eq!(
+            Ordering::Greater,
+            decreasing(&Boolean(false), &Boolean(true))
+        );
+        assert_eq!(Ordering::Equal, decreasing(&Boolean(true), &Boolean(true)));
     }
 }

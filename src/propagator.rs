@@ -35,7 +35,7 @@ use crate::components::{ComponentExtractor, ComponentIndex};
 use crate::modelling::index::{ClauseIndex, DistributionIndex, VariableIndex};
 use crate::modelling::problem::Problem;
 use crate::search_state::SearchState;
-use crate::semiring::LogProbability;
+use crate::semiring::OrderedSemiring;
 
 use super::modelling::literal::Literal;
 
@@ -45,20 +45,20 @@ pub(crate) struct Conflict;
 
 pub(crate) type PropagationResult = Result<(), Conflict>;
 
-pub(crate) struct Propagator {
+pub(crate) struct Propagator<S> {
     propagation_stack: Vec<(VariableIndex, bool)>,
     unconstrained_clauses: Vec<ClauseIndex>,
     clause_flags: Vec<ClauseFlags>,
     assignments: Vec<Literal>,
     base_assignments: ReversibleUsize,
     unconstrained_distributions: Vec<DistributionIndex>,
-    /// The mass of the last propagation (the weights of the values it set to true and the
-    /// remaining masses of the distributions it left in no clause), rounded down and up
-    propagation_prob: (LogProbability, LogProbability),
+    /// The mass of the last propagation (the $\otimes$ of the labels of the values it set to true
+    /// and of the remaining masses of the distributions it left in no clause), rounded down and up
+    propagation_prob: (S, S),
 }
 
-impl Propagator {
-    pub(crate) fn new(state: &mut SearchState) -> Self {
+impl<S: OrderedSemiring> Propagator<S> {
+    pub(crate) fn new(state: &mut SearchState<S>) -> Self {
         Self {
             propagation_stack: vec![],
             unconstrained_clauses: vec![],
@@ -66,7 +66,7 @@ impl Propagator {
             assignments: vec![],
             base_assignments: state.trail_mut().manage_usize(0),
             unconstrained_distributions: vec![],
-            propagation_prob: (LogProbability::ZERO, LogProbability::ZERO),
+            propagation_prob: (S::zero(), S::zero()),
         }
     }
 
@@ -86,9 +86,9 @@ impl Propagator {
         variable: VariableIndex,
         value: bool,
         g: &Problem,
-        state: &mut SearchState,
+        state: &mut SearchState<S>,
         component: ComponentIndex,
-        extractor: &mut ComponentExtractor,
+        extractor: &mut ComponentExtractor<S>,
     ) -> PropagationResult {
         self.add_to_propagation_stack(variable, value);
         self.propagate(g, state, component, extractor)
@@ -98,7 +98,7 @@ impl Propagator {
     pub(crate) fn add_unconstrained_clause(
         &mut self,
         clause: ClauseIndex,
-        state: &mut SearchState,
+        state: &mut SearchState<S>,
     ) {
         if state.is_active(clause) {
             state.deactivate(clause);
@@ -108,21 +108,21 @@ impl Propagator {
     }
 
     /// The mass of the last propagation, rounded down and up
-    pub(crate) fn get_propagation_prob(&self) -> (LogProbability, LogProbability) {
-        self.propagation_prob
+    pub(crate) fn get_propagation_prob(&self) -> (S, S) {
+        self.propagation_prob.clone()
     }
 
     /// Returns an iterator over the assignments made during the last propagation
     pub(crate) fn assignments_iter(
         &self,
-        state: &SearchState,
+        state: &SearchState<S>,
     ) -> impl Iterator<Item = Literal> + '_ {
         let start = state.trail().get_usize(self.base_assignments);
         self.assignments.iter().skip(start).copied()
     }
 
     /// Returns true if there are any assignments in the assignments queue
-    pub(crate) fn has_assignments(&self, state: &SearchState) -> bool {
+    pub(crate) fn has_assignments(&self, state: &SearchState<S>) -> bool {
         let start = state.trail().get_usize(self.base_assignments);
         start < self.assignments.len()
     }
@@ -142,19 +142,19 @@ impl Propagator {
     /// Accounts for a distribution that the propagation left in no clause. If none of its values
     /// is true, any of its remaining values extends a model, so the propagated mass is multiplied
     /// by its remaining mass and the compiler sums its remaining values. If a value is true, its
-    /// weight is already in the propagated mass.
+    /// label is already in the propagated mass.
     fn propagate_unconstrained_distribution(
         &mut self,
         g: &Problem,
         distribution: DistributionIndex,
-        state: &SearchState,
+        state: &SearchState<S>,
     ) {
         if !g[distribution]
             .iter_variables()
             .any(|v| state.value(v) == Some(true))
         {
             self.unconstrained_distributions.push(distribution);
-            let (down, up) = self.propagation_prob;
+            let (down, up) = &self.propagation_prob;
             self.propagation_prob = (
                 down.mul_down(state.remaining_down(distribution)),
                 up.mul_up(state.remaining_up(distribution)),
@@ -165,7 +165,11 @@ impl Propagator {
     /// Propagates all the unconstrained clauses in the unconstrained clauses stack. It actually updates the sparse-sets of
     /// parents/children in the problem and, if necessary, computes the unconstrained probability of the distributions.
     /// It returns the overall unconstrained probability of the component after the whole propagation.
-    pub(crate) fn propagate_unconstrained_clauses(&mut self, g: &Problem, state: &mut SearchState) {
+    pub(crate) fn propagate_unconstrained_clauses(
+        &mut self,
+        g: &Problem,
+        state: &mut SearchState<S>,
+    ) {
         while let Some(clause) = self.unconstrained_clauses.pop() {
             for parent in state.parents(clause).collect::<Vec<ClauseIndex>>() {
                 state.remove_child(parent, clause);
@@ -193,7 +197,7 @@ impl Propagator {
         self.unconstrained_distributions.clear();
     }
 
-    pub(crate) fn restore(&mut self, state: &SearchState) {
+    pub(crate) fn restore(&mut self, state: &SearchState<S>) {
         let limit = state.trail().get_usize(self.base_assignments);
         self.assignments.truncate(limit);
     }
@@ -203,16 +207,16 @@ impl Propagator {
     pub(crate) fn propagate(
         &mut self,
         g: &Problem,
-        state: &mut SearchState,
+        state: &mut SearchState<S>,
         component: ComponentIndex,
-        extractor: &mut ComponentExtractor,
+        extractor: &mut ComponentExtractor<S>,
     ) -> PropagationResult {
         debug_assert!(self.unconstrained_clauses.is_empty());
         state
             .trail_mut()
             .set_usize(self.base_assignments, self.assignments.len());
         self.unconstrained_distributions.clear();
-        self.propagation_prob = (LogProbability::ONE, LogProbability::ONE);
+        self.propagation_prob = (S::one(), S::one());
         while let Some((variable, value)) = self.propagation_stack.pop() {
             if let Some(v) = state.value(variable) {
                 if v == value {
@@ -258,7 +262,7 @@ impl Propagator {
                 }
                 if value {
                     state.set_unconstrained(distribution);
-                    let (down, up) = self.propagation_prob;
+                    let (down, up) = &self.propagation_prob;
                     self.propagation_prob = (
                         down.mul_down(state.label_down(variable)),
                         up.mul_up(state.label_up(variable)),
@@ -300,7 +304,7 @@ impl Propagator {
     /// contains all the constrained clauses reachable from the current clause, it contains all the children of the
     /// clause. Since we juste unit-propagated the components, we only have to check for unconstrained clause to avoid unncessary
     /// computations.
-    fn set_t_reachability(&mut self, state: &SearchState, clause: ClauseIndex) {
+    fn set_t_reachability(&mut self, state: &SearchState<S>, clause: ClauseIndex) {
         if !self.clause_flags[clause.0].is_set(ClauseFlag::TrueReachable) {
             self.clause_flags[clause.0].set(ClauseFlag::TrueReachable);
             for child in state.children(clause) {
@@ -316,7 +320,7 @@ impl Propagator {
     /// contains all the constrained clauses reachable from the current clause, it contains all the parents of the
     /// clause. Since we juste unit-propagated the components, we only have to check for unconstrained clause to avoid unncessary
     /// computations.
-    fn set_f_reachability(&mut self, state: &SearchState, clause: ClauseIndex) {
+    fn set_f_reachability(&mut self, state: &SearchState<S>, clause: ClauseIndex) {
         if !self.clause_flags[clause.0].is_set(ClauseFlag::FalseReachable) {
             self.clause_flags[clause.0].set(ClauseFlag::FalseReachable);
             for parent in state.parents(clause) {
@@ -330,9 +334,9 @@ impl Propagator {
     /// Sets the t-reachability and f-reachability for all clauses in the component
     fn set_reachability(
         &mut self,
-        state: &mut SearchState,
+        state: &mut SearchState<S>,
         component: ComponentIndex,
-        extractor: &ComponentExtractor,
+        extractor: &ComponentExtractor<S>,
     ) {
         // First we update the parents/child in the problem and clear the flags
         for clause in extractor.component_iter(component) {
@@ -366,7 +370,7 @@ impl Propagator {
 
     /// Starts again on a new search state (after preprocessing reduced the problem), for a
     /// problem with the given number of clauses.
-    pub(crate) fn reset(&mut self, state: &mut SearchState, number_clauses: usize) {
+    pub(crate) fn reset(&mut self, state: &mut SearchState<S>, number_clauses: usize) {
         self.base_assignments = state.trail_mut().manage_usize(0);
         self.clause_flags = vec![ClauseFlags::new(); number_clauses];
         self.assignments.clear();

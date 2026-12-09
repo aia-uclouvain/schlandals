@@ -117,7 +117,21 @@ pub trait Semiring: Clone + Debug + PartialEq + Send + Sync + 'static {
 /// - `add_down(a, b)` $\le a \oplus b \le$ `add_up(a, b)`, the exact results, and the same for
 ///   `mul_down` and `mul_up`;
 /// - `is_within(u, l, 0)` only if $u \le l$, and `is_within(u, l, ε)` for an $\varepsilon$
-///   implies it for every larger one.
+///   implies it for every larger one;
+/// - (W⊗) if `is_within(u_i, l_i, ε_i)` for each $i$, and $\prod_i (1 + \varepsilon_i) \le
+///   1 + \varepsilon$, then `is_within(⊗u_i, ⊗l_i, ε)`: the search splits the epsilon of a
+///   sub-problem between its independent components so, with
+///   $1 + \varepsilon_i = (1 + \varepsilon)^{1/k}$ for $k$ components;
+/// - (W⊕) if `is_within(u_1, l_1, ε)` and `is_within(u_2, l_2, ε)`, then
+///   `is_within(u_1 ⊕ u_2, l_1 ⊕ l_2, ε)`: a sub-problem whose values are all within the epsilon
+///   is within it too, so the search stops on it rather than exploring it again.
+///
+/// For probabilities, `is_within(u, l, ε)` is $u \le \ell (1 + \varepsilon)^2$. W⊗ follows from
+/// multiplying the inequalities $u_i \le \ell_i (1 + \varepsilon_i)^2$ side by side (all the terms
+/// are at least 0): $\prod_i u_i \le \prod_i \ell_i \cdot \big(\prod_i (1 + \varepsilon_i)\big)^2
+/// \le \prod_i \ell_i \cdot (1 + \varepsilon)^2$. W⊕ follows from adding them: with
+/// $c = (1 + \varepsilon)^2$, $u_1 + u_2 \le c \ell_1 + c \ell_2 = c (\ell_1 + \ell_2)$; and with
+/// $\max$, $\max(u_1, u_2) \le \max(c \ell_1, c \ell_2) = c \max(\ell_1, \ell_2)$.
 pub trait OrderedSemiring: Semiring {
     /// $a \le b$
     fn leq(&self, other: &Self) -> bool;
@@ -137,6 +151,12 @@ pub trait OrderedSemiring: Semiring {
     /// Whether this upper bound and `lower` are close enough for `epsilon`, a finite number at
     /// least 0. The search stops a sub-problem, or the whole problem, on it.
     fn is_within(&self, lower: &Self, epsilon: f64) -> bool;
+
+    /// A number standing for the element in the data log of [`crate::diagnostics`], `None`
+    /// (written `null`) if there is none
+    fn diagnostic_value(&self) -> Option<f64> {
+        None
+    }
 
     /// The $\oplus$ of `values`, rounded down
     fn sum_down(values: impl IntoIterator<Item = Self>) -> Self {
@@ -253,6 +273,17 @@ pub(crate) mod laws {
                 }
                 if b.is_within(a, 0.1) {
                     assert!(b.is_within(a, 0.5), "within a larger epsilon: {context}");
+                }
+                // W⊗ and W⊕ on the pairs (a, b) and (c, d) of lower and upper bounds within
+                // 0.2: (1 + 0.2)^2 = 1.44
+                for c in elements {
+                    for d in elements {
+                        if b.is_within(a, 0.2) && d.is_within(c, 0.2) {
+                            let context = format!("[{a:?}, {b:?}] and [{c:?}, {d:?}]");
+                            assert!(b.mul(d).is_within(&a.mul(c), 0.44), "W⊗: {context}");
+                            assert!(b.add(d).is_within(&a.add(c), 0.2), "W⊕: {context}");
+                        }
+                    }
                 }
             }
         }

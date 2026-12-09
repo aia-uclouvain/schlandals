@@ -2,16 +2,17 @@ use crate::components::{ComponentExtractor, ComponentIndex};
 use crate::modelling::index::DistributionIndex;
 use crate::modelling::problem::Problem;
 use crate::search_state::SearchState;
+use crate::semiring::OrderedSemiring;
 
-pub(crate) trait BranchingDecision {
+pub(crate) trait BranchingDecision<S: OrderedSemiring> {
     fn branch_on(
         &mut self,
         g: &Problem,
-        state: &mut SearchState,
-        component_extractor: &ComponentExtractor,
+        state: &mut SearchState<S>,
+        component_extractor: &ComponentExtractor<S>,
         component: ComponentIndex,
     ) -> Option<DistributionIndex>;
-    fn init(&mut self, g: &Problem, state: &SearchState);
+    fn init(&mut self, g: &Problem, state: &SearchState<S>);
 }
 
 /// This heuristic selects the clause with the minimum in degree.
@@ -19,12 +20,12 @@ pub(crate) trait BranchingDecision {
 #[derive(Default)]
 pub(crate) struct MinInDegree {}
 
-impl BranchingDecision for MinInDegree {
+impl<S: OrderedSemiring> BranchingDecision<S> for MinInDegree {
     fn branch_on(
         &mut self,
         g: &Problem,
-        state: &mut SearchState,
-        component_extractor: &ComponentExtractor,
+        state: &mut SearchState<S>,
+        component_extractor: &ComponentExtractor<S>,
         component: ComponentIndex,
     ) -> Option<DistributionIndex> {
         let mut selected: Option<DistributionIndex> = None;
@@ -43,18 +44,18 @@ impl BranchingDecision for MinInDegree {
         selected
     }
 
-    fn init(&mut self, _g: &Problem, _state: &SearchState) {}
+    fn init(&mut self, _g: &Problem, _state: &SearchState<S>) {}
 }
 
 #[derive(Default)]
 pub(crate) struct MinOutDegree {}
 
-impl BranchingDecision for MinOutDegree {
+impl<S: OrderedSemiring> BranchingDecision<S> for MinOutDegree {
     fn branch_on(
         &mut self,
         g: &Problem,
-        state: &mut SearchState,
-        component_extractor: &ComponentExtractor,
+        state: &mut SearchState<S>,
+        component_extractor: &ComponentExtractor<S>,
         component: ComponentIndex,
     ) -> Option<DistributionIndex> {
         let mut selected: Option<DistributionIndex> = None;
@@ -73,19 +74,19 @@ impl BranchingDecision for MinOutDegree {
         selected
     }
 
-    fn init(&mut self, _g: &Problem, _state: &SearchState) {}
+    fn init(&mut self, _g: &Problem, _state: &SearchState<S>) {}
 }
 
 /// The distribution with the fewest values left (see `Branching::MinDomain`)
 #[derive(Default)]
 pub(crate) struct MinDomain {}
 
-impl BranchingDecision for MinDomain {
+impl<S: OrderedSemiring> BranchingDecision<S> for MinDomain {
     fn branch_on(
         &mut self,
         _g: &Problem,
-        state: &mut SearchState,
-        component_extractor: &ComponentExtractor,
+        state: &mut SearchState<S>,
+        component_extractor: &ComponentExtractor<S>,
         component: ComponentIndex,
     ) -> Option<DistributionIndex> {
         let mut distribution: Option<DistributionIndex> = None;
@@ -100,7 +101,7 @@ impl BranchingDecision for MinDomain {
         distribution
     }
 
-    fn init(&mut self, _g: &Problem, _state: &SearchState) {}
+    fn init(&mut self, _g: &Problem, _state: &SearchState<S>) {}
 }
 
 /// The distribution whose value in the most clauses is in the fewest (see
@@ -108,12 +109,12 @@ impl BranchingDecision for MinDomain {
 #[derive(Default)]
 pub(crate) struct MinMaxOccurrences {}
 
-impl BranchingDecision for MinMaxOccurrences {
+impl<S: OrderedSemiring> BranchingDecision<S> for MinMaxOccurrences {
     fn branch_on(
         &mut self,
         g: &Problem,
-        state: &mut SearchState,
-        component_extractor: &ComponentExtractor,
+        state: &mut SearchState<S>,
+        component_extractor: &ComponentExtractor<S>,
         component: ComponentIndex,
     ) -> Option<DistributionIndex> {
         let mut distribution: Option<DistributionIndex> = None;
@@ -133,7 +134,7 @@ impl BranchingDecision for MinMaxOccurrences {
         distribution
     }
 
-    fn init(&mut self, _g: &Problem, _state: &SearchState) {}
+    fn init(&mut self, _g: &Problem, _state: &SearchState<S>) {}
 }
 
 #[cfg(test)]
@@ -143,6 +144,7 @@ mod tests {
     use crate::common::Caching;
     use crate::modelling::builder::ProblemBuilder;
     use crate::modelling::problem::examples::labels;
+    use crate::semiring::LogProbability;
 
     /// A = {1, 2}, B = {3, 4}, and the clauses 5 <- 1, 3 and not (5 and 1 and 3): two clauses,
     /// as many as the values of each distribution, and values 1 and 3 are in both.
@@ -156,7 +158,7 @@ mod tests {
         builder.build()
     }
 
-    fn branch(heuristic: &mut dyn BranchingDecision) -> Option<DistributionIndex> {
+    fn branch(heuristic: &mut dyn BranchingDecision<LogProbability>) -> Option<DistributionIndex> {
         let problem = problem();
         let labels = labels(&problem, &[vec![0.6, 0.4], vec![0.7, 0.3]]);
         let mut state = SearchState::new(&problem, &labels);

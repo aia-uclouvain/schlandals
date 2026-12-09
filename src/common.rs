@@ -1,4 +1,4 @@
-use crate::semiring::LogProbability;
+use crate::semiring::OrderedSemiring;
 
 /// The heuristic that chooses the distribution to branch on.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -30,44 +30,34 @@ pub enum Caching {
 /// Bounds on the count of a problem found by the solver, the lower one rounded down and the
 /// upper one rounded up
 #[derive(Clone)]
-pub(crate) struct Solution {
-    lower_bound: LogProbability,
-    upper_bound: LogProbability,
+pub(crate) struct Solution<S> {
+    lower_bound: S,
+    upper_bound: S,
 }
 
-impl Solution {
-    pub(crate) fn new(lower_bound: LogProbability, upper_bound: LogProbability) -> Self {
+impl<S: OrderedSemiring> Solution<S> {
+    pub(crate) fn new(lower_bound: S, upper_bound: S) -> Self {
         Self {
             lower_bound,
             upper_bound,
         }
     }
 
-    /// Whether the bounds are within a factor $(1 + \varepsilon)^2$ (see
-    /// [`LogProbability::is_within`]; never for $\varepsilon = 0$ unless both are 0)
+    /// Whether the bounds are close enough for `epsilon` (see [`OrderedSemiring::is_within`])
     pub(crate) fn has_converged(&self, epsilon: f64) -> bool {
-        self.upper_bound.is_within(self.lower_bound, epsilon)
+        self.upper_bound.is_within(&self.lower_bound, epsilon)
     }
 
-    /// The bounds, in log space
-    pub(crate) fn log_bounds(&self) -> (LogProbability, LogProbability) {
-        (self.lower_bound, self.upper_bound)
-    }
-
-    /// The bounds, the lower one rounded down and the upper one up
-    pub(crate) fn bounds(&self) -> (f64, f64) {
+    /// The bounds as the data log records them (see [`OrderedSemiring::diagnostic_value`])
+    pub(crate) fn diagnostic_bounds(&self) -> (Option<f64>, Option<f64>) {
         (
-            self.lower_bound.to_linear_down(),
-            self.upper_bound.to_linear_up(),
+            self.lower_bound.diagnostic_value(),
+            self.upper_bound.diagnostic_value(),
         )
     }
 
-    /// $\sqrt{u / \ell} - 1$, infinite when $\ell = 0$
-    pub(crate) fn epsilon(&self) -> f64 {
-        if self.lower_bound.is_zero() {
-            f64::INFINITY
-        } else {
-            ((self.upper_bound.ln() - self.lower_bound.ln()) / 2.0).exp_m1()
-        }
+    /// The bounds, taken out of the solution
+    pub(crate) fn into_bounds(self) -> (S, S) {
+        (self.lower_bound, self.upper_bound)
     }
 }

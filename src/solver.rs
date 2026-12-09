@@ -19,7 +19,7 @@ use crate::modelling::labels::Labels;
 use crate::modelling::problem::Problem;
 use crate::preprocess::{Preprocessor, reduce};
 use crate::propagator::Propagator;
-use crate::semiring::LogProbability;
+use crate::semiring::OrderedSemiring;
 use std::time::Instant;
 
 /// A value that propagation set to true
@@ -27,69 +27,56 @@ type DistributionChoice = Leaf;
 /// The values left in a distribution that propagation left in no clause
 type UnconstrainedDistribution = Vec<Leaf>;
 
-/// This structure represent a general solver in Schlandals. It stores a representation of the
-/// problem and various structure that are used when solving it.
-/// It has two solving strategies:
-///     1. A modified DPLL search over the distributions of the problem
-///     2. A compiler which run the DPLL search but store the trace as an arithemtic circuit.
-/// It is also possible to run the solver in an hybrid mode. That is, the solver starts with a
-/// compilation part and then switch to a search for some sub-problems.
-///
-/// The solver supports epsilon-approximation for the search, providing an approximate probability
-/// with bounded error.
-/// Given a probability $p$ and an approximate probability $\hat{p}$, $\hat{p}$ is an
-/// $\varepsilon$-bounded approximation iff
-/// $$\frac{p}{1 + \varepsilon} \le \hat{p} \le p (1 + \varepsilon).$$
-///
-/// Finally, the compiler is able to create an arithmetic circuit for any semi-ring. Currently
-/// implemented are the probability semi-ring (the default) and tensor semi-ring, which uses torch
-/// tensors (useful for automatic differentiation in learning).
-pub(crate) struct Solver<const S: bool, const C: bool> {
+/// The solver: a DPLL-style search over the distributions of a problem, counting in the ordered
+/// semiring `S` of its labels (see [`crate::search`] for the bounds and the epsilon, and
+/// [`crate::compilation`] for the circuits). With `STATS`, it records statistics in the data log;
+/// with `COMPILE`, it keeps what it explored, from which the circuits are built.
+pub(crate) struct Solver<S, const STATS: bool, const COMPILE: bool> {
     /// Implication problem of the (Horn) clauses in the input
     problem: Arc<Problem>,
     /// The labels of the values, in the order of the input: the search state of the reduced
     /// problem takes them again
-    labels: Labels<LogProbability>,
+    labels: Labels<S>,
     /// Manages (save/restore) the states (e.g., reversible primitive types)
-    state: SearchState,
+    state: SearchState<S>,
     /// Extracts the connected components in the problem
-    component_extractor: ComponentExtractor,
+    component_extractor: ComponentExtractor<S>,
     /// Heuristics that decide on which distribution to branch next
-    branching_heuristic: Box<dyn BranchingDecision>,
+    branching_heuristic: Box<dyn BranchingDecision<S>>,
     /// Runs Boolean Unit Propagation and Schlandals' specific propagation at each decision node
-    propagator: Propagator,
-    cache: FxHashMap<CacheKey, CacheEntry>,
+    propagator: Propagator<S>,
+    cache: FxHashMap<CacheKey, CacheEntry<S>>,
     /// Statistics gathered during the solving
-    statistics: Logger<S>,
+    statistics: Logger<STATS>,
     /// Product of the labels of the values that preprocessing set to true, and of the remaining
     /// mass of the distributions that it left in no clause, rounded down and up
-    preproc_in: Option<(LogProbability, LogProbability)>,
+    preproc_in: Option<(S, S)>,
     /// Whether the last discrepancy iteration explored the whole problem
     last_complete: bool,
     /// The sub-problems being explored, from the root, when the search stops on the global
     /// bounds (see `Frame`)
-    frames: Vec<Frame>,
+    frames: Vec<Frame<S>>,
     /// Whether the global bounds are within the epsilon: every sub-problem being explored then
     /// stops at its next value
     stopped: bool,
     /// When compiling, the explorations cut by the end of the search that did not replace an
     /// earlier one in the cache, by their index in `cache_keys`
-    cut_explorations: FxHashMap<usize, CacheEntry>,
+    cut_explorations: FxHashMap<usize, CacheEntry<S>>,
     /// The global bounds when the search stopped on them, of the problem left by preprocessing
-    stop_bounds: Option<(LogProbability, LogProbability)>,
+    stop_bounds: Option<(S, S)>,
     /// The caches present in the cache. Used during compilation to reconstruct the AC from the
     /// cache (follow the children of a node)
     cache_keys: Vec<CacheKey>,
 }
 
-impl<const S: bool, const C: bool> Solver<S, C> {
+impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS, COMPILE> {
     pub(crate) fn new(
         problem: Arc<Problem>,
-        labels: Labels<LogProbability>,
-        state: SearchState,
-        component_extractor: ComponentExtractor,
-        branching_heuristic: Box<dyn BranchingDecision>,
-        propagator: Propagator,
+        labels: Labels<S>,
+        state: SearchState<S>,
+        component_extractor: ComponentExtractor<S>,
+        branching_heuristic: Box<dyn BranchingDecision<S>>,
+        propagator: Propagator<S>,
     ) -> Self {
         Self {
             problem,
@@ -117,7 +104,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
     }
 
     /// Solves the problem represented by this solver using a DPLL-search based method.
-    pub(crate) fn search(&mut self, parameters: &SolverParameters) -> Solution {
+    pub(crate) fn search(&mut self, parameters: &SolverParameters) -> Solution<S> {
         self.state.save_state();
         if let Some(sol) = self.preprocess() {
             self.statistics.log_search(parameters.start.elapsed());
@@ -132,8 +119,8 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         if !parameters.lds {
             let sol = self.do_discrepancy_iteration(usize::MAX, parameters.epsilon, parameters);
             self.statistics.peak_memory(PEAK_ALLOC.peak_usage_as_mb());
-            self.statistics.lower_bound(sol.bounds().0);
-            self.statistics.upper_bound(sol.bounds().1);
+            self.statistics.lower_bound(sol.diagnostic_bounds().0);
+            self.statistics.upper_bound(sol.diagnostic_bounds().1);
             self.statistics.log_search(parameters.start.elapsed());
             sol
         } else {
@@ -144,12 +131,12 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                 data_log!(
                     "discrepancy_iteration",
                     discrepancy = discrepancy,
-                    lower_bound = solution.bounds().0,
-                    upper_bound = solution.bounds().1,
-                    epsilon = solution.epsilon(),
+                    lower_bound = solution.diagnostic_bounds().0,
+                    upper_bound = solution.diagnostic_bounds().1,
                     elapsed_s = parameters.start.elapsed().as_secs_f64(),
                 );
-                if solution.epsilon() < 0.01 {
+                // Close to the end: the next iteration explores the whole problem
+                if solution.has_converged(0.01) {
                     discrepancy = usize::MAX;
                 } else {
                     discrepancy += 1;
@@ -170,8 +157,8 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                 {
                     let sol = complete_sol.unwrap();
                     self.statistics.peak_memory(PEAK_ALLOC.peak_usage_as_mb());
-                    self.statistics.lower_bound(sol.bounds().0);
-                    self.statistics.upper_bound(sol.bounds().1);
+                    self.statistics.lower_bound(sol.diagnostic_bounds().0);
+                    self.statistics.upper_bound(sol.diagnostic_bounds().1);
                     self.statistics.log_search(parameters.start.elapsed());
                     return sol;
                 }
@@ -181,7 +168,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
 
     /// Preprocesses the problem. Returns the solution if preprocessing found the problem
     /// unsatisfiable, and `None` otherwise, with the mass of the propagation in `preproc_in`.
-    fn preprocess(&mut self) -> Option<Solution> {
+    fn preprocess(&mut self) -> Option<Solution<S>> {
         self.propagator.init(self.problem.number_clauses());
         let mut preprocessor = Preprocessor::new(
             &self.problem,
@@ -190,7 +177,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             &mut self.component_extractor,
         );
         match preprocessor.preprocess() {
-            None => Some(Solution::new(LogProbability::ZERO, LogProbability::ZERO)),
+            None => Some(Solution::new(S::zero(), S::zero())),
             Some(mass) => {
                 self.preproc_in = Some(mass);
                 None
@@ -200,11 +187,11 @@ impl<const S: bool, const C: bool> Solver<S, C> {
 
     /// The product of the remaining masses of all the distributions, rounded down and up: the
     /// count of the problem once preprocessing left no clause
-    fn all_mass(&self) -> (LogProbability, LogProbability) {
+    fn all_mass(&self) -> (S, S) {
         let distributions = || self.problem.distributions_iter();
         (
-            LogProbability::product_down(distributions().map(|d| self.state.remaining_down(d))),
-            LogProbability::product_up(distributions().map(|d| self.state.remaining_up(d))),
+            S::product_down(distributions().map(|d| self.state.remaining_down(d).clone())),
+            S::product_up(distributions().map(|d| self.state.remaining_up(d).clone())),
         )
     }
 
@@ -219,13 +206,13 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         let reduction = reduce(&self.problem, &self.state);
         self.problem = Arc::new(reduction.problem);
         self.state = SearchState::new(&self.problem, &self.labels);
-        let max_probability = LogProbability::product_up(
+        let mass = S::product_up(
             self.problem
                 .distributions_iter()
-                .map(|d| self.state.remaining_up(d)),
+                .map(|d| self.state.remaining_up(d).clone()),
         );
         self.component_extractor
-            .reset(&self.problem, &mut self.state, max_probability);
+            .reset(&self.problem, &mut self.state, mass);
         self.propagator
             .reset(&mut self.state, self.problem.number_clauses());
 
@@ -234,7 +221,10 @@ impl<const S: bool, const C: bool> Solver<S, C> {
 
         data_log!(
             "preprocessing",
-            probability_in = self.preproc_in.map(|(down, _)| down.to_linear()),
+            probability_in = self
+                .preproc_in
+                .as_ref()
+                .and_then(|(down, _)| down.diagnostic_value()),
             variables_before = before.0,
             clauses_before = before.1,
             distributions_before = before.2,
@@ -250,7 +240,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         discrepancy: usize,
         eps: f64,
         parameters: &SolverParameters,
-    ) -> Solution {
+    ) -> Solution<S> {
         // An assignment of the original problem that preprocessing did not falsify is the values
         // it forced, a value of each distribution it left in no clause, and an assignment of the
         // reduced problem; so its mass is `preproc_in` times that of the reduced assignment, and
@@ -258,15 +248,16 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         // documentation of `compilation`).
         let result = self.pwmc(ComponentIndex(0), discrepancy, eps, parameters);
         self.last_complete = result.complete;
-        let (in_down, in_up) = self.preproc_in.unwrap();
+        let (in_down, in_up) = self.preproc_in.as_ref().unwrap();
         let (lower, upper) = result.bounds;
         // The search returns the global bounds it stopped on, or tighter ones, in the problem
-        // left by preprocessing (up to the rounding of the two computations)
-        if let Some((stop_lower, stop_upper)) = self.stop_bounds {
-            debug_assert!(stop_lower.ln() <= lower.ln() + 1e-9);
-            debug_assert!(upper.ln() <= stop_upper.ln() + 1e-9);
+        // left by preprocessing (up to the rounding of the two computations: `is_within` with a
+        // small epsilon is "at most, up to a factor")
+        if let Some((stop_lower, stop_upper)) = &self.stop_bounds {
+            debug_assert!(stop_lower.is_within(&lower, 1e-9));
+            debug_assert!(upper.is_within(stop_upper, 1e-9));
         }
-        Solution::new(in_down.mul_down(lower), in_up.mul_up(upper))
+        Solution::new(in_down.mul_down(&lower), in_up.mul_up(&upper))
     }
 
     fn pwmc(
@@ -275,7 +266,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         discrepancy: usize,
         eps: f64,
         parameters: &SolverParameters,
-    ) -> SearchResult {
+    ) -> SearchResult<S> {
         if PEAK_ALLOC.current_usage_as_mb() as u64 >= parameters.memory_limit {
             self.cache.clear();
         }
@@ -284,7 +275,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         let mut cache_entry = self.cache.remove(&cache_key).unwrap_or_else(|| {
             self.statistics.cache_miss();
             let cache_key_index = self.cache_keys.len();
-            if C {
+            if COMPILE {
                 self.cache_keys.push(cache_key.clone());
             }
             CacheEntry::new(cache_key_index)
@@ -319,13 +310,13 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             // `lower` sums the values explored, `explored_upper` the upper bounds of the values
             // explored, and a value not explored counts its label times `other_mass`, the mass of
             // the other distributions
-            let mut lower = LogProbability::ZERO;
-            let mut explored_upper = LogProbability::ZERO;
-            let other_mass = LogProbability::product_up(
+            let mut lower = S::zero();
+            let mut explored_upper = S::zero();
+            let other_mass = S::product_up(
                 self.component_extractor
                     .component_distribution_iter(component)
                     .filter(|d| *d != distribution)
-                    .map(|d| self.state.remaining_up(d)),
+                    .map(|d| self.state.remaining_up(d).clone()),
             );
             let values = self.problem[distribution]
                 .iter_variables()
@@ -333,13 +324,12 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                 .collect::<Vec<VariableIndex>>();
             let labels = values
                 .iter()
-                .map(|v| self.state.label_up(*v))
-                .collect::<Vec<LogProbability>>();
+                .map(|v| self.state.label_up(*v).clone())
+                .collect::<Vec<S>>();
             // The upper bound when the values from `first` on are not explored
-            let upper_from = |explored_upper: LogProbability, first: usize| {
-                explored_upper.add_up(
-                    LogProbability::sum_up(labels[first..].iter().copied()).mul_up(other_mass),
-                )
+            let upper_from = |explored_upper: &S, first: usize| {
+                explored_upper
+                    .add_up(&S::sum_up(labels[first..].iter().cloned()).mul_up(&other_mass))
             };
             // The number of values explored, in order
             let mut explored = 0;
@@ -352,7 +342,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                     break;
                 }
                 if parameters.approx_subproblems
-                    && upper_from(explored_upper, explored).is_within(lower, eps)
+                    && upper_from(&explored_upper, explored).is_within(&lower, eps)
                 {
                     complete = false;
                     break;
@@ -375,7 +365,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                         let mut branch_lower = p_down;
                         let mut branch_upper = p_up;
                         // The leaves of the branch, only needed to build a circuit
-                        let (forced_distribution_var, unconstrained_distribution_var) = if C {
+                        let (forced_distribution_var, unconstrained_distribution_var) = if COMPILE {
                             self.forced_from_propagation()
                         } else {
                             (vec![], vec![])
@@ -400,24 +390,23 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                                 .collect::<Vec<ComponentIndex>>();
                             // The mass of the sub-components after each one, for the global
                             // bounds
-                            let mut masses_after = vec![LogProbability::ONE; sub_components.len()];
+                            let mut masses_after = vec![S::one(); sub_components.len()];
                             if parameters.stops_globally() {
                                 for i in (0..sub_components.len().saturating_sub(1)).rev() {
                                     masses_after[i] = masses_after[i + 1].mul_up(
-                                        self.component_extractor[sub_components[i + 1]]
-                                            .max_probability(),
+                                        self.component_extractor[sub_components[i + 1]].mass(),
                                     );
                                 }
                             }
                             for (i, sub_component) in sub_components.iter().copied().enumerate() {
                                 let sub_mass =
-                                    self.component_extractor[sub_component].max_probability();
+                                    self.component_extractor[sub_component].mass().clone();
                                 if branch_lower.is_zero() {
                                     // The lower bound of the branch is already 0. The
                                     // sub-component is not explored, and its count is bounded
                                     // from above by its mass.
-                                    branch_upper = branch_upper.mul_up(sub_mass);
-                                    if C {
+                                    branch_upper = branch_upper.mul_up(&sub_mass);
+                                    if COMPILE {
                                         branch
                                             .unexplored
                                             .extend(self.distribution_leaves(sub_component, None));
@@ -429,14 +418,14 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                                 if parameters.stops_globally() {
                                     let last = i + 1 == sub_components.len();
                                     self.frames.push(Frame {
-                                        lower_rest: lower,
-                                        upper_rest: upper_from(explored_upper, explored + 1),
+                                        lower_rest: lower.clone(),
+                                        upper_rest: upper_from(&explored_upper, explored + 1),
                                         lower_factor: if last {
-                                            branch_lower
+                                            branch_lower.clone()
                                         } else {
-                                            LogProbability::ZERO
+                                            S::zero()
                                         },
-                                        upper_factor: branch_upper.mul_up(masses_after[i]),
+                                        upper_factor: branch_upper.mul_up(&masses_after[i]),
                                     });
                                 }
                                 let sub_solution = self.pwmc(
@@ -451,40 +440,43 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                                 if !sub_solution.complete {
                                     complete = false;
                                 }
-                                branch_lower = branch_lower.mul_down(sub_solution.bounds.0);
-                                branch_upper = branch_upper.mul_up(sub_solution.bounds.1);
-                                if C {
+                                branch_lower = branch_lower.mul_down(&sub_solution.bounds.0);
+                                branch_upper = branch_upper.mul_up(&sub_solution.bounds.1);
+                                if COMPILE {
                                     branch.children_keys.push(sub_solution.cache_index);
                                 }
                             }
                         }
-                        if C {
+                        if COMPILE {
                             branch.in_lower = !branch_lower.is_zero();
                             branch.in_upper = !branch_upper.is_zero();
                             if branch.in_upper {
                                 branches.push(ValueRecord::Explored(branch));
                             }
                         }
-                        lower = lower.add_down(branch_lower);
-                        explored_upper = explored_upper.add_up(branch_upper);
+                        lower = lower.add_down(&branch_lower);
+                        explored_upper = explored_upper.add_up(&branch_upper);
                         self.restore();
                     }
                 }
                 self.restore();
                 explored += 1;
                 if parameters.stops_globally() && !self.stopped {
-                    let (global_lower, global_upper) =
-                        global_bounds(&self.frames, lower, upper_from(explored_upper, explored));
-                    if global_upper.is_within(global_lower, parameters.epsilon) {
+                    let (global_lower, global_upper) = global_bounds(
+                        &self.frames,
+                        lower.clone(),
+                        upper_from(&explored_upper, explored),
+                    );
+                    if global_upper.is_within(&global_lower, parameters.epsilon) {
                         self.stopped = true;
                         self.stop_bounds = Some((global_lower, global_upper));
                     }
                 }
             }
-            let upper = upper_from(explored_upper, explored);
+            let upper = upper_from(&explored_upper, explored);
             // The values not explored are counted as models in the upper bound, with any value
             // of the other distributions of the sub-problem
-            if C && explored < values.len() {
+            if COMPILE && explored < values.len() {
                 for variable in values[explored..].iter().copied() {
                     branches.push(ValueRecord::Unexplored(Leaf::of(&self.problem, variable)));
                 }
@@ -500,11 +492,11 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             if interrupted && cache_entry.discrepancy > 0 {
                 let bounds = (lower, upper);
                 let mut cache_index = cache_entry.cache_key_index;
-                if C {
+                if COMPILE {
                     cache_index = self.cache_keys.len();
                     self.cache_keys.push(cache_key.clone());
                     let mut record = CacheEntry::new(cache_index);
-                    record.bounds = bounds;
+                    record.bounds = bounds.clone();
                     record.branches = branches;
                     record.others = others;
                     self.cut_explorations.insert(cache_index, record);
@@ -523,7 +515,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
             cache_entry.others = others;
         }
         let result = SearchResult {
-            bounds: cache_entry.bounds,
+            bounds: cache_entry.bounds.clone(),
             cache_index: cache_entry.cache_key_index,
             complete,
         };
@@ -554,7 +546,7 @@ impl<const S: bool, const C: bool> Solver<S, C> {
     }
 }
 
-impl<const S: bool, const C: bool> Solver<S, C> {
+impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS, COMPILE> {
     /// The circuits of the problem: the lower-bound circuit, and the upper-bound one if the search
     /// did not explore the whole problem (it was stopped by the time limit, the epsilon or the
     /// discrepancy). When it did, the lower-bound circuit is exact. See [`crate::compilation`] for
@@ -579,8 +571,8 @@ impl<const S: bool, const C: bool> Solver<S, C> {
         if !parameters.lds {
             let sol = self.do_discrepancy_iteration(usize::MAX, parameters.epsilon, parameters);
             self.statistics.peak_memory(PEAK_ALLOC.peak_usage_as_mb());
-            self.statistics.lower_bound(sol.bounds().0);
-            self.statistics.upper_bound(sol.bounds().1);
+            self.statistics.lower_bound(sol.diagnostic_bounds().0);
+            self.statistics.upper_bound(sol.diagnostic_bounds().1);
             self.statistics.log_search(parameters.start.elapsed());
             self.circuits(&forced_by_propagation)
         } else {
@@ -600,8 +592,8 @@ impl<const S: bool, const C: bool> Solver<S, C> {
                 {
                     let (sol, circuits) = last.unwrap();
                     self.statistics.peak_memory(PEAK_ALLOC.peak_usage_as_mb());
-                    self.statistics.lower_bound(sol.bounds().0);
-                    self.statistics.upper_bound(sol.bounds().1);
+                    self.statistics.lower_bound(sol.diagnostic_bounds().0);
+                    self.statistics.upper_bound(sol.diagnostic_bounds().1);
                     self.statistics.log_search(parameters.start.elapsed());
                     return circuits;
                 }
@@ -787,28 +779,24 @@ impl<const S: bool, const C: bool> Solver<S, C> {
 /// `search`): its bounds are `lower_rest + lower_factor * l` and `upper_rest + upper_factor * u`,
 /// with $[l, u]$ the bounds of the sub-component $C_{j+1}$ being explored in the branch in
 /// progress.
-struct Frame {
+struct Frame<S> {
     /// $R^\ell_j$: the lower bound of the values finished, rounded down
-    lower_rest: LogProbability,
+    lower_rest: S,
     /// $R^u_j$: the upper bound of the values finished and of those not explored yet, rounded up
-    upper_rest: LogProbability,
+    upper_rest: S,
     /// $P^\ell_j$: the propagated mass of the branch times the lower bounds of the sub-components
     /// explored before $C_{j+1}$, and 0 if some are not reached yet; rounded down
-    lower_factor: LogProbability,
+    lower_factor: S,
     /// $P^u_j$: the propagated mass of the branch times the upper bounds of the sub-components
     /// explored before $C_{j+1}$ and the mass of those not reached yet; rounded up
-    upper_factor: LogProbability,
+    upper_factor: S,
 }
 
 /// The bounds of the root from those of the deepest sub-problem being explored, `lower` and
 /// `upper`, going up `frames` (the root first): at each frame,
 /// $\ell \leftarrow R^\ell_j + P^\ell_j \ell$ and $u \leftarrow R^u_j + P^u_j u$, rounded down
 /// and up.
-fn global_bounds(
-    frames: &[Frame],
-    lower: LogProbability,
-    upper: LogProbability,
-) -> (LogProbability, LogProbability) {
+fn global_bounds<S: OrderedSemiring>(frames: &[Frame<S>], lower: S, upper: S) -> (S, S) {
     frames
         .iter()
         .rev()
@@ -816,8 +804,8 @@ fn global_bounds(
             (
                 frame
                     .lower_rest
-                    .add_down(frame.lower_factor.mul_down(lower)),
-                frame.upper_rest.add_up(frame.upper_factor.mul_up(upper)),
+                    .add_down(&frame.lower_factor.mul_down(&lower)),
+                frame.upper_rest.add_up(&frame.upper_factor.mul_up(&upper)),
             )
         })
 }
@@ -833,9 +821,9 @@ fn split_epsilon(epsilon: f64, components: usize) -> f64 {
 /// An entry in the cache for the search. It contains the bounds computed when the sub-problem was
 /// explored as well as various informations used by the solvers.
 #[derive(Clone)]
-pub(crate) struct CacheEntry {
+pub(crate) struct CacheEntry<S> {
     /// The current bounds on the count of the sub-problem, rounded down and up
-    bounds: (LogProbability, LogProbability),
+    bounds: (S, S),
     /// Maximum discrepancy used for that node
     discrepancy: usize,
     /// The epsilon of the last exploration of the sub-problem (infinite before the first)
@@ -853,11 +841,11 @@ pub(crate) struct CacheEntry {
     complete: bool,
 }
 
-impl CacheEntry {
+impl<S: OrderedSemiring> CacheEntry<S> {
     /// The entry of a sub-problem not explored yet, at the index `cache_key_index` of the keys
     pub(crate) fn new(cache_key_index: usize) -> Self {
         Self {
-            bounds: (LogProbability::ZERO, LogProbability::ZERO),
+            bounds: (S::zero(), S::zero()),
             discrepancy: 0,
             epsilon: f64::INFINITY,
             distribution: None,
@@ -942,8 +930,8 @@ impl Branch {
     }
 }
 
-struct SearchResult {
-    bounds: (LogProbability, LogProbability),
+struct SearchResult<S> {
+    bounds: (S, S),
     cache_index: usize,
     complete: bool,
 }
@@ -996,36 +984,36 @@ impl SolverParameters {
     }
 }
 
-pub(crate) enum GenericSolver {
-    Search(Solver<false, false>),
-    LogSearch(Solver<true, false>),
-    Compiler(Solver<false, true>),
-    LogCompiler(Solver<true, true>),
+pub(crate) enum GenericSolver<S> {
+    Search(Solver<S, false, false>),
+    LogSearch(Solver<S, true, false>),
+    Compiler(Solver<S, false, true>),
+    LogCompiler(Solver<S, true, true>),
 }
 
 /// The solver of `problem`, its values labelled by `labels`, for the given caching, heuristic and
 /// mode, with a new search state. Statistics are collected only if `statistics`.
-pub(crate) fn generic_solver(
+pub(crate) fn generic_solver<S: OrderedSemiring>(
     problem: Arc<Problem>,
-    labels: &Labels<LogProbability>,
+    labels: &Labels<S>,
     caching: Caching,
     branching: Branching,
     compile: bool,
     statistics: bool,
-) -> GenericSolver {
+) -> GenericSolver<S> {
     let mut state = SearchState::new(&problem, labels);
     let propagator = Propagator::new(&mut state);
     let component_extractor =
         ComponentExtractor::new(&problem, CachingScheme::new(caching), &mut state);
     let labels = labels.clone();
-    let branching: Box<dyn BranchingDecision> = match branching {
+    let branching: Box<dyn BranchingDecision<S>> = match branching {
         Branching::MinInDegree => Box::<MinInDegree>::default(),
         Branching::MinOutDegree => Box::<MinOutDegree>::default(),
         Branching::MinDomain => Box::<MinDomain>::default(),
         Branching::MinMaxOccurrences => Box::<MinMaxOccurrences>::default(),
     };
     if !compile && !statistics {
-        let solver = Solver::<false, false>::new(
+        let solver = Solver::<S, false, false>::new(
             problem,
             labels,
             state,
@@ -1035,7 +1023,7 @@ pub(crate) fn generic_solver(
         );
         GenericSolver::Search(solver)
     } else if !compile && statistics {
-        let solver = Solver::<true, false>::new(
+        let solver = Solver::<S, true, false>::new(
             problem,
             labels,
             state,
@@ -1045,7 +1033,7 @@ pub(crate) fn generic_solver(
         );
         GenericSolver::LogSearch(solver)
     } else if compile && !statistics {
-        let solver = Solver::<false, true>::new(
+        let solver = Solver::<S, false, true>::new(
             problem,
             labels,
             state,
@@ -1055,7 +1043,7 @@ pub(crate) fn generic_solver(
         );
         GenericSolver::Compiler(solver)
     } else {
-        let solver = Solver::<true, true>::new(
+        let solver = Solver::<S, true, true>::new(
             problem,
             labels,
             state,
@@ -1070,6 +1058,7 @@ pub(crate) fn generic_solver(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::semiring::LogProbability;
 
     #[test]
     fn the_global_bounds_add_up_the_frames_with_their_path_factors() {

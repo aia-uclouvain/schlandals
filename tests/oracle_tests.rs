@@ -22,7 +22,9 @@ use schlandals::compilation::{self, Compilation, CompilationConfig};
 use schlandals::learning::Queries;
 use schlandals::modelling::{Labels, Problem, ProblemBuilder};
 use schlandals::search::{self, Branching, SearchConfig};
-use schlandals::semiring::LogProbability;
+use schlandals::semiring::{
+    Boolean, FromWeight, LogProbability, MaxLogProbability, OrderedSemiring,
+};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
@@ -117,6 +119,35 @@ impl Instance {
             }
         });
         (total, by_value)
+    }
+
+    /// The weight of the most probable model, 0 if there is none: the count in the max semiring
+    fn brute_force_max(&self) -> f64 {
+        let mut best: f64 = 0.0;
+        self.for_each_model(|_, weight| best = best.max(weight));
+        best
+    }
+
+    /// Whether a model has a weight above 0: the count in the Boolean semiring, whose labels are
+    /// true for the weights above 0
+    fn brute_force_exists(&self) -> bool {
+        let mut exists = false;
+        self.for_each_model(|_, weight| exists |= weight > 0.0);
+        exists
+    }
+
+    /// The instance with the first value of each distribution impossible (weight 0), which makes
+    /// some formulas unsatisfiable
+    fn without_first_values(&self) -> Instance {
+        let mut distributions = self.distributions.clone();
+        for weights in distributions.iter_mut() {
+            weights[0] = 0.0;
+        }
+        Instance {
+            distributions,
+            n_deterministic: self.n_deterministic,
+            clauses: self.clauses.clone(),
+        }
     }
 
     /// Calls `f` with the choice (one value per distribution) and the weight of every model.
@@ -1195,4 +1226,104 @@ fn the_circuit_gives_the_gradient_and_the_marginals() {
             }
         }
     }
+}
+
+// Other semirings. The search counts in the semiring of its labels: the weight of the most
+// probable model with `MaxLogProbability`, whether a model exists with `Boolean`. The oracles are
+// the same enumeration, with max and "or" in place of the sum.
+
+/// The bounds found by the search in the semiring `S`, the weights of `instance` made labels
+fn solve_in<S: FromWeight + OrderedSemiring>(instance: &Instance, mode: Mode) -> (S, S) {
+    let (problem, _) = instance.problem();
+    let labels = Labels::<S>::from_weights(&problem, &instance.distributions).unwrap();
+    let config = SearchConfig::default()
+        .with_epsilon(mode.epsilon)
+        .with_lds(mode.lds)
+        .with_approximate_subproblems(mode.approx_subproblems);
+    let solution = search::solve(&problem, &labels, &config).unwrap();
+    (solution.lower().clone(), solution.upper().clone())
+}
+
+/// The modes of the search the other semirings are checked with
+const MODES: [Mode; 5] = [
+    Mode {
+        epsilon: 0.0,
+        lds: false,
+        approx_subproblems: false,
+    },
+    Mode {
+        epsilon: 0.1,
+        lds: false,
+        approx_subproblems: false,
+    },
+    Mode {
+        epsilon: 1.0,
+        lds: false,
+        approx_subproblems: false,
+    },
+    Mode {
+        epsilon: 0.1,
+        lds: true,
+        approx_subproblems: false,
+    },
+    Mode {
+        epsilon: 0.1,
+        lds: false,
+        approx_subproblems: true,
+    },
+];
+
+/// The random queries, and the same with the first value of each distribution impossible
+fn queries_and_variants() -> Vec<(String, Instance)> {
+    (0..300)
+        .flat_map(|seed| {
+            let (instance, _) = Instance::random_query(seed);
+            let variant = instance.without_first_values();
+            [
+                (format!("seed {seed}"), instance),
+                (format!("seed {seed} without first values"), variant),
+            ]
+        })
+        .collect()
+}
+
+#[test]
+fn the_max_semiring_bounds_the_weight_of_the_most_probable_model() {
+    for (context, instance) in queries_and_variants() {
+        let best = instance.brute_force_max();
+        for mode in MODES {
+            let (lower, upper) = solve_in::<MaxLogProbability>(&instance, mode);
+            let (lb, ub) = (lower.ln().exp(), upper.ln().exp());
+            let factor = (1.0 + mode.epsilon).powi(2);
+            assert!(
+                lb <= best + TOLERANCE && best <= ub + TOLERANCE && ub <= lb * factor + TOLERANCE,
+                "{context}, {mode:?}: bounds [{lb}, {ub}], most probable model {best}\n{}",
+                instance.to_dimacs()
+            );
+        }
+    }
+}
+
+#[test]
+fn the_boolean_semiring_finds_whether_a_model_exists() {
+    let mut unsatisfiable = 0;
+    for (context, instance) in queries_and_variants() {
+        let exists = instance.brute_force_exists();
+        unsatisfiable += usize::from(!exists);
+        for mode in MODES {
+            let (lower, upper) = solve_in::<Boolean>(&instance, mode);
+            // The search stops only on equal bounds: `is_within` ignores the epsilon
+            assert_eq!(
+                (Boolean(exists), Boolean(exists)),
+                (lower, upper),
+                "{context}, {mode:?}\n{}",
+                instance.to_dimacs()
+            );
+        }
+    }
+    // Both answers are checked
+    assert!(
+        unsatisfiable > 10,
+        "{unsatisfiable} unsatisfiable instances"
+    );
 }

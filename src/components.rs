@@ -16,7 +16,7 @@ use crate::caching::*;
 use crate::modelling::index::{ClauseIndex, DistributionIndex, VariableIndex};
 use crate::modelling::problem::Problem;
 use crate::search_state::SearchState;
-use crate::semiring::LogProbability;
+use crate::semiring::OrderedSemiring;
 use search_trail::{ReversibleUsize, UsizeManager};
 
 /// Abstraction used as a typesafe way of retrieving a `Component`
@@ -39,14 +39,14 @@ pub(crate) struct ComponentIndex(pub(crate) usize);
 /// first four indexes. Thus (assuming 0 and 1 are in the same component and 2 and 4 in another),
 /// this is a valid representation of the new vector [0, 1 | 2, 4 | 5, 7] while this is not
 /// [2, 4 | 5, 7 | 0, 1].
-pub(crate) struct ComponentExtractor {
+pub(crate) struct ComponentExtractor<S> {
     /// The vector containing the clauses. All clauses in a component are in a contiguous part of this
     /// vector
     clauses: Vec<ClauseIndex>,
     /// The vector mapping for each `ClauseIndex` its position in `clauses`
     clause_positions: Vec<usize>,
     /// Holds the components computed by the extractor during the search
-    components: Vec<Component>,
+    components: Vec<Component<S>>,
     /// The index of the first component of the current node in the search tree
     base: ReversibleUsize,
     /// The first index which is not a component of the current node in the search tree
@@ -59,7 +59,7 @@ pub(crate) struct ComponentExtractor {
     distribution_positions: Vec<usize>,
     /// Stack for clause to process during exploration
     exploration_stack: Vec<ClauseIndex>,
-    caching_scheme: CachingScheme,
+    caching_scheme: CachingScheme<S>,
     clauses_cache: Vec<ClauseIndex>,
     variables_cache: Vec<VariableIndex>,
     /// The values set to false of the distributions of the component being explored
@@ -68,7 +68,7 @@ pub(crate) struct ComponentExtractor {
 
 /// A Component is identified by two integers. The first is the index in the vector of clauses at
 /// which the component starts, and the second is the size of the component.
-pub(crate) struct Component {
+pub(crate) struct Component<S> {
     /// First index of the component
     start: usize,
     /// Size of the component
@@ -77,16 +77,17 @@ pub(crate) struct Component {
     distribution_start: usize,
     /// Number of distribution in the component
     number_distribution: usize,
-    /// The mass of the sub-problem represented by the component, rounded up: the product of the
+    /// The mass of the sub-problem represented by the component, rounded up: the $\otimes$ of the
     /// remaining masses of its distributions, an upper bound on its count
-    max_probability: LogProbability,
+    mass: S,
     /// Representation of the component for hash
     key: CacheKey,
 }
 
-impl Component {
-    pub(crate) fn max_probability(&self) -> LogProbability {
-        self.max_probability
+impl<S> Component<S> {
+    /// The mass of the component, rounded up: an upper bound on its count
+    pub(crate) fn mass(&self) -> &S {
+        &self.mass
     }
 
     pub(crate) fn get_cache_key(&self) -> CacheKey {
@@ -94,9 +95,13 @@ impl Component {
     }
 }
 
-impl ComponentExtractor {
+impl<S: OrderedSemiring> ComponentExtractor<S> {
     /// Creates a new component extractor for the implication problem `g`
-    pub(crate) fn new(g: &Problem, caching_scheme: CachingScheme, state: &mut SearchState) -> Self {
+    pub(crate) fn new(
+        g: &Problem,
+        caching_scheme: CachingScheme<S>,
+        state: &mut SearchState<S>,
+    ) -> Self {
         let mut extractor = Self {
             clauses: vec![],
             clause_positions: vec![],
@@ -112,31 +117,26 @@ impl ComponentExtractor {
             variables_cache: vec![],
             removed_cache: vec![],
         };
-        extractor.reset_layout(g, LogProbability::ONE);
+        extractor.reset_layout(g, S::one());
         extractor
     }
 
     /// Starts again on a new problem and search state (after preprocessing reduced the problem),
-    /// with the given maximum probability for the root component.
-    pub(crate) fn reset(
-        &mut self,
-        g: &Problem,
-        state: &mut SearchState,
-        max_probability: LogProbability,
-    ) {
+    /// with the given mass for the root component.
+    pub(crate) fn reset(&mut self, g: &Problem, state: &mut SearchState<S>, mass: S) {
         self.base = state.trail_mut().manage_usize(0);
         self.limit = state.trail_mut().manage_usize(1);
         self.exploration_stack.clear();
         self.clauses_cache.clear();
         self.variables_cache.clear();
         self.removed_cache.clear();
-        self.reset_layout(g, max_probability);
+        self.reset_layout(g, mass);
         self.caching_scheme
             .init(g.number_clauses(), g.number_variables());
     }
 
     /// A single root component holding every clause and distribution of `g`
-    fn reset_layout(&mut self, g: &Problem, max_probability: LogProbability) {
+    fn reset_layout(&mut self, g: &Problem, mass: S) {
         self.clauses = (0..g.number_clauses()).map(ClauseIndex).collect();
         self.clause_positions = (0..g.number_clauses()).collect();
         self.distributions = (0..g.number_distributions())
@@ -149,7 +149,7 @@ impl ComponentExtractor {
             size: g.number_clauses(),
             distribution_start: 0,
             number_distribution: g.number_distributions(),
-            max_probability,
+            mass,
             key: CacheKey::default(),
         }];
     }
@@ -163,7 +163,7 @@ impl ComponentExtractor {
         clause: ClauseIndex,
         comp_start: usize,
         comp_size: &usize,
-        state: &SearchState,
+        state: &SearchState<S>,
     ) -> bool {
         // if the clause has already been visited, then its position in the component must
         // be between [start..(start + size)].
@@ -196,8 +196,8 @@ impl ComponentExtractor {
         comp_distribution_start: usize,
         comp_number_distribution: &mut usize,
         hash: &mut u64,
-        max_probability: &mut LogProbability,
-        state: &SearchState,
+        mass: &mut S,
+        state: &SearchState<S>,
     ) {
         while let Some(clause) = self.exploration_stack.pop() {
             if self.is_node_visitable(clause, comp_start, comp_size, state) {
@@ -243,8 +243,7 @@ impl ComponentExtractor {
                                     self.distribution_positions[distribution.0] = new_d_pos;
                                     self.distribution_positions[moved_d.0] = current_d_pos;
                                 }
-                                *max_probability =
-                                    max_probability.mul_up(state.remaining_up(distribution));
+                                *mass = mass.mul_up(state.remaining_up(distribution));
                                 *comp_number_distribution += 1;
                                 for v in g[distribution].iter_variables() {
                                     // The values set to false are in the key: they decide the
@@ -282,7 +281,7 @@ impl ComponentExtractor {
     pub(crate) fn detect_components(
         &mut self,
         g: &Problem,
-        state: &mut SearchState,
+        state: &mut SearchState<S>,
         component: ComponentIndex,
     ) -> bool {
         let end = state.trail().get_usize(self.limit);
@@ -307,7 +306,7 @@ impl ComponentExtractor {
                 let mut size = 0;
                 let mut hash: u64 = 0;
                 let mut number_distribution = 0;
-                let mut max_probability = LogProbability::ONE;
+                let mut mass = S::one();
                 self.exploration_stack.push(clause);
                 self.clauses_cache.clear();
                 self.variables_cache.clear();
@@ -319,7 +318,7 @@ impl ComponentExtractor {
                     distribution_start,
                     &mut number_distribution,
                     &mut hash,
-                    &mut max_probability,
+                    &mut mass,
                     state,
                 );
                 if number_distribution > 0 {
@@ -339,7 +338,7 @@ impl ComponentExtractor {
                         size,
                         distribution_start,
                         number_distribution,
-                        max_probability,
+                        mass,
                         key,
                     });
                 }
@@ -359,7 +358,7 @@ impl ComponentExtractor {
     /// Note that this code is safe with the recursive nature of the solver. Since the components are
     /// added in the vector at the end, we never overwrite the components information by subsequent calls.
     /// It is only overwrite when backtracking in the search tree.
-    pub(crate) fn components_iter(&self, state: &SearchState) -> ComponentIterator {
+    pub(crate) fn components_iter(&self, state: &SearchState<S>) -> ComponentIterator {
         let start = state.trail().get_usize(self.base);
         let limit = state.trail().get_usize(self.limit);
         ComponentIterator { limit, next: start }
@@ -376,7 +375,7 @@ impl ComponentExtractor {
     }
 
     /// Returns the number of components
-    pub(crate) fn number_components(&self, state: &SearchState) -> usize {
+    pub(crate) fn number_components(&self, state: &SearchState<S>) -> usize {
         state.trail().get_usize(self.limit) - state.trail().get_usize(self.base)
     }
 
@@ -391,15 +390,15 @@ impl ComponentExtractor {
     }
 }
 
-impl std::ops::Index<ComponentIndex> for ComponentExtractor {
-    type Output = Component;
+impl<S> std::ops::Index<ComponentIndex> for ComponentExtractor<S> {
+    type Output = Component<S>;
 
     fn index(&self, index: ComponentIndex) -> &Self::Output {
         &self.components[index.0]
     }
 }
 
-impl std::ops::IndexMut<ComponentIndex> for ComponentExtractor {
+impl<S> std::ops::IndexMut<ComponentIndex> for ComponentExtractor<S> {
     fn index_mut(&mut self, index: ComponentIndex) -> &mut Self::Output {
         &mut self.components[index.0]
     }
@@ -550,6 +549,7 @@ mod cache_key_tests {
     use crate::common::Caching;
     use crate::modelling::builder::ProblemBuilder;
     use crate::modelling::problem::examples::labels;
+    use crate::semiring::LogProbability;
 
     /// A = {1: 0.5, 2: 0.3, 3: 0.2}, B = {4: 0.5, 5: 0.5}, and the clauses 6 <- 1, 4 and not 6:
     /// the values 2, 3 and 5 are in no clause. The variable `v` is the index `v - 1`.
@@ -564,17 +564,14 @@ mod cache_key_tests {
     }
 
     /// The key and the mass of the component that holds the two clauses
-    fn component(problem: &Problem, state: &mut SearchState) -> (CacheKey, f64) {
+    fn component(problem: &Problem, state: &mut SearchState<LogProbability>) -> (CacheKey, f64) {
         let mut extractor =
             ComponentExtractor::new(problem, CachingScheme::new(Caching::Hybrid), state);
         assert!(extractor.detect_components(problem, state, ComponentIndex(0)));
         let found = extractor.components_iter(state).collect::<Vec<_>>();
         assert_eq!(1, found.len());
         let component = &extractor[found[0]];
-        (
-            component.get_cache_key(),
-            component.max_probability().to_linear(),
-        )
+        (component.get_cache_key(), component.mass().to_linear())
     }
 
     #[test]

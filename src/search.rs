@@ -13,6 +13,13 @@
 //! $\sqrt{\ell u} \ge u / (1 + \varepsilon) \ge p / (1 + \varepsilon)$. A time limit may stop
 //! it earlier, with looser bounds.
 //!
+//! The search counts in the semiring of its labels ([`crate::semiring`]): the probability for
+//! [`LogProbability`], and, for any other [`OrderedSemiring`], the algebraic model count, between
+//! the bounds of a [`Solution`] of that semiring. The epsilon is then the one of
+//! [`OrderedSemiring::is_within`]: for [`MaxLogProbability`](crate::semiring::MaxLogProbability),
+//! the same factor on the weight of the most probable model; for
+//! [`Boolean`](crate::semiring::Boolean), none (the bounds are equal when the search stops).
+//!
 //! Statistics of the run are written to the data log when one is enabled
 //! ([`crate::diagnostics`]); the search never prints.
 //!
@@ -135,7 +142,7 @@ use crate::diagnostics;
 use crate::error::{Error, Result};
 use crate::modelling::labels::Labels;
 use crate::modelling::problem::Problem;
-use crate::semiring::LogProbability;
+use crate::semiring::{LogProbability, OrderedSemiring};
 use crate::solver::{GenericSolver, SolverParameters, generic_solver};
 use std::sync::Arc;
 
@@ -218,22 +225,40 @@ impl SearchConfig {
     }
 }
 
-/// Bounds on the probability of a problem, found by [`solve`].
+/// Bounds on the count of a problem in the semiring `S`, found by [`solve`]: on its probability
+/// for [`LogProbability`], the default.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Solution {
-    lower_bound: LogProbability,
-    upper_bound: LogProbability,
+pub struct Solution<S = LogProbability> {
+    lower_bound: S,
+    upper_bound: S,
 }
 
-impl Solution {
+impl<S: OrderedSemiring> Solution<S> {
     /// The solution with these bounds
-    pub(crate) fn new(lower_bound: LogProbability, upper_bound: LogProbability) -> Self {
+    pub(crate) fn new(lower_bound: S, upper_bound: S) -> Self {
         Self {
             lower_bound,
             upper_bound,
         }
     }
 
+    /// The lower bound, rounded down
+    pub fn lower(&self) -> &S {
+        &self.lower_bound
+    }
+
+    /// The upper bound, rounded up
+    pub fn upper(&self) -> &S {
+        &self.upper_bound
+    }
+
+    /// Whether the bounds are within `epsilon` (see [`OrderedSemiring::is_within`])
+    pub fn is_within(&self, epsilon: f64) -> bool {
+        self.upper_bound.is_within(&self.lower_bound, epsilon)
+    }
+}
+
+impl Solution<LogProbability> {
     /// A lower bound on the probability, rounded down: 0 if it is below the smallest `f64` (see
     /// [`Solution::log_lower_bound`])
     pub fn lower_bound(&self) -> f64 {
@@ -282,17 +307,18 @@ impl Solution {
 }
 
 /// Searches `problem`, its values labelled by `labels`, with the settings of `config` and
-/// returns bounds on its probability.
+/// returns bounds on its count in the semiring of the labels: its probability for
+/// [`LogProbability`].
 ///
 /// # Errors
 ///
 /// [`Error::InvalidArgument`] if the epsilon of `config` is negative or not finite, or if
 /// `labels` are not those of the distributions of `problem`.
-pub fn solve(
+pub fn solve<S: OrderedSemiring>(
     problem: &Arc<Problem>,
-    labels: &Labels<LogProbability>,
+    labels: &Labels<S>,
     config: &SearchConfig,
-) -> Result<Solution> {
+) -> Result<Solution<S>> {
     check_epsilon(config.epsilon)?;
     labels.check(problem)?;
     let solver = generic_solver(
@@ -317,7 +343,7 @@ pub fn solve(
             unreachable!("a compiler was built for a search")
         }
     };
-    let (lower_bound, upper_bound) = solution.log_bounds();
+    let (lower_bound, upper_bound) = solution.into_bounds();
     Ok(Solution::new(lower_bound, upper_bound))
 }
 

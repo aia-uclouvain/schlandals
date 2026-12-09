@@ -15,8 +15,8 @@ pub(crate) struct Logger<const B: bool> {
     total_and_decompositions: usize,
     number_unsat: usize,
     peak_memory: f32,
-    lower_bound: f64,
-    upper_bound: f64,
+    lower_bound: Option<f64>,
+    upper_bound: Option<f64>,
 }
 
 impl<const B: bool> Logger<B> {
@@ -65,13 +65,13 @@ impl<const B: bool> Logger<B> {
         }
     }
 
-    pub(crate) fn lower_bound(&mut self, lower_bound: f64) {
+    pub(crate) fn lower_bound(&mut self, lower_bound: Option<f64>) {
         if B {
             self.lower_bound = lower_bound;
         }
     }
 
-    pub(crate) fn upper_bound(&mut self, upper_bound: f64) {
+    pub(crate) fn upper_bound(&mut self, upper_bound: Option<f64>) {
         if B {
             self.upper_bound = upper_bound;
         }
