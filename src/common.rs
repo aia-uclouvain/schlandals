@@ -1,21 +1,4 @@
 use crate::numeric::LogValue;
-use malachite::base::num::conversion::traits::RoundingFrom;
-use malachite::base::rounding_modes::RoundingMode::Nearest;
-use malachite::rational::Rational;
-
-pub(crate) fn rational<N>(value: N) -> Rational
-where
-    Rational: TryFrom<N>,
-{
-    match Rational::try_from(value) {
-        Ok(v) => v,
-        Err(_) => panic!("Can not create rational"),
-    }
-}
-
-pub(crate) fn rational_to_f64(r: &Rational) -> f64 {
-    f64::rounding_from(r, Nearest).0
-}
 
 /// The heuristic that chooses the distribution to branch on.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]

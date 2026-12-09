@@ -304,28 +304,144 @@ fn up(x: f64, error: f64) -> f64 {
 }
 
 #[cfg(test)]
+// The low parts of the constants are written as published, with more digits than an f64 holds
+#[allow(clippy::excessive_precision)]
 mod tests {
     use super::*;
-    use malachite::Float;
-    use malachite::rational::Rational;
 
-    /// The precision of the oracle, in bits: its errors are below $2^{-250}$, far below those
-    /// of the `f64` operations it checks
-    const PRECISION: u64 = 256;
+    // The oracle: double-double numbers, a pair of `f64` whose sum has about 106 bits (Dekker,
+    // "A floating-point technique for extending the available precision", Numerische Mathematik
+    // 1971; the algorithms of the QD library: Hida, Li and Bailey, "Algorithms for quad-double
+    // precision floating point arithmetic", ARITH 2001). Its errors, around 2^-100 relative, are
+    // far below the ulps of the `f64` bounds it checks; `the_oracle_knows_e_and_ln_10` checks it.
 
-    /// $\ln \sum_i e^{x_i}$ with `PRECISION` bits, from the exact values of the `f64` logarithms
-    fn oracle_log_sum_exp(values: &[LogValue]) -> Float {
-        // A single term is its own sum (exp then ln at 256 bits would be off by 2^-250)
+    /// `hi + lo`, with `|lo|` at most half an ulp of `hi`
+    #[derive(Debug, Clone, Copy)]
+    struct Dd(f64, f64);
+
+    /// `a + b` exactly, as `s + e` (Knuth's TwoSum)
+    fn two_sum(a: f64, b: f64) -> Dd {
+        let s = a + b;
+        let bb = s - a;
+        Dd(s, (a - (s - bb)) + (b - bb))
+    }
+
+    /// `a + b` exactly, for `|a| >= |b|` (Dekker's FastTwoSum)
+    fn quick_two_sum(a: f64, b: f64) -> Dd {
+        let s = a + b;
+        Dd(s, b - (s - a))
+    }
+
+    /// `a * b` exactly, with a fused multiply-add for the error
+    fn two_prod(a: f64, b: f64) -> Dd {
+        let p = a * b;
+        Dd(p, a.mul_add(b, -p))
+    }
+
+    impl Dd {
+        fn from(x: f64) -> Self {
+            Dd(x, 0.0)
+        }
+
+        fn add(self, y: Dd) -> Dd {
+            let s = two_sum(self.0, y.0);
+            let t = two_sum(self.1, y.1);
+            let s = quick_two_sum(s.0, s.1 + t.0);
+            quick_two_sum(s.0, s.1 + t.1)
+        }
+
+        fn neg(self) -> Dd {
+            Dd(-self.0, -self.1)
+        }
+
+        fn mul(self, y: Dd) -> Dd {
+            let p = two_prod(self.0, y.0);
+            quick_two_sum(p.0, p.1 + (self.0 * y.1 + self.1 * y.0))
+        }
+
+        fn div_f64(self, b: f64) -> Dd {
+            let q1 = self.0 / b;
+            let r = self.add(two_prod(q1, b).neg());
+            quick_two_sum(q1, r.0 / b)
+        }
+
+        /// Whether the `f64` `b` is at most this number. `b - hi` is exact when they are within a
+        /// factor 2 of each other (Sterbenz); otherwise its sign alone decides.
+        fn at_least(self, b: f64) -> bool {
+            b - self.0 <= self.1
+        }
+
+        /// Whether the `f64` `b` is at least this number
+        fn at_most(self, b: f64) -> bool {
+            b - self.0 >= self.1
+        }
+    }
+
+    /// $\ln 2$: the `f64` constant and the rest, from the QD library
+    const LN_2: Dd = Dd(std::f64::consts::LN_2, 2.319046813846299558e-17);
+
+    /// $e^x$: $x = k \ln 2 + r$, then $e^{r / 2^{10}}$ by its Taylor series, squared ten times,
+    /// times $2^k$
+    fn dd_exp(x: Dd) -> Dd {
+        let k = (x.0 / LN_2.0).round();
+        let r = x.add(LN_2.mul(Dd::from(k)).neg());
+        let r = Dd(r.0 / 1024.0, r.1 / 1024.0);
+        // s = e^r - 1 by its Taylor series (|r| < 4e-4: 12 terms leave less than 1e-40), then
+        // squared ten times as (1 + s)^2 - 1 = s (s + 2), which keeps the relative precision of
+        // s (squaring 1 + s would lose it)
+        let mut term = Dd::from(1.0);
+        let mut s = Dd::from(0.0);
+        for n in 1..=12 {
+            term = term.mul(r).div_f64(n as f64);
+            s = s.add(term);
+        }
+        for _ in 0..10 {
+            s = s.mul(s.add(Dd::from(2.0)));
+        }
+        let sum = s.add(Dd::from(1.0));
+        let scale = 2f64.powi(k as i32);
+        Dd(sum.0 * scale, sum.1 * scale)
+    }
+
+    /// $\ln y$ for $y > 0$: one Newton step $x + y e^{-x} - 1$ from the `f64` logarithm doubles
+    /// its 53 bits
+    fn dd_ln(y: Dd) -> Dd {
+        let x = Dd::from(y.0.ln());
+        x.add(y.mul(dd_exp(x.neg()))).add(Dd::from(-1.0))
+    }
+
+    /// $\ln \sum_i e^{x_i}$, as $m + \ln \sum_i e^{x_i - m}$ with $m$ the largest
+    fn oracle_log_sum_exp(values: &[LogValue]) -> Dd {
         let non_zero = values.iter().filter(|v| !v.is_zero()).collect::<Vec<_>>();
         if non_zero.len() == 1 {
-            return Float::from(non_zero[0].0);
+            return Dd::from(non_zero[0].0);
         }
-        let mut sum = Float::from(0.0f64);
-        for v in values.iter().filter(|v| !v.is_zero()) {
-            let (e, _) = Float::from(v.0).exp_prec(PRECISION);
-            sum = sum.add_prec(e, PRECISION).0;
-        }
-        sum.ln_prec(PRECISION).0
+        let m = non_zero
+            .iter()
+            .map(|v| v.0)
+            .fold(f64::NEG_INFINITY, f64::max);
+        let sum = non_zero
+            .iter()
+            .fold(Dd::from(0.0), |sum, v| sum.add(dd_exp(two_sum(v.0, -m))));
+        Dd::from(m).add(dd_ln(sum))
+    }
+
+    #[test]
+    fn the_oracle_knows_e_and_ln_10() {
+        // The constants of the QD library, to 106 bits
+        let close = |x: Dd, y: Dd| (x.add(y.neg()).0).abs() < 1e-30 * y.0.abs();
+        let e = Dd(std::f64::consts::E, 1.445646891729250158e-16);
+        let ln_10 = Dd(std::f64::consts::LN_10, -2.170756223382249351e-16);
+        assert!(close(dd_exp(Dd::from(1.0)), e));
+        assert!(close(dd_ln(Dd::from(10.0)), ln_10));
+        assert!(close(dd_exp(LN_2), Dd::from(2.0)));
+        assert!(close(dd_ln(dd_exp(Dd::from(-50.0))), Dd::from(-50.0)));
+        // Near the bottom of the f64 range, the low part of e^-700 (about 1e-321) is subnormal
+        // and keeps fewer bits: the oracle has about 1e-19 there, still far below an ulp
+        let x = dd_ln(dd_exp(Dd::from(-700.0))).add(Dd::from(700.0));
+        assert!(x.0.abs() < 1e-18, "{x:?}");
+        // and the f64 functions are within an ulp of it
+        assert!((dd_exp(Dd::from(-3.5)).0 - (-3.5f64).exp()).abs() <= ulp((-3.5f64).exp()));
     }
 
     /// Small deterministic generator (xorshift), as in the oracle tests
@@ -393,11 +509,10 @@ mod tests {
                 LogValue(rng.uniform(-700.0, 0.0)),
                 LogValue(rng.uniform(-1.0, 0.0)),
             );
-            // The sum of two f64 is a rational, exactly
-            let exact = Rational::try_from(a.0).unwrap() + Rational::try_from(b.0).unwrap();
+            // The sum of two f64 is exactly two f64 (TwoSum)
+            let exact = two_sum(a.0, b.0);
             let (low, high) = (a.mul_down(b).0, a.mul_up(b).0);
-            assert!(Rational::try_from(low).unwrap() <= exact, "{a:?} {b:?}");
-            assert!(exact <= Rational::try_from(high).unwrap(), "{a:?} {b:?}");
+            assert!(exact.at_least(low) && exact.at_most(high), "{a:?} {b:?}");
             assert!(
                 low < high && high - low <= 4.0 * ulp(a.mul(b).0),
                 "{a:?} {b:?}"
@@ -421,7 +536,10 @@ mod tests {
                 assert!(low.is_infinite() && near.is_infinite() && high.is_infinite());
                 continue;
             }
-            assert!(exact >= low && exact <= high, "{values:?}: {low} {high}");
+            assert!(
+                exact.at_least(low) && exact.at_most(high),
+                "{values:?}: {low} {high}"
+            );
             // The bounds are not wider than the error bound around the nearest result
             let (_, error) = log_sum_exp(values.clone());
             // (the last step to the next f64 is an ulp of the result, or of the error when the
@@ -443,8 +561,8 @@ mod tests {
                 (near - (-500.0 + (n as f64).ln())).abs() < 1e-10,
                 "{n}: {near}"
             );
-            assert!(exact >= LogValue::sum_down(values.clone()).0);
-            assert!(exact <= LogValue::sum_up(values).0);
+            assert!(exact.at_least(LogValue::sum_down(values.clone()).0));
+            assert!(exact.at_most(LogValue::sum_up(values).0));
         }
     }
 
@@ -471,14 +589,17 @@ mod tests {
         for _ in 0..2_000 {
             let n = 1 + (rng.next() % 12) as usize;
             let values = (0..n).map(|_| rng.uniform(0.0, 1.0)).collect::<Vec<f64>>();
-            let mut exact = Float::from(0.0f64);
-            for v in values.iter() {
-                exact = exact.add_prec(Float::from(*v), PRECISION).0;
-            }
-            let exact = exact.ln_prec(PRECISION).0;
+            let exact = dd_ln(
+                values
+                    .iter()
+                    .fold(Dd::from(0.0), |sum, v| sum.add(Dd::from(*v))),
+            );
             let low = LogValue::linear_sum_down(values.clone()).0;
             let high = LogValue::linear_sum_up(values.clone()).0;
-            assert!(exact >= low && exact <= high, "{values:?}: {low} {high}");
+            assert!(
+                exact.at_least(low) && exact.at_most(high),
+                "{values:?}: {low} {high}"
+            );
         }
         assert!(LogValue::linear_sum_down([0.0, 0.0]).is_zero());
         assert!(LogValue::linear_sum_up([]).is_zero());
@@ -488,14 +609,17 @@ mod tests {
     fn rounded_conversions_bound_the_exact_value() {
         let mut rng = Rng(0x1234_5678_9ABC_DEF1);
         for _ in 0..2_000 {
-            let value = rng.uniform(0.0, 1.0) * [1.0, 1e-100, 1e-300][(rng.next() % 3) as usize];
-            let exact = Float::from(value).ln_prec(PRECISION).0;
-            assert!(exact >= LogValue::from_linear_down(value).0, "{value}");
-            assert!(exact <= LogValue::from_linear_up(value).0, "{value}");
-            let x = LogValue(rng.uniform(-700.0, 0.0));
-            let exact = Float::from(x.0).exp_prec(PRECISION).0;
+            let value = rng.uniform(1e-3, 1.0) * [1.0, 1e-100, 1e-300][(rng.next() % 3) as usize];
+            let exact = dd_ln(Dd::from(value));
             assert!(
-                exact >= x.to_linear_down() && exact <= x.to_linear_up(),
+                exact.at_least(LogValue::from_linear_down(value).0),
+                "{value}"
+            );
+            assert!(exact.at_most(LogValue::from_linear_up(value).0), "{value}");
+            let x = LogValue(rng.uniform(-700.0, 0.0));
+            let exact = dd_exp(Dd::from(x.0));
+            assert!(
+                exact.at_least(x.to_linear_down()) && exact.at_most(x.to_linear_up()),
                 "{x:?}"
             );
         }

@@ -32,7 +32,7 @@
 //!
 //! The circuits are compiled and evaluated on the worker pool ([`crate::parallel`]). The result
 //! does not depend on the number of threads: the circuits are evaluated independently and the
-//! gradients are summed exactly.
+//! gradients are summed in the order of the queries.
 //!
 //! # Derivation of the gradient
 //!
@@ -54,10 +54,20 @@
 //!   \frac{\delta_{vk} \exp(\theta_{dv}) Z - \exp(\theta_{dv}) \exp(\theta_{dk})}{Z^2} =
 //!   p_{dv} \delta_{vk} - p_{dv} p_{dk}.$$
 //!
-//! So, with $g = \ell^{\prime}(f_q, t_q) \cdot \partial f_q / \partial p_{dv}$, the leaf $(d, v)$
-//! adds $g p_{dv} (1 - p_{dv}) = g p_{dv} \sum_{k \ne v} p_{dk}$ to
-//! $\partial L / \partial \theta_{dv}$, and $-g p_{dv} p_{dk}$ to every other
-//! $\partial L / \partial \theta_{dk}$.
+//! Summing over the values $v$ of $d$,
+//! $$\sum_v \frac{\partial f_q}{\partial p_{dv}} p_{dv} (\delta_{vk} - p_{dk})
+//!   = A_k - p_{dk} \sum_v A_v, \qquad A_v = p_{dv} \frac{\partial f_q}{\partial p_{dv}}.$$
+//!
+//! **Computed without underflow.** The circuits run in log space (see [`crate::ac`]): $f_q$ and
+//! its derivatives may be far below the smallest `f64`, as may $A_v$. Dividing by $f_q$ gives
+//! $\mu_v = A_v / f_q$, the share of the models that choose $v$ (at most 1 for an exact
+//! circuit), computed from the logarithms as
+//! $\mu_v = \exp\big(\ln p_{dv} + \ln \partial f_q / \partial p_{dv} - \ln f_q\big)$. Then
+//! $$\frac{\partial L}{\partial \theta_{dk}} = \sum_q \ell^{\prime}(f_q, t_q) \thinspace f_q
+//!   \Big(\mu_k - p_{dk} \sum_v \mu_v\Big):$$
+//! only the factor $\ell^{\prime} f_q$ can be small, and then the gradient is small too. The
+//! leaves are $\ln p_{dv} = \theta_{dv} - \ln \sum_w e^{\theta_{dw}}$ (the log-softmax), so a
+//! weight far below the others is tiny rather than 0.
 //!
 //! # Queries compiled with bounds
 //!
@@ -97,8 +107,9 @@
 //!
 //! # Design notes
 //!
-//! - **The parameters are `f64`.** The softmax needs $\exp$, which rationals do not have; the
-//!   circuits are evaluated exactly on the rational value of the weights.
+//! - **The parameters and the gradient are `f64`; the circuits are in log space.** The gradient
+//!   with respect to the parameters has both signs, so it cannot be kept as a logarithm; the
+//!   scaling by $f_q$ above keeps it from underflowing before the factor $\ell^{\prime} f_q$.
 //! - **No test set in [`train`].** The learned weights go into the test queries with
 //!   [`Problem::with_weights`] and these are solved like any problem, so a test set needs nothing
 //!   specific to learning.
@@ -128,16 +139,12 @@
 //! # Ok::<(), schlandals::Error>(())
 //! ```
 
-use crate::ac::ArithmeticCircuit;
-use crate::common::{rational, rational_to_f64};
 use crate::compilation::{Compilation, CompilationConfig, compile};
 use crate::diagnostics::data_log;
 use crate::error::{Error, Result};
 use crate::modelling::problem::Problem;
 use crate::numeric::LogValue;
 use crate::parallel::worker_pool;
-use malachite::base::num::arithmetic::traits::{Abs, Pow};
-use malachite::rational::Rational;
 use rayon::prelude::*;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -376,7 +383,7 @@ pub fn train(
             losses,
             terms,
         } = learner.forward(config.loss);
-        loss = losses.iter().map(rational_to_f64).sum::<f64>() / losses.len() as f64;
+        loss = losses.iter().sum::<f64>() / losses.len() as f64;
         learner.compute_gradients(&terms);
         learner.update_parameters(learning_rate);
         data_log!(
@@ -384,11 +391,8 @@ pub fn train(
             epoch = epoch,
             learning_rate = learning_rate,
             loss = loss,
-            losses = losses.iter().map(rational_to_f64).collect::<Vec<f64>>(),
-            predictions = predictions
-                .iter()
-                .map(rational_to_f64)
-                .collect::<Vec<f64>>(),
+            losses = losses,
+            predictions = predictions,
             elapsed_s = start.elapsed().as_secs_f64(),
         );
         // Stopping criteria
@@ -483,24 +487,24 @@ fn check_queries(
 }
 
 /// The loss of a query whose circuit gives `predicted` instead of `expected`
-fn loss_of(loss: Loss, predicted: &Rational, expected: &Rational) -> Rational {
+fn loss_of(loss: Loss, predicted: f64, expected: f64) -> f64 {
     match loss {
-        Loss::MSE => (predicted - expected).pow(2i64),
+        Loss::MSE => (predicted - expected).powi(2),
         Loss::MAE => (predicted - expected).abs(),
     }
 }
 
 /// The derivative of `loss_of` in `predicted`. That of the absolute error at 0 is taken as 0.
-fn loss_gradient(loss: Loss, predicted: &Rational, expected: &Rational) -> Rational {
+fn loss_gradient(loss: Loss, predicted: f64, expected: f64) -> f64 {
     match loss {
-        Loss::MSE => rational(2.0) * (predicted - expected),
+        Loss::MSE => 2.0 * (predicted - expected),
         Loss::MAE => {
             if predicted == expected {
-                rational(0.0)
+                0.0
             } else if predicted > expected {
-                rational(1.0)
+                1.0
             } else {
-                rational(-1.0)
+                -1.0
             }
         }
     }
@@ -516,16 +520,24 @@ fn softmax(x: &[f64]) -> Vec<f64> {
     exps.into_iter().map(|e| e / sum).collect()
 }
 
+/// The logarithm of the softmax of $x$, $x_i - \ln \sum_j e^{x_j}$, with the log-sum-exp of
+/// [`LogValue::sum`]: the weight of a value whose parameter is far below the others is tiny, not
+/// 0.
+fn log_softmax(x: &[f64]) -> Vec<LogValue> {
+    let log_sum = LogValue::sum(x.iter().map(|v| LogValue::from_ln(*v))).ln();
+    x.iter().map(|v| LogValue::from_ln(v - log_sum)).collect()
+}
+
 /// The circuits of the queries and the parameters being learned
 struct Learner {
     /// The circuits of each query: exact, or of a lower and an upper bound
     circuits: Vec<Compilation>,
     /// The target of each query
-    targets: Vec<Rational>,
+    targets: Vec<f64>,
     /// The parameters $\theta$ of each distribution, whose softmax is its weights
     parameters: Vec<Vec<f64>>,
     /// $\partial L / \partial \theta$, for the last call of `compute_gradients`
-    gradients: Vec<Vec<Rational>>,
+    gradients: Vec<Vec<f64>>,
 }
 
 impl Learner {
@@ -541,13 +553,10 @@ impl Learner {
                 Initialisation::Uniform => vec![0.0; weights.len()],
             })
             .collect::<Vec<Vec<f64>>>();
-        let gradients = parameters
-            .iter()
-            .map(|p| vec![rational(0.0); p.len()])
-            .collect();
+        let gradients = parameters.iter().map(|p| vec![0.0; p.len()]).collect();
         Ok(Self {
             circuits: compile_all(queries, &config.compilation)?,
-            targets: targets.iter().map(|t| rational(*t)).collect(),
+            targets: targets.to_vec(),
             parameters,
             gradients,
         })
@@ -558,32 +567,17 @@ impl Learner {
         self.parameters.iter().map(|p| softmax(p)).collect()
     }
 
-    /// The current weights of each distribution, as rationals that sum to 1 exactly: the largest
-    /// weight of each distribution is 1 minus the others. The circuits have, for a distribution
-    /// left in no clause, the sum of its values, which is then exactly 1; with weights that sum to
-    /// 1 only up to rounding, it is a rational close to 1 whose denominator grows the size of
-    /// every product it is in, and the time of the evaluation with it.
-    fn rational_probabilities(&self) -> Vec<Vec<Rational>> {
-        self.probabilities()
-            .iter()
-            .map(|d| {
-                let mut weights = d.iter().map(|p| rational(*p)).collect::<Vec<Rational>>();
-                let largest = (0..d.len()).max_by(|a, b| d[*a].total_cmp(&d[*b])).unwrap();
-                let others = (0..d.len())
-                    .filter(|v| *v != largest)
-                    .fold(rational(0.0), |acc, v| acc + &weights[v]);
-                weights[largest] = rational(1.0) - others;
-                weights
-            })
-            .collect()
+    /// The current weights of each distribution, in log space: the leaves of the circuits
+    fn log_probabilities(&self) -> Vec<Vec<LogValue>> {
+        self.parameters.iter().map(|p| log_softmax(p)).collect()
     }
 
     /// For the current weights, the prediction and the loss of each query, and the terms of the
     /// gradient of the total loss; the circuits are evaluated on the worker pool. A query compiled
     /// with bounds has the mean of the losses of its two bounds (see the module documentation).
     fn forward(&self, loss: Loss) -> Forward {
-        let probabilities = self.rational_probabilities();
-        let values: Vec<Vec<(Rational, Vec<Vec<Rational>>)>> = worker_pool().install(|| {
+        let leaves = self.log_probabilities();
+        let values: Vec<Vec<(LogValue, Vec<Vec<LogValue>>)>> = worker_pool().install(|| {
             self.circuits
                 .par_iter()
                 .map(|compilation| {
@@ -593,52 +587,59 @@ impl Learner {
                     };
                     circuits
                         .into_iter()
-                        .map(|circuit| gradient_rational(circuit, &probabilities, true))
+                        .map(|circuit| circuit.gradient_log(&leaves, true))
                         .collect()
                 })
                 .collect()
         });
         let mut forward = Forward::default();
         for (circuits, target) in values.into_iter().zip(self.targets.iter()) {
-            let number = rational(circuits.len() as f64);
-            let mut prediction = rational(0.0);
-            let mut query_loss = rational(0.0);
+            let number = circuits.len() as f64;
+            let mut prediction = 0.0;
+            let mut query_loss = 0.0;
             for (value, derivatives) in circuits {
-                query_loss += loss_of(loss, &value, target);
-                let factor = loss_gradient(loss, &value, target) / &number;
-                forward.terms.push((derivatives, factor));
-                prediction += value;
+                let linear = value.to_linear();
+                query_loss += loss_of(loss, linear, *target);
+                let factor = loss_gradient(loss, linear, *target) / number;
+                forward.terms.push(Term {
+                    value,
+                    derivatives,
+                    factor,
+                });
+                prediction += linear;
             }
-            forward.predictions.push(prediction / &number);
-            forward.losses.push(query_loss / &number);
+            forward.predictions.push(prediction / number);
+            forward.losses.push(query_loss / number);
         }
         forward
     }
 
     /// Computes $\partial L / \partial \theta$ into `gradients`, from `terms`: for each circuit,
-    /// its derivatives $\partial f / \partial p_{dv}$ and the factor $\ell^{\prime}$ (halved for a
-    /// bound) that multiplies them (see the derivation in the module documentation).
-    fn compute_gradients(&mut self, terms: &[(Vec<Vec<Rational>>, Rational)]) {
-        let probabilities = self.rational_probabilities();
+    /// its value $f$, its derivatives $\partial f / \partial p_{dv}$ and the factor $\ell^{\prime}$
+    /// (halved for a bound) that multiplies them (see the derivation in the module documentation).
+    fn compute_gradients(&mut self, terms: &[Term]) {
+        let probabilities = self.probabilities();
+        let leaves = self.log_probabilities();
         for gradient in self.gradients.iter_mut() {
-            gradient.iter_mut().for_each(|g| *g = rational(0.0));
+            gradient.iter_mut().for_each(|g| *g = 0.0);
         }
-        for (derivative, factor) in terms {
-            for (d, values) in derivative.iter().enumerate() {
-                for (v, df) in values.iter().enumerate() {
-                    if *df == 0 {
-                        continue;
-                    }
-                    // g = ℓ' ∂f/∂p_dv, then through the softmax: g p_dv (1 - p_dv) to θ_dv, with
-                    // 1 - p_dv written as the sum of the other weights, and -g p_dv p_dk to θ_dk
-                    let g = df * factor;
-                    let p_v = &probabilities[d][v];
-                    let mut sum_others = rational(0.0);
-                    for (k, p_k) in probabilities[d].iter().enumerate().filter(|(k, _)| *k != v) {
-                        self.gradients[d][k] -= g.clone() * p_k * p_v;
-                        sum_others += p_k;
-                    }
-                    self.gradients[d][v] += g * p_v * sum_others;
+        for term in terms {
+            if term.value.is_zero() {
+                // f is 0 for these weights, and so are its derivatives
+                continue;
+            }
+            let scale = term.factor * term.value.to_linear();
+            for (d, derivatives) in term.derivatives.iter().enumerate() {
+                // mu_v = p_v (df/dp_v) / f, from the logarithms: at most 1 for an exact circuit,
+                // whatever the size of f
+                let mu = derivatives
+                    .iter()
+                    .zip(leaves[d].iter())
+                    .map(|(g, p)| (g.ln() + p.ln() - term.value.ln()).exp())
+                    .collect::<Vec<f64>>();
+                let total = mu.iter().sum::<f64>();
+                for (k, gradient) in self.gradients[d].iter_mut().enumerate() {
+                    *gradient += scale * (mu[k] - probabilities[d][k] * total);
                 }
             }
         }
@@ -648,33 +649,10 @@ impl Learner {
     fn update_parameters(&mut self, learning_rate: f64) {
         for (parameters, gradients) in self.parameters.iter_mut().zip(self.gradients.iter()) {
             for (theta, gradient) in parameters.iter_mut().zip(gradients.iter()) {
-                *theta -= rational_to_f64(gradient) * learning_rate;
+                *theta -= gradient * learning_rate;
             }
         }
     }
-}
-
-/// The value of `circuit` and its derivatives for the rational `weights`, through the log-space
-/// evaluation of the circuit (the learning itself moves to log space in the next step)
-fn gradient_rational(
-    circuit: &ArithmeticCircuit,
-    weights: &[Vec<Rational>],
-    normalised: bool,
-) -> (Rational, Vec<Vec<Rational>>) {
-    let leaves = weights
-        .iter()
-        .map(|d| {
-            d.iter()
-                .map(|w| LogValue::from_linear(rational_to_f64(w)))
-                .collect()
-        })
-        .collect::<Vec<Vec<LogValue>>>();
-    let (value, gradient) = circuit.gradient_log(&leaves, normalised);
-    let gradient = gradient
-        .iter()
-        .map(|d| d.iter().map(|g| rational(g.to_linear())).collect())
-        .collect();
-    (rational(value.to_linear()), gradient)
 }
 
 /// The circuits of each query, compiled on the worker pool
@@ -690,16 +668,25 @@ fn compile_all(
     })
 }
 
+/// What the forward pass of an epoch computes for a circuit
+struct Term {
+    /// Its value $f$
+    value: LogValue,
+    /// Its derivatives $\partial f / \partial p_{dv}$
+    derivatives: Vec<Vec<LogValue>>,
+    /// The factor that multiplies them in the gradient of the total loss
+    factor: f64,
+}
+
 /// What the forward pass of an epoch computes
 #[derive(Default)]
 struct Forward {
     /// The prediction of each query: the value of its circuit, or the mean of its two bounds
-    predictions: Vec<Rational>,
+    predictions: Vec<f64>,
     /// The loss of each query: of its circuit, or the mean of those of its two bounds
-    losses: Vec<Rational>,
-    /// For each circuit, its derivatives in the weights and the factor that multiplies them in
-    /// the gradient of the total loss
-    terms: Vec<(Vec<Vec<Rational>>, Rational)>,
+    losses: Vec<f64>,
+    /// The terms of the gradient of the total loss, one per circuit
+    terms: Vec<Term>,
 }
 
 #[cfg(test)]
@@ -739,21 +726,11 @@ mod tests {
 
     /// The sum over the queries of the squared errors, the loss whose gradient is computed
     fn total_loss(learner: &Learner) -> f64 {
-        learner
-            .forward(Loss::MSE)
-            .losses
-            .iter()
-            .map(rational_to_f64)
-            .sum()
+        learner.forward(Loss::MSE).losses.iter().sum()
     }
 
     fn predictions(learner: &Learner) -> Vec<f64> {
-        learner
-            .forward(Loss::MSE)
-            .predictions
-            .iter()
-            .map(rational_to_f64)
-            .collect()
+        learner.forward(Loss::MSE).predictions
     }
 
     /// Compiled with limited discrepancy search stopped at its first iteration: each query has
@@ -798,13 +775,27 @@ mod tests {
 
     #[test]
     fn the_losses_and_their_derivatives() {
-        let (p, t) = (rational(0.75), rational(0.5));
-        assert_eq!(rational(0.0625), loss_of(Loss::MSE, &p, &t));
-        assert_eq!(rational(0.5), loss_gradient(Loss::MSE, &p, &t));
-        assert_eq!(rational(0.25), loss_of(Loss::MAE, &p, &t));
-        assert_eq!(rational(1.0), loss_gradient(Loss::MAE, &p, &t));
-        assert_eq!(rational(-1.0), loss_gradient(Loss::MAE, &t, &p));
-        assert_eq!(rational(0.0), loss_gradient(Loss::MAE, &p, &p));
+        let (p, t) = (0.75, 0.5);
+        assert_eq!(0.0625, loss_of(Loss::MSE, p, t));
+        assert_eq!(0.5, loss_gradient(Loss::MSE, p, t));
+        assert_eq!(0.25, loss_of(Loss::MAE, p, t));
+        assert_eq!(1.0, loss_gradient(Loss::MAE, p, t));
+        assert_eq!(-1.0, loss_gradient(Loss::MAE, t, p));
+        assert_eq!(0.0, loss_gradient(Loss::MAE, p, p));
+    }
+
+    #[test]
+    fn the_log_softmax_is_the_logarithm_of_the_softmax_without_underflow() {
+        let x = [1.0, 2.0, 3.0];
+        let log = log_softmax(&x);
+        for (l, p) in log.iter().zip(softmax(&x)) {
+            assert!((l.ln() - p.ln()).abs() < 1e-12);
+        }
+        // A parameter 1000 below the others has a weight of about e^-1000: 0 in linear space,
+        // not in log space
+        let log = log_softmax(&[0.0, -1000.0]);
+        assert_eq!(0.0, softmax(&[0.0, -1000.0])[1]);
+        assert!((log[1].ln() + 1000.0).abs() < 1e-9);
     }
 
     #[test]
@@ -834,18 +825,18 @@ mod tests {
         assert!(matches!(learner.circuits[0], Compilation::Bounds { .. }));
         assert!(matches!(learner.circuits[1], Compilation::Exact(_)));
         let exact = [0.82, 0.12];
-        let weights = learner.rational_probabilities();
+        let weights = learner.probabilities();
         let forward = learner.forward(Loss::MSE);
         for (q, compilation) in learner.circuits.iter().enumerate() {
             let (lower, upper) = (
-                rational_to_f64(&gradient_rational(compilation.lower(), &weights, false).0),
-                rational_to_f64(&gradient_rational(compilation.upper(), &weights, false).0),
+                compilation.lower().evaluate(&weights).unwrap(),
+                compilation.upper().evaluate(&weights).unwrap(),
             );
             assert!(lower <= exact[q] + 1e-9 && exact[q] <= upper + 1e-9);
-            let prediction = rational_to_f64(&forward.predictions[q]);
+            let prediction = forward.predictions[q];
             assert!((prediction - (lower + upper) / 2.0).abs() < 1e-9);
             let loss = ((lower - 0.5).powi(2) + (upper - 0.5).powi(2)) / 2.0;
-            assert!((rational_to_f64(&forward.losses[q]) - loss).abs() < 1e-9);
+            assert!((forward.losses[q] - loss).abs() < 1e-9);
         }
     }
 
@@ -867,7 +858,7 @@ mod tests {
                     let below = total_loss(&learner);
                     learner.parameters[d][v] = theta;
                     let numeric = (above - below) / (2.0 * h);
-                    let analytic = rational_to_f64(&learner.gradients[d][v]);
+                    let analytic = learner.gradients[d][v];
                     assert!(
                         (numeric - analytic).abs() < 1e-6,
                         "distribution {d}, value {v}: analytic {analytic}, numeric {numeric}"
@@ -896,31 +887,34 @@ mod tests {
                         ((seed >> 33) as f64 / (1u64 << 31) as f64) * 4.0 - 2.0;
                 }
             }
-            let p = bounds.rational_probabilities();
+            let p = bounds.probabilities();
             for (q, compilation) in bounds.circuits.iter().enumerate() {
-                let (_, lb) = gradient_rational(compilation.lower(), &p, false);
-                let (_, ub) = gradient_rational(compilation.upper(), &p, false);
-                let (_, df) = gradient_rational(exact.circuits[q].lower(), &p, false);
+                let (_, lb) = compilation.lower().gradient(&p).unwrap();
+                let (_, ub) = compilation.upper().gradient(&p).unwrap();
+                let (_, df) = exact.circuits[q].lower().gradient(&p).unwrap();
                 for d in 0..2 {
                     for k in 0..2 {
-                        let theta = |derivative: &[Vec<Rational>]| {
-                            let mut sum = rational(0.0);
+                        let theta = |derivative: &[Vec<f64>]| {
+                            let mut sum = 0.0;
                             for v in (0..2).filter(|v| *v != k) {
-                                sum += p[d][v].clone()
-                                    * (derivative[d][k].clone() - &derivative[d][v]);
+                                sum += p[d][v] * (derivative[d][k] - derivative[d][v]);
                             }
-                            sum * &p[d][k]
+                            sum * p[d][k]
                         };
-                        let mut low = rational(0.0);
-                        let mut high = rational(0.0);
+                        let mut low = 0.0;
+                        let mut high = 0.0;
                         for v in (0..2).filter(|v| *v != k) {
-                            low += p[d][v].clone() * (lb[d][k].clone() - &ub[d][v]);
-                            high += p[d][v].clone() * (ub[d][k].clone() - &lb[d][v]);
+                            low += p[d][v] * (lb[d][k] - ub[d][v]);
+                            high += p[d][v] * (ub[d][k] - lb[d][v]);
                         }
-                        low *= &p[d][k];
-                        high *= &p[d][k];
+                        low *= p[d][k];
+                        high *= p[d][k];
                         let gradient = theta(&df);
-                        assert!(low <= gradient && gradient <= high, "query {q}, {d} {k}");
+                        // (up to the rounding of the three gradients, to nearest)
+                        assert!(
+                            low <= gradient + 1e-12 && gradient <= high + 1e-12,
+                            "query {q}, {d} {k}"
+                        );
                     }
                 }
             }
