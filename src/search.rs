@@ -107,6 +107,52 @@
 //! only if it was explored with an epsilon at most the one it is asked for now (or completely);
 //! otherwise it is explored again, the sub-problems below it coming from the cache in turn.
 //!
+//! # Clause learning
+//!
+//! With [`SearchConfig::with_clause_learning`], each conflict of the propagation gives a clause,
+//! the first unique implication point of the conflict, used to propagate in the rest of the
+//! search. A learned clause $C$ is implied by the problem, $F \models C$, so $F \wedge C$ has the
+//! same models and the same count. It is in no component and no key of the cache, so that the
+//! sub-problems keep their keys (Sang, Bacchus, Beame, Kautz and Pitassi, "Combining component
+//! caching and clause learning for effective model counting", SAT 2004).
+//!
+//! It can still change the count found for a component, step by step:
+//!
+//! 1. Under a partial assignment $\pi$, let $F|\_\pi = A \wedge B$, where $A$ and $B$ share no
+//!    variable, and let $C|\_\pi$, the clause without its false literals, be on the variables of
+//!    $A$ only. From $F \models C$, $A \wedge B \models C|\_\pi$.
+//! 2. If $B$ has a model, every model of $A$ extends, with it, to a model of $A \wedge B$, which
+//!    satisfies $C|\_\pi$; as $C|\_\pi$ reads only the variables of $A$, the model of $A$ satisfies
+//!    it. So $A \models C|\_\pi$: propagating $C$ in $A$ removes no model, and the count of $A$ is
+//!    right.
+//! 3. If $B$ has no model, $A \wedge B$ implies any clause, and $C|\_\pi$ may remove models of $A$:
+//!    the count found for $A$ is too small. It does not change the count of the branch, which is
+//!    0, but the cache would give it to $A$ wherever $A$ comes again, with a sibling that has a
+//!    model. This is the poisoning of the cache.
+//!
+//! A learned clause only removes assignments, so a count can only be too small, and a lower bound
+//! above 0 is always that of models found. The search keeps an exploration in the cache only
+//! when every branch around it, from the root down, ends with a lower bound above 0; otherwise,
+//! at the end of the first branch whose lower bound is 0, the cache goes back to its entries
+//! before the branch. Why the explorations kept are right:
+//!
+//! 1. An exploration of a component $X$ under $\pi$ is right if $F|\_\pi$ has a model (step 2,
+//!    with any number of components).
+//! 2. $F|\_\pi$ is the conjunction of the components open under $\pi$: $X$, its siblings, and the
+//!    siblings of the components above it, at every level. They share no variable, so $F|\_\pi$
+//!    has a model if each of them has one.
+//! 3. The lower bound of a branch is the propagated mass times the lower bounds of its
+//!    sub-components: above 0, each of them has a lower bound above 0, that is a model found.
+//! 4. So, when every branch around $X$ has a lower bound above 0, every component open under
+//!    $\pi$ has a model, and so does $F|\_\pi$.
+//!
+//! An exploration not yet kept is reused only by components inside the branches it waits on,
+//! where the same siblings are open: if one has no model, the count it reaches is 0 whatever it
+//! is. In a complete search, a lower bound of 0 at the end of a branch means that it has no
+//! model, and the rule is the one of Sang et al.; with an epsilon, a time limit or limited
+//! discrepancy search, it may also mean that no model was found yet, and the exploration is
+//! dropped for safety.
+//!
 //! # Design notes
 //!
 //! - **A configuration and a function, as in aicad.** [`SearchConfig`] is built from the default
@@ -161,6 +207,7 @@ pub struct SearchConfig {
     memory_limit: u64,
     lds: bool,
     approximate_subproblems: bool,
+    clause_learning: bool,
 }
 
 impl Default for SearchConfig {
@@ -173,6 +220,7 @@ impl Default for SearchConfig {
             memory_limit: u64::MAX,
             lds: false,
             approximate_subproblems: false,
+            clause_learning: false,
         }
     }
 }
@@ -222,6 +270,13 @@ impl SearchConfig {
     /// epsilon (see [Approximated sub-problems](self#approximated-sub-problems)).
     pub fn with_approximate_subproblems(mut self, approximate: bool) -> Self {
         self.approximate_subproblems = approximate;
+        self
+    }
+
+    /// Learns a clause at each conflict of the propagation, and uses the learned clauses to
+    /// propagate (see [Clause learning](crate::search#clause-learning)). Off by default.
+    pub fn with_clause_learning(mut self, learning: bool) -> Self {
+        self.clause_learning = learning;
         self
     }
 }
@@ -340,6 +395,7 @@ pub fn solve<S: OrderedSemiring>(
         config.branching,
         false,
         diagnostics::is_enabled(),
+        config.clause_learning,
     );
     let solution = match solver {
         GenericSolver::Search(mut solver) => solver.search(&parameters),

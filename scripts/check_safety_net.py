@@ -4,7 +4,8 @@
 Each mutation below breaks one mechanism of the solver on purpose, in a copy of the source that
 is restored afterwards. The specification tests of `tests/oracle_tests.rs` (brute-force
 enumeration) must fail for every one of them, otherwise they are not a safety net for that
-mechanism and the clean-up must not touch it yet.
+mechanism and the clean-up must not touch it yet. A mechanism that random instances do not
+exercise names the test that catches it instead.
 
     scripts/check_safety_net.py
 
@@ -24,6 +25,7 @@ MUTATIONS = {
                 .decrement_usize(self.clauses[clause.0].number_deterministic_in_body);
         }""",
         """        for _clause in state.clauses_negative.iter(&self.trail) {}""",
+        None,
     ),
     "reachability: no clause is ever false-reachable (everything looks unconstrained)": (
         "src/propagator.rs",
@@ -31,6 +33,7 @@ MUTATIONS = {
             self.clause_flags[clause.0].set(ClauseFlag::FalseReachable);""",
         """        if false {
             self.clause_flags[clause.0].set(ClauseFlag::FalseReachable);""",
+        None,
     ),
     "components: clauses that share a distribution are not put in the same component": (
         "src/components.rs",
@@ -41,13 +44,36 @@ MUTATIONS = {
                                             self.exploration_stack.push(c);
                                         }""",
         "",
+        None,
+    ),
+    "clause learning: the cache keeps the explorations of the branches without a model": (
+        "src/solver.rs",
+        """                        if self.learning && branch_lower.is_zero() {
+                            self.undo_since(mark);
+                        }""",
+        "",
+        # Poisoning needs a learned clause that a sibling without model implies, which random
+        # instances did not give in 40 000 tries: a constructed problem catches it
+        ["--lib", "solver::tests::a_learned_clause_does_not_poison_the_cache"],
+    ),
+    "clause learning: the learned clause keeps the unique implication point true": (
+        "src/propagator.rs",
+        """        let mut literals = vec![Literal::from_variable(
+            uip.to_variable(),
+            !uip.is_positive(),
+        )];""",
+        """        let mut literals = vec![Literal::from_variable(
+            uip.to_variable(),
+            uip.is_positive(),
+        )];""",
+        None,
     ),
 }
 
 
 def main():
     escaped = []
-    for name, (path, old, new) in MUTATIONS.items():
+    for name, (path, old, new, tests) in MUTATIONS.items():
         full = os.path.join(ROOT, path)
         original = open(full).read()
         if old not in original:
@@ -55,7 +81,7 @@ def main():
         try:
             open(full, "w").write(original.replace(old, new, 1))
             result = subprocess.run(
-                ["cargo", "test", "--release", "--test", "oracle_tests"],
+                ["cargo", "test", "--release"] + (tests or ["--test", "oracle_tests"]),
                 cwd=ROOT, capture_output=True, text=True,
             )
         finally:

@@ -101,6 +101,9 @@ struct Cli {
     /// Approximate the sub-problems
     #[arg(long)]
     approx_subproblems: bool,
+    /// Learn a clause at each conflict of the propagation
+    #[arg(long)]
+    clause_learning: bool,
     /// Compile arithmetic circuits and evaluate them, instead of searching: the exact circuit, or
     /// those of a lower and an upper bound when the compilation is stopped before the end
     #[arg(long)]
@@ -134,7 +137,8 @@ fn compilation_config(cli: &Cli) -> CompilationConfig {
         .with_caching(cli.caching.into())
         .with_epsilon(cli.epsilon)
         .with_lds(cli.lds)
-        .with_approximate_subproblems(cli.approx_subproblems);
+        .with_approximate_subproblems(cli.approx_subproblems)
+        .with_clause_learning(cli.clause_learning);
     if let Some(seconds) = cli.timeout {
         config = config.with_time_limit(seconds);
     }
@@ -148,7 +152,8 @@ fn search_config(cli: &Cli) -> SearchConfig {
         .with_caching(cli.caching.into())
         .with_epsilon(cli.epsilon)
         .with_lds(cli.lds)
-        .with_approximate_subproblems(cli.approx_subproblems);
+        .with_approximate_subproblems(cli.approx_subproblems)
+        .with_clause_learning(cli.clause_learning);
     if let Some(seconds) = cli.timeout {
         config = config.with_time_limit(seconds);
     }

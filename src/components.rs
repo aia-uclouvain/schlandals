@@ -374,6 +374,32 @@ impl<S: OrderedSemiring> ComponentExtractor<S> {
         state.trail().get_usize(self.limit) - state.trail().get_usize(self.base)
     }
 
+    /// Whether `variable` is in `component`: its distribution, for a probabilistic variable, or
+    /// one of its clauses, for a deterministic one
+    pub(crate) fn contains(
+        &self,
+        g: &Problem,
+        component: ComponentIndex,
+        variable: VariableIndex,
+    ) -> bool {
+        let c = &self.components[component.0];
+        match g[variable].distribution() {
+            Some(d) => {
+                let position = self.distribution_positions[d.0];
+                c.distribution_start <= position
+                    && position < c.distribution_start + c.number_distribution
+            }
+            None => g[variable]
+                .clauses_positive()
+                .iter()
+                .chain(g[variable].clauses_negative())
+                .any(|clause| {
+                    let position = self.clause_positions[clause.0];
+                    c.start <= position && position < c.start + c.size
+                }),
+        }
+    }
+
     /// Returns an iterator on the distribution of a component
     pub(crate) fn component_distribution_iter(
         &self,

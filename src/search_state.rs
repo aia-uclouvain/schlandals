@@ -22,6 +22,11 @@
 //!
 //! Other search structures (the propagator, the component extractor) keep their own reversible
 //! values in the same trail, through `trail` and `trail_mut`.
+//!
+//! Finally, it holds the clauses learned from the conflicts (see `crate::propagator`). They are
+//! implied by the problem, so they are kept when the trail is restored, and only serve to
+//! propagate: they are in no component, no cache key and no reachability. Each has two watched
+//! literals, in the standard scheme: a watch moves only to a literal that is not false.
 
 use crate::modelling::index::{ClauseIndex, DistributionIndex, VariableIndex};
 use crate::modelling::labels::Labels;
@@ -102,6 +107,13 @@ struct DistributionState<S> {
     remaining: ReversibleStack<(S, S)>,
 }
 
+/// A clause learned from a conflict
+struct LearnedClause {
+    literals: Vec<Literal>,
+    /// Positions, in `literals`, of the two watched literals; both 0 for a single literal
+    watched: [usize; 2],
+}
+
 pub(crate) struct SearchState<S> {
     trail: StateManager,
     variables: Vec<VariableState>,
@@ -112,6 +124,10 @@ pub(crate) struct SearchState<S> {
     /// The label of each variable, rounded to nearest, down and up ($\bar 1$ for a
     /// deterministic variable, which has none)
     labels: Vec<[S; 3]>,
+    /// The clauses learned from the conflicts
+    learned: Vec<LearnedClause>,
+    /// For each variable, the learned clauses in which one of its literals is watched
+    learned_watchers: Vec<Vec<usize>>,
 }
 
 /// The position of the labels rounded with `rounding` in the entries of `SearchState::labels`
@@ -199,6 +215,8 @@ impl<S: OrderedSemiring> SearchState<S> {
             distributions,
             watchers: vec![],
             labels,
+            learned: vec![],
+            learned_watchers: (0..problem.number_variables()).map(|_| vec![]).collect(),
         };
         state.reset_watches(problem);
         state
@@ -551,6 +569,105 @@ impl<S: OrderedSemiring> SearchState<S> {
     }
 }
 
+// --- LEARNED CLAUSES --- //
+
+impl<S: OrderedSemiring> SearchState<S> {
+    /// Whether `literal` is true (`Some(true)`), false (`Some(false)`) or unfixed (`None`)
+    pub(crate) fn literal_value(&self, literal: Literal) -> Option<bool> {
+        self.value(literal.to_variable())
+            .map(|value| value == literal.is_positive())
+    }
+
+    /// Adds the clause `literals`, learned from a conflict, watched at the positions `watched`,
+    /// and returns its index
+    pub(crate) fn add_learned(&mut self, literals: Vec<Literal>, watched: [usize; 2]) -> usize {
+        let index = self.learned.len();
+        self.learned_watchers[literals[watched[0]].to_variable().0].push(index);
+        if watched[1] != watched[0] {
+            self.learned_watchers[literals[watched[1]].to_variable().0].push(index);
+        }
+        self.learned.push(LearnedClause { literals, watched });
+        index
+    }
+
+    /// The literals of the learned clause `clause`
+    pub(crate) fn learned_literals(&self, clause: usize) -> &[Literal] {
+        &self.learned[clause].literals
+    }
+
+    /// The number of learned clauses
+    pub(crate) fn number_learned(&self) -> usize {
+        self.learned.len()
+    }
+
+    /// The literal of the learned clause `clause` that the clause forces: its only literal not
+    /// false, if it is unfixed and every other literal is false
+    pub(crate) fn learned_unit(&self, clause: usize) -> Option<Literal> {
+        let mut unfixed = None;
+        for literal in self.learned[clause].literals.iter() {
+            match self.literal_value(*literal) {
+                Some(true) => return None,
+                Some(false) => {}
+                None if unfixed.is_some() => return None,
+                None => unfixed = Some(*literal),
+            }
+        }
+        unfixed
+    }
+
+    /// Updates the learned clauses watched on `variable`, which was just fixed: a clause whose
+    /// watched literal on `variable` became false moves the watch to another literal that is not
+    /// false; if there is none, `unit` is called with its other watched literal if that one is
+    /// unfixed (the clause forces it), and the index of a clause whose literals are all false is
+    /// returned as an error (a conflict).
+    pub(crate) fn propagate_learned(
+        &mut self,
+        variable: VariableIndex,
+        mut unit: impl FnMut(Literal, usize),
+    ) -> Result<(), usize> {
+        let mut watchers = std::mem::take(&mut self.learned_watchers[variable.0]);
+        let mut result = Ok(());
+        let mut k = 0;
+        while k < watchers.len() {
+            let clause = watchers[k];
+            let mut watched = self.learned[clause].watched;
+            if self.learned[clause].literals[watched[0]].to_variable() == variable {
+                watched.swap(0, 1);
+            }
+            let literals = &self.learned[clause].literals;
+            if result.is_err() || self.literal_value(literals[watched[1]]) == Some(true) {
+                k += 1;
+                continue;
+            }
+            let replacement = (0..literals.len()).find(|p| {
+                *p != watched[0]
+                    && *p != watched[1]
+                    && self.literal_value(literals[*p]) != Some(false)
+            });
+            if let Some(position) = replacement {
+                let new_watcher = literals[position].to_variable();
+                watched[1] = position;
+                self.learned[clause].watched = watched;
+                self.learned_watchers[new_watcher.0].push(clause);
+                watchers.swap_remove(k);
+                continue;
+            }
+            self.learned[clause].watched = watched;
+            let other = self.learned[clause].literals[watched[0]];
+            match self.literal_value(other) {
+                Some(true) => {}
+                None => unit(other, clause),
+                Some(false) => result = Err(clause),
+            }
+            k += 1;
+        }
+        // No clause moved its watch to `variable` itself: the list is still free
+        debug_assert!(self.learned_watchers[variable.0].is_empty());
+        self.learned_watchers[variable.0] = watchers;
+        result
+    }
+}
+
 impl<S> SaveAndRestore for SearchState<S> {
     fn save_state(&mut self) {
         self.trail.save_state();
@@ -870,5 +987,46 @@ mod tests {
         assert!((mass(&state) - 0.4).abs() < 1e-12);
         state.restore_state();
         assert!((mass(&state) - 0.6).abs() < 1e-12);
+    }
+
+    #[test]
+    fn a_learned_clause_moves_its_watches_then_forces_its_last_literal_or_conflicts() {
+        // The learned clause not 1 or not 3 or 5, watched on not 1 and not 3
+        let problem = two_paths();
+        let labels = two_paths_labels();
+        let mut state = SearchState::new(&problem, &labels);
+        let clause = state.add_learned(vec![lit(-1), lit(-3), lit(5)], [0, 1]);
+        let mut forced = vec![];
+        // 1 true: the watch moves from not 1 to 5, which is unfixed
+        state.save_state();
+        state.set_variable(&problem, V1, true);
+        assert!(
+            state
+                .propagate_learned(V1, |l, c| forced.push((l, c)))
+                .is_ok()
+        );
+        assert!(forced.is_empty());
+        // 3 true: no literal left to watch, the clause forces 5
+        state.set_variable(&problem, V3, true);
+        assert!(
+            state
+                .propagate_learned(V3, |l, c| forced.push((l, c)))
+                .is_ok()
+        );
+        assert_eq!(vec![(lit(5), clause)], forced);
+        assert_eq!(Some(lit(5)), state.learned_unit(clause));
+        // 5 false: every literal is false, a conflict
+        state.set_variable(&problem, V5, false);
+        assert_eq!(Err(clause), state.propagate_learned(V5, |_, _| {}));
+        // The watches are not restored with the trail, and stay valid: back to nothing fixed,
+        // the clause forces nothing until two of its literals are false
+        state.restore_state();
+        assert_eq!(None, state.learned_unit(clause));
+        state.set_variable(&problem, V1, true);
+        assert!(
+            state
+                .propagate_learned(V1, |_, _| panic!("nothing to force"))
+                .is_ok()
+        );
     }
 }

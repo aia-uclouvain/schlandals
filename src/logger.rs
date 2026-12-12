@@ -17,6 +17,7 @@ pub(crate) struct Logger<const B: bool> {
     peak_memory: f32,
     lower_bound: Option<f64>,
     upper_bound: Option<f64>,
+    learned_clauses: usize,
 }
 
 impl<const B: bool> Logger<B> {
@@ -71,6 +72,12 @@ impl<const B: bool> Logger<B> {
         }
     }
 
+    pub(crate) fn learned_clauses(&mut self, learned_clauses: usize) {
+        if B {
+            self.learned_clauses = learned_clauses;
+        }
+    }
+
     pub(crate) fn upper_bound(&mut self, upper_bound: Option<f64>) {
         if B {
             self.upper_bound = upper_bound;
@@ -97,6 +104,7 @@ impl<const B: bool> Logger<B> {
                 cache_hit_rate = cache_hit_rate,
                 mean_decomposition = mean_decomposition,
                 unsat = self.number_unsat,
+                learned_clauses = self.learned_clauses,
                 peak_memory_mb = self.peak_memory,
                 elapsed_s = elapsed.as_secs_f64(),
             );

@@ -306,17 +306,26 @@ fn derivatives(
 }
 
 /// The value found by the solver, or `None` if it panicked.
-fn solve_exact(instance: &Instance, branching: Branching, compile: bool) -> Option<f64> {
+fn solve_exact(
+    instance: &Instance,
+    branching: Branching,
+    compile: bool,
+    learning: bool,
+) -> Option<f64> {
     let (problem, labels) = instance.problem();
     catch_unwind(AssertUnwindSafe(|| {
         if compile {
-            let config = CompilationConfig::default().with_branching(branching);
+            let config = CompilationConfig::default()
+                .with_branching(branching)
+                .with_clause_learning(learning);
             match compilation::compile(&problem, &labels, &config).unwrap() {
                 Compilation::Exact(circuit) => circuit.value().to_linear(),
                 _ => unreachable!("an exact compilation"),
             }
         } else {
-            let config = SearchConfig::default().with_branching(branching);
+            let config = SearchConfig::default()
+                .with_branching(branching)
+                .with_clause_learning(learning);
             search::solve(&problem, &labels, &config)
                 .unwrap()
                 .estimate()
@@ -326,11 +335,23 @@ fn solve_exact(instance: &Instance, branching: Branching, compile: bool) -> Opti
 }
 
 fn assert_exact(instance: &Instance, branching: Branching, compile: bool, context: &str) {
+    for learning in [false, true] {
+        assert_exact_with(instance, branching, compile, learning, context);
+    }
+}
+
+fn assert_exact_with(
+    instance: &Instance,
+    branching: Branching,
+    compile: bool,
+    learning: bool,
+    context: &str,
+) {
     let expected = instance.brute_force();
-    let got = solve_exact(instance, branching, compile);
+    let got = solve_exact(instance, branching, compile, learning);
     assert!(
         got.is_some_and(|g| (g - expected).abs() < 1e-9),
-        "{context}, branching {branching:?}, compile {compile}: got {got:?}, expected {expected}\n{}",
+        "{context}, branching {branching:?}, compile {compile}, learning {learning}: got {got:?}, expected {expected}\n{}",
         instance.to_dimacs()
     );
 }
@@ -393,6 +414,7 @@ struct Mode {
     epsilon: f64,
     lds: bool,
     approx_subproblems: bool,
+    learning: bool,
 }
 
 /// The bounds found by the solver, or `None` if it panicked.
@@ -401,7 +423,8 @@ fn solve_bounds(instance: &Instance, branching: Branching, mode: Mode) -> Option
         .with_branching(branching)
         .with_epsilon(mode.epsilon)
         .with_lds(mode.lds)
-        .with_approximate_subproblems(mode.approx_subproblems);
+        .with_approximate_subproblems(mode.approx_subproblems)
+        .with_clause_learning(mode.learning);
     catch_unwind(AssertUnwindSafe(|| {
         let (problem, labels) = instance.problem();
         let solution = search::solve(&problem, &labels, &config).unwrap();
@@ -410,7 +433,19 @@ fn solve_bounds(instance: &Instance, branching: Branching, mode: Mode) -> Option
     .ok()
 }
 
+/// Checks the bounds of `instance` in `mode`, and with clause learning
 fn assert_bounds(instance: &Instance, branching: Branching, mode: Mode, context: &str) {
+    assert_bounds_with(instance, branching, mode, context);
+    if !mode.learning {
+        let learning = Mode {
+            learning: true,
+            ..mode
+        };
+        assert_bounds_with(instance, branching, learning, context);
+    }
+}
+
+fn assert_bounds_with(instance: &Instance, branching: Branching, mode: Mode, context: &str) {
     let p = instance.brute_force();
     let bounds = solve_bounds(instance, branching, mode);
     let ok = bounds.is_some_and(|(lb, ub)| {
@@ -432,12 +467,17 @@ fn check_bounds(branching: Branching, mode: Mode) {
 }
 
 macro_rules! bounds_tests {
-    ($($name:ident: $epsilon:expr, $lds:expr, $approx:expr $(, $ignore:literal)?;)*) => {
+    ($($name:ident: $epsilon:expr, $lds:expr, $approx:expr, $learning:expr $(, $ignore:literal)?;)*) => {
         $(
             #[test]
             $(#[ignore = $ignore])?
             fn $name() {
-                let mode = Mode { epsilon: $epsilon, lds: $lds, approx_subproblems: $approx };
+                let mode = Mode {
+                    epsilon: $epsilon,
+                    lds: $lds,
+                    approx_subproblems: $approx,
+                    learning: $learning,
+                };
                 check_bounds(Branching::MinInDegree, mode);
             }
         )*
@@ -445,11 +485,11 @@ macro_rules! bounds_tests {
 }
 
 bounds_tests! {
-    bounds_are_exact_without_epsilon: 0.0, false, false;
-    bounds_contain_the_probability_with_small_epsilon: 0.1, false, false;
-    bounds_contain_the_probability_with_large_epsilon: 1.0, false, false;
-    lds_bounds_contain_the_probability: 0.1, true, false;
-    approximated_subproblems_keep_the_guarantee: 0.1, false, true;
+    bounds_are_exact_without_epsilon: 0.0, false, false, false;
+    bounds_contain_the_probability_with_small_epsilon: 0.1, false, false, false;
+    bounds_contain_the_probability_with_large_epsilon: 1.0, false, false, false;
+    lds_bounds_contain_the_probability: 0.1, true, false, false;
+    approximated_subproblems_keep_the_guarantee: 0.1, false, true, false;
 }
 
 #[test]
@@ -462,6 +502,7 @@ fn the_estimate_is_within_a_factor_of_the_probability() {
                 epsilon,
                 lds: false,
                 approx_subproblems: false,
+                learning: false,
             };
             let (lb, ub) = solve_bounds(&instance, Branching::MinInDegree, mode).unwrap();
             let estimate = (lb * ub).sqrt();
@@ -534,6 +575,7 @@ fn bounds_hold_when_the_problem_splits_in_components() {
         epsilon: 0.3,
         lds: false,
         approx_subproblems: false,
+        learning: false,
     };
     check_independent_blocks(mode);
 }
@@ -549,6 +591,7 @@ fn approximated_subproblems_keep_the_guarantee_across_components() {
             epsilon,
             lds: false,
             approx_subproblems: true,
+            learning: false,
         };
         check_independent_blocks(mode);
     }
@@ -691,6 +734,7 @@ fn lds_does_not_panic() {
         epsilon: 0.1,
         lds: true,
         approx_subproblems: false,
+        learning: false,
     };
     assert_bounds(&i, Branching::MinInDegree, mode, "reproducer");
 }
@@ -858,6 +902,7 @@ fn a_sub_component_left_unexplored_counts_its_mass_in_the_upper_bound() {
             epsilon,
             lds: true,
             approx_subproblems: false,
+            learning: false,
         };
         assert_bounds(&i, Branching::MinInDegree, mode, "reproducer");
     }
@@ -882,6 +927,7 @@ fn lds_bounds_contain_the_count_for_any_mass() {
                     epsilon,
                     lds: true,
                     approx_subproblems: false,
+                    learning: false,
                 };
                 let context = format!("seed {seed}, {blocks} blocks");
                 assert_bounds(&instance, Branching::MinInDegree, mode, &context);
@@ -909,6 +955,7 @@ fn partial_compilations_bound_the_count_and_its_gradient() {
                 epsilon: 1e6,
                 lds: true,
                 approx_subproblems: false,
+                learning: false,
             },
             u64::MAX,
         ),
@@ -918,6 +965,7 @@ fn partial_compilations_bound_the_count_and_its_gradient() {
                 epsilon: 0.5,
                 lds: true,
                 approx_subproblems: false,
+                learning: false,
             },
             u64::MAX,
         ),
@@ -927,6 +975,7 @@ fn partial_compilations_bound_the_count_and_its_gradient() {
                 epsilon: 0.3,
                 lds: false,
                 approx_subproblems: true,
+                learning: false,
             },
             u64::MAX,
         ),
@@ -936,6 +985,7 @@ fn partial_compilations_bound_the_count_and_its_gradient() {
                 epsilon: 0.0,
                 lds: false,
                 approx_subproblems: false,
+                learning: false,
             },
             0,
         ),
@@ -945,6 +995,7 @@ fn partial_compilations_bound_the_count_and_its_gradient() {
                 epsilon: 1.0,
                 lds: false,
                 approx_subproblems: false,
+                learning: false,
             },
             u64::MAX,
         ),
@@ -975,12 +1026,23 @@ fn partial_compilations_bound_the_count_and_its_gradient() {
                 };
                 let other_count = other.brute_force();
                 let (problem, labels) = instance.problem();
-                for (name, mode, time_limit) in configs {
-                    let context = format!("seed {seed}, {blocks} blocks, scale {scale}, {name}");
+                let with_learning = configs.into_iter().flat_map(|(name, mode, time_limit)| {
+                    let learning = Mode {
+                        learning: true,
+                        ..mode
+                    };
+                    [(name, mode, time_limit), (name, learning, time_limit)]
+                });
+                for (name, mode, time_limit) in with_learning {
+                    let context = format!(
+                        "seed {seed}, {blocks} blocks, scale {scale}, {name}, learning {}",
+                        mode.learning
+                    );
                     let config = CompilationConfig::default()
                         .with_epsilon(mode.epsilon)
                         .with_lds(mode.lds)
                         .with_approximate_subproblems(mode.approx_subproblems)
+                        .with_clause_learning(mode.learning)
                         .with_time_limit(time_limit);
                     let compilation = compilation::compile(&problem, &labels, &config).unwrap();
                     if matches!(compilation, Compilation::Bounds { .. }) {
@@ -998,6 +1060,7 @@ fn partial_compilations_bound_the_count_and_its_gradient() {
                         .with_epsilon(mode.epsilon)
                         .with_lds(mode.lds)
                         .with_approximate_subproblems(mode.approx_subproblems)
+                        .with_clause_learning(mode.learning)
                         .with_time_limit(time_limit);
                     let solution = search::solve(&problem, &labels, &search).unwrap();
                     assert!(
@@ -1055,6 +1118,7 @@ fn an_epsilon_alone_stops_the_search_once_the_global_bounds_are_close() {
         epsilon,
         lds: false,
         approx_subproblems: false,
+        learning: false,
     };
     let bounds = solve_bounds(&i, Branching::MinInDegree, mode(0.1)).unwrap();
     assert!(
@@ -1087,6 +1151,7 @@ fn the_global_bounds_keep_the_guarantee_and_stop_early() {
                         epsilon,
                         lds: false,
                         approx_subproblems,
+                        learning: false,
                     };
                     let context = format!("seed {seed}, {blocks} blocks");
                     assert_bounds(&instance, Branching::MinInDegree, mode, &context);
@@ -1137,6 +1202,7 @@ fn a_sub_problem_in_the_cache_is_explored_again_for_a_smaller_epsilon() {
         epsilon: 0.3,
         lds: false,
         approx_subproblems: true,
+        learning: false,
     };
     assert_bounds(&i, Branching::MinInDegree, mode, "reproducer");
 }
@@ -1156,6 +1222,7 @@ fn approximated_subproblems_keep_the_guarantee_for_many_components_and_epsilons(
                     epsilon,
                     lds: false,
                     approx_subproblems: true,
+                    learning: false,
                 };
                 let context = format!("seed {seed}, {blocks} blocks");
                 assert_bounds(&instance, Branching::MinInDegree, mode, &context);
@@ -1272,37 +1339,73 @@ fn solve_in<S: FromWeight + OrderedSemiring>(instance: &Instance, mode: Mode) ->
     let config = SearchConfig::default()
         .with_epsilon(mode.epsilon)
         .with_lds(mode.lds)
-        .with_approximate_subproblems(mode.approx_subproblems);
+        .with_approximate_subproblems(mode.approx_subproblems)
+        .with_clause_learning(mode.learning);
     let solution = search::solve(&problem, &labels, &config).unwrap();
     (solution.lower().clone(), solution.upper().clone())
 }
 
 /// The modes of the search the other semirings are checked with
-const MODES: [Mode; 5] = [
+const MODES: [Mode; 10] = [
     Mode {
         epsilon: 0.0,
         lds: false,
         approx_subproblems: false,
+        learning: false,
     },
     Mode {
         epsilon: 0.1,
         lds: false,
         approx_subproblems: false,
+        learning: false,
     },
     Mode {
         epsilon: 1.0,
         lds: false,
         approx_subproblems: false,
+        learning: false,
     },
     Mode {
         epsilon: 0.1,
         lds: true,
         approx_subproblems: false,
+        learning: false,
     },
     Mode {
         epsilon: 0.1,
         lds: false,
         approx_subproblems: true,
+        learning: false,
+    },
+    Mode {
+        epsilon: 0.0,
+        lds: false,
+        approx_subproblems: false,
+        learning: true,
+    },
+    Mode {
+        epsilon: 0.1,
+        lds: false,
+        approx_subproblems: false,
+        learning: true,
+    },
+    Mode {
+        epsilon: 1.0,
+        lds: false,
+        approx_subproblems: false,
+        learning: true,
+    },
+    Mode {
+        epsilon: 0.1,
+        lds: true,
+        approx_subproblems: false,
+        learning: true,
+    },
+    Mode {
+        epsilon: 0.1,
+        lds: false,
+        approx_subproblems: true,
+        learning: true,
     },
 ];
 
@@ -1560,7 +1663,8 @@ fn a_bounded_compilation_decodes_a_model_of_the_lower_bound() {
             let config = CompilationConfig::default()
                 .with_epsilon(mode.epsilon)
                 .with_lds(mode.lds)
-                .with_approximate_subproblems(mode.approx_subproblems);
+                .with_approximate_subproblems(mode.approx_subproblems)
+                .with_clause_learning(mode.learning);
             let compilation = compilation::compile(&problem, &labels, &config).unwrap();
             if matches!(compilation, Compilation::Bounds { .. }) {
                 bounded += 1;

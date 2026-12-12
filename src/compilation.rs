@@ -177,6 +177,7 @@ pub struct CompilationConfig {
     time_limit: u64,
     lds: bool,
     approximate_subproblems: bool,
+    clause_learning: bool,
 }
 
 impl Default for CompilationConfig {
@@ -188,6 +189,7 @@ impl Default for CompilationConfig {
             time_limit: u64::MAX,
             lds: false,
             approximate_subproblems: false,
+            clause_learning: false,
         }
     }
 }
@@ -230,6 +232,13 @@ impl CompilationConfig {
     /// epsilon, as [`crate::search::SearchConfig::with_approximate_subproblems`].
     pub fn with_approximate_subproblems(mut self, approximate: bool) -> Self {
         self.approximate_subproblems = approximate;
+        self
+    }
+
+    /// Learns a clause at each conflict of the propagation, and uses the learned clauses to
+    /// propagate (see [Clause learning](crate::search#clause-learning)). Off by default.
+    pub fn with_clause_learning(mut self, learning: bool) -> Self {
+        self.clause_learning = learning;
         self
     }
 
@@ -393,6 +402,7 @@ fn circuits<R: OrderedSemiring, T: Semiring>(
                 config.branching,
                 true,
                 diagnostics::is_enabled(),
+                config.clause_learning,
             );
             match compiler {
                 GenericSolver::Compiler(mut solver) => solver.compile(&parameters),

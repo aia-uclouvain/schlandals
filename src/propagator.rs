@@ -28,6 +28,34 @@
 //!
 //! This is done by a simple traversal of the implication problem, starting from the clauses respecting condition
 //! 1,2 for f-reachability or 1 for t-reachability. Finally every unconstrained clause is processed.
+//!
+//! # Clause learning
+//!
+//! With clause learning, each assignment records its decision level (the number of propagations
+//! on the current path of the search, each started by a decision) and its reason: the decision,
+//! a clause of the problem or a learned clause that became unit, another value of its
+//! distribution set to true, or the last value left in its distribution. Each reason is a clause
+//! whose other literals are false: $\neg v \vee \neg u$ for a value $u$ excluded by a value $v$
+//! of its distribution, and the disjunction of the values of the distribution for its last value.
+//!
+//! At a conflict, the clause whose literals are all false is resolved with the reasons of its
+//! literals of the current level, from the last assigned, until a single literal of the current
+//! level is left: the first unique implication point (Marques-Silva and Sakallah, "GRASP: a search
+//! algorithm for propositional satisfiability", IEEE Transactions on Computers, 1999; Zhang,
+//! Madigan, Moskewicz and Malik, "Efficient conflict driven learning in a Boolean satisfiability
+//! solver", ICCAD 2001). Each step is a resolution of implied clauses, so the learned clause is
+//! implied by the problem, the exactly-one constraints of its distributions included. It is added
+//! to the search state, watched on its literal of the current level and on one of the highest
+//! level among the others.
+//!
+//! The search does not jump back: it explores every value of a distribution anyway. A learned
+//! clause is asserting once the conflicting value is undone, so it is checked at the start of the
+//! next propagation; a learned clause of a single literal is checked at the start of every
+//! propagation. A learned clause forces only the literals of the component being explored: a
+//! value of another component set to true would count in this one (Sang et al. ignore these
+//! propagations too). Learning a clause never changes the count of the problem, but it can change
+//! the count found for a component whose residual formula is unsatisfiable, which `crate::solver`
+//! keeps out of the cache.
 
 use search_trail::{ReversibleUsize, UsizeManager};
 
@@ -44,10 +72,79 @@ use super::modelling::literal::Literal;
 #[derive(Debug)]
 pub(crate) struct Conflict;
 
+/// Why a variable is assigned (see the module documentation)
+#[derive(Debug, Clone, Copy)]
+enum Reason {
+    /// A decision of the search, or an assignment of the preprocessing
+    Decision,
+    /// The clause of the problem became unit
+    Clause(ClauseIndex),
+    /// The learned clause became unit
+    Learned(usize),
+    /// Another value of its distribution, this one, was set to true
+    Excluded(VariableIndex),
+    /// It is the last value left in its distribution
+    LastValue,
+}
+
+/// The resolution of a conflict in progress (see `Propagator::learn`)
+struct Analysis {
+    /// The decision level of the conflict
+    level: usize,
+    /// The number of literals of the current level still to resolve
+    current: usize,
+    /// The literals of the other levels, kept in the learned clause
+    kept: Vec<Literal>,
+    /// The variables met, marked in `Learning::seen`
+    met: Vec<VariableIndex>,
+}
+
+impl Analysis {
+    /// Meets the literals `literals`, all false, but that of `except`
+    fn meet<S: OrderedSemiring>(
+        &mut self,
+        literals: &[Literal],
+        except: Option<VariableIndex>,
+        learning: &mut Learning,
+        state: &SearchState<S>,
+    ) {
+        for literal in literals {
+            let v = literal.to_variable();
+            if Some(v) == except || learning.seen[v.0] {
+                continue;
+            }
+            debug_assert_eq!(Some(false), state.literal_value(*literal));
+            learning.seen[v.0] = true;
+            self.met.push(v);
+            if learning.levels[v.0] == self.level {
+                self.current += 1;
+            } else {
+                self.kept.push(*literal);
+            }
+        }
+    }
+}
+
+/// What clause learning keeps for each assignment
+struct Learning {
+    /// The reason of each variable's assignment
+    reasons: Vec<Reason>,
+    /// The decision level of each variable's assignment
+    levels: Vec<usize>,
+    /// The decision level of the current propagation
+    level: ReversibleUsize,
+    /// The variables met during the analysis of a conflict
+    seen: Vec<bool>,
+    /// The learned clauses of a single literal, checked at every propagation
+    units: Vec<usize>,
+    /// The clause learned at the last conflict, checked at the next propagation
+    recent: Option<usize>,
+}
+
 pub(crate) type PropagationResult = Result<(), Conflict>;
 
 pub(crate) struct Propagator<S> {
-    propagation_stack: Vec<(VariableIndex, bool)>,
+    propagation_stack: Vec<(VariableIndex, bool, Reason)>,
     unconstrained_clauses: Vec<ClauseIndex>,
     clause_flags: Vec<ClauseFlags>,
     assignments: Vec<Literal>,
@@ -56,6 +153,8 @@ pub(crate) struct Propagator<S> {
     /// The mass of the last propagation (the $\otimes$ of the labels of the values it set to true
     /// and of the remaining masses of the distributions it left in no clause), rounded down and up
     propagation_prob: (S, S),
+    /// The state of clause learning, if it is enabled
+    learning: Option<Learning>,
 }
 
 impl<S: OrderedSemiring> Propagator<S> {
@@ -68,7 +167,20 @@ impl<S: OrderedSemiring> Propagator<S> {
             base_assignments: state.trail_mut().manage_usize(0),
             unconstrained_distributions: vec![],
             propagation_prob: (S::zero(), S::zero()),
+            learning: None,
         }
+    }
+
+    /// Learns a clause at each conflict, for a problem of `number_variables` variables
+    pub(crate) fn enable_learning(&mut self, state: &mut SearchState<S>, number_variables: usize) {
+        self.learning = Some(Learning {
+            reasons: vec![Reason::Decision; number_variables],
+            levels: vec![0; number_variables],
+            level: state.trail_mut().manage_usize(0),
+            seen: vec![false; number_variables],
+            units: vec![],
+            recent: None,
+        });
     }
 
     /// Sets the number of clauses for the f-reachable and t-reachable vectors
@@ -78,7 +190,8 @@ impl<S: OrderedSemiring> Propagator<S> {
 
     /// Adds a variable to be propagated with the given value
     pub(crate) fn add_to_propagation_stack(&mut self, variable: VariableIndex, value: bool) {
-        self.propagation_stack.push((variable, value));
+        self.propagation_stack
+            .push((variable, value, Reason::Decision));
     }
 
     /// Propagates a variable to the given value. The component of the variable is also given to be able to use the {f-t}-reachability.
@@ -91,6 +204,21 @@ impl<S: OrderedSemiring> Propagator<S> {
         component: ComponentIndex,
         extractor: &mut ComponentExtractor<S>,
     ) -> PropagationResult {
+        // The learned clauses that may force a literal, below the decision so that it comes first
+        if let Some(learning) = &mut self.learning {
+            let recent = learning.recent.take();
+            for clause in learning.units.iter().copied().chain(recent) {
+                if let Some(literal) = state.learned_unit(clause)
+                    && extractor.contains(g, component, literal.to_variable())
+                {
+                    self.propagation_stack.push((
+                        literal.to_variable(),
+                        literal.is_positive(),
+                        Reason::Learned(clause),
+                    ));
+                }
+            }
+        }
         self.add_to_propagation_stack(variable, value);
         self.propagate(g, state, component, extractor)
     }
@@ -234,19 +362,30 @@ impl<S: OrderedSemiring> Propagator<S> {
             .set_usize(self.base_assignments, self.assignments.len());
         self.unconstrained_distributions.clear();
         self.propagation_prob = (S::one(), S::one());
-        while let Some((variable, value)) = self.propagation_stack.pop() {
+        let level = self.learning.as_ref().map(|learning| {
+            let level = state.trail().get_usize(learning.level) + 1;
+            state.trail_mut().set_usize(learning.level, level);
+            level
+        });
+        while let Some((variable, value, reason)) = self.propagation_stack.pop() {
             if let Some(v) = state.value(variable) {
                 if v == value {
                     continue;
                 }
+                if self.learning.is_some() {
+                    let conflict = self.reason_clause(g, state, variable, value, reason);
+                    self.learn(g, state, conflict);
+                }
                 self.clear();
-                // TODO: clause learning was removed to keep the problem immutable during the
-                // search; re-add it in the search state, with a test, once the split is done.
                 return PropagationResult::Err(Conflict);
             }
             self.assignments
                 .push(Literal::from_variable(variable, value));
             state.set_variable(g, variable, value);
+            if let (Some(learning), Some(level)) = (&mut self.learning, level) {
+                learning.reasons[variable.0] = reason;
+                learning.levels[variable.0] = level;
+            }
 
             if value {
                 state.deactivate_occurrences(variable, true, &mut self.unconstrained_clauses);
@@ -262,8 +401,28 @@ impl<S: OrderedSemiring> Propagator<S> {
                     state.notify_variable_value(g, clause, variable, i);
                     if state.is_unit(g, clause) {
                         let l = state.unit_literal(g, clause);
-                        self.add_to_propagation_stack(l.to_variable(), l.is_positive());
+                        self.propagation_stack.push((
+                            l.to_variable(),
+                            l.is_positive(),
+                            Reason::Clause(clause),
+                        ));
                     }
+                }
+            }
+            if self.learning.is_some() {
+                // A literal of another component is not propagated: its label would count in
+                // this one (Sang et al., section 5)
+                let stack = &mut self.propagation_stack;
+                let propagated = state.propagate_learned(variable, |l, clause| {
+                    if extractor.contains(g, component, l.to_variable()) {
+                        stack.push((l.to_variable(), l.is_positive(), Reason::Learned(clause)));
+                    }
+                });
+                if let Err(clause) = propagated {
+                    let conflict = state.learned_literals(clause).to_vec();
+                    self.learn(g, state, conflict);
+                    self.clear();
+                    return PropagationResult::Err(Conflict);
                 }
             }
 
@@ -288,14 +447,15 @@ impl<S: OrderedSemiring> Propagator<S> {
                         .iter_variables()
                         .filter(|va| !state.is_fixed(*va) && *va != variable)
                     {
-                        self.add_to_propagation_stack(v, false);
+                        self.propagation_stack
+                            .push((v, false, Reason::Excluded(variable)));
                     }
                 } else if state.size(distribution) == 1
                     && let Some(v) = g[distribution]
                         .iter_variables()
                         .find(|v| !state.is_fixed(*v))
                 {
-                    self.add_to_propagation_stack(v, true);
+                    self.propagation_stack.push((v, true, Reason::LastValue));
                 }
             } else if value {
                 state.decrement_deterministic_in_body_of_negative_occurrences(variable);
@@ -314,6 +474,94 @@ impl<S: OrderedSemiring> Propagator<S> {
             }
         }
         PropagationResult::Ok(())
+    }
+
+    /// The clause of `reason`, which forces `variable` to `value`: the literal of `variable` and
+    /// literals that are false (see the module documentation)
+    fn reason_clause(
+        &self,
+        g: &Problem,
+        state: &SearchState<S>,
+        variable: VariableIndex,
+        value: bool,
+        reason: Reason,
+    ) -> Vec<Literal> {
+        match reason {
+            Reason::Decision => vec![Literal::from_variable(variable, value)],
+            Reason::Clause(clause) => g[clause].literals().to_vec(),
+            Reason::Learned(clause) => state.learned_literals(clause).to_vec(),
+            Reason::Excluded(other) => vec![
+                Literal::from_variable(other, false),
+                Literal::from_variable(variable, false),
+            ],
+            Reason::LastValue => g[g[variable].distribution().unwrap()]
+                .iter_variables()
+                .map(|v| Literal::from_variable(v, true))
+                .collect(),
+        }
+    }
+
+    /// Learns the clause of the first unique implication point of the conflict `conflict`, a
+    /// clause whose literals are all false, and adds it to `state` (see the module
+    /// documentation). Nothing is learned if no literal of the conflict is of the current level.
+    fn learn(&mut self, g: &Problem, state: &mut SearchState<S>, conflict: Vec<Literal>) {
+        let level = state
+            .trail()
+            .get_usize(self.learning.as_ref().unwrap().level);
+        let mut analysis = Analysis {
+            level,
+            current: 0,
+            kept: vec![],
+            met: vec![],
+        };
+        analysis.meet(&conflict, None, self.learning.as_mut().unwrap(), state);
+        let mut uip = None;
+        if analysis.current > 0 {
+            for literal in self.assignments.iter().rev() {
+                let v = literal.to_variable();
+                let learning = self.learning.as_ref().unwrap();
+                if !learning.seen[v.0] || learning.levels[v.0] != level {
+                    continue;
+                }
+                analysis.current -= 1;
+                if analysis.current == 0 {
+                    uip = Some(*literal);
+                    break;
+                }
+                let reason = learning.reasons[v.0];
+                let antecedents = self.reason_clause(g, state, v, literal.is_positive(), reason);
+                analysis.meet(
+                    &antecedents,
+                    Some(v),
+                    self.learning.as_mut().unwrap(),
+                    state,
+                );
+            }
+        }
+        let learning = self.learning.as_mut().unwrap();
+        for v in analysis.met {
+            learning.seen[v.0] = false;
+        }
+        let Some(uip) = uip else {
+            return;
+        };
+        let kept = analysis.kept;
+        // The literal of the unique implication point, false, then the others; the second watch
+        // is the literal of the highest level among them
+        let mut literals = vec![Literal::from_variable(
+            uip.to_variable(),
+            !uip.is_positive(),
+        )];
+        literals.extend(kept);
+        let second = (1..literals.len())
+            .max_by_key(|p| learning.levels[literals[*p].to_variable().0])
+            .unwrap_or(0);
+        let clause = state.add_learned(literals, [0, second]);
+        if second == 0 {
+            learning.units.push(clause);
+        } else {
+            learning.recent = Some(clause);
+        }
     }
 
     /// Sets the clause to be t-reachable and recursively sets its children to be t-reachable. Notice
@@ -443,6 +691,7 @@ mod tests {
     use crate::common::Caching;
     use crate::modelling::builder::ProblemBuilder;
     use crate::modelling::problem::examples::labels;
+    use search_trail::SaveAndRestore;
 
     /// A = {1: 0.2, 2: 0.3, 3: 0.5}, B = {4: 0.6, 5: 0.4}, and the clauses 6 <- 1, not 6, and the
     /// fact 4. The variable `v` is the index `v - 1`.
@@ -486,5 +735,88 @@ mod tests {
                 .unconstrained_distributions_iter()
                 .collect::<Vec<_>>()
         );
+    }
+
+    /// A = {1, 2}, B = {3, 4}, C = {5, 6}, the deterministic 7 and 8, and the clauses 7 <- 1,
+    /// 8 <- 1 and not (7 and 8 and 3): 1 and 3 together have no model. The variable `v` is the
+    /// index `v - 1`.
+    fn conflicting() -> (
+        Problem,
+        crate::modelling::labels::Labels<crate::semiring::LogProbability>,
+    ) {
+        let mut builder = ProblemBuilder::new();
+        for _ in 0..3 {
+            builder.add_distribution(2).unwrap();
+        }
+        for clause in [vec![7, -1], vec![8, -1], vec![-7, -8, -3]] {
+            builder.add_clause(clause).unwrap();
+        }
+        let problem = builder.build();
+        let labels = labels(&problem, &[vec![0.5, 0.5], vec![0.5, 0.5], vec![0.5, 0.5]]);
+        (problem, labels)
+    }
+
+    #[test]
+    fn a_conflict_learns_the_first_unique_implication_point_and_the_clause_propagates_later() {
+        let (problem, labels) = conflicting();
+        let mut state = SearchState::new(&problem, &labels);
+        let mut propagator = Propagator::new(&mut state);
+        propagator.init(problem.number_clauses());
+        propagator.enable_learning(&mut state, problem.number_variables());
+        let mut extractor =
+            ComponentExtractor::new(&problem, CachingScheme::new(Caching::Hybrid), &mut state);
+        let v = |i: usize| VariableIndex(i - 1);
+        let mut decide = |state: &mut SearchState<_>, propagator: &mut Propagator<_>, i| {
+            state.save_state();
+            propagator.propagate_variable(
+                v(i),
+                true,
+                &problem,
+                state,
+                ComponentIndex(0),
+                &mut extractor,
+            )
+        };
+        // Level 1: 3. Level 2: 1, which sets 7 and 8, and falsifies not (7 and 8 and 3). The
+        // decision 1 is the unique implication point, and 3 the literal of level 1.
+        assert!(decide(&mut state, &mut propagator, 3).is_ok());
+        assert!(decide(&mut state, &mut propagator, 1).is_err());
+        assert_eq!(1, state.number_learned());
+        let mut learned = state.learned_literals(0).to_vec();
+        learned.sort_by_key(|l| l.to_variable());
+        assert_eq!(
+            vec![
+                Literal::from_variable(v(1), false),
+                Literal::from_variable(v(3), false)
+            ],
+            learned
+        );
+        // Back at level 1, with 3 true, the next propagation (the decision 5) starts with the
+        // learned clause, which forces 1 to false, and so 2, the last value of A, to true
+        propagator.restore(&state);
+        state.restore_state();
+        assert!(decide(&mut state, &mut propagator, 5).is_ok());
+        assert_eq!(Some(false), state.value(v(1)));
+        assert_eq!(Some(true), state.value(v(2)));
+        // Without learning, the same propagation leaves A alone
+        let mut state = SearchState::new(&problem, &labels);
+        let mut propagator = Propagator::new(&mut state);
+        propagator.init(problem.number_clauses());
+        let mut extractor =
+            ComponentExtractor::new(&problem, CachingScheme::new(Caching::Hybrid), &mut state);
+        for i in [3, 5] {
+            state.save_state();
+            let result = propagator.propagate_variable(
+                v(i),
+                true,
+                &problem,
+                &mut state,
+                ComponentIndex(0),
+                &mut extractor,
+            );
+            assert!(result.is_ok());
+        }
+        assert_eq!(None, state.value(v(1)));
+        assert_eq!(0, state.number_learned());
     }
 }

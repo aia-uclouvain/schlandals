@@ -67,6 +67,14 @@ pub(crate) struct Solver<S, const STATS: bool, const COMPILE: bool> {
     /// The caches present in the cache. Used during compilation to reconstruct the AC from the
     /// cache (follow the children of a node)
     cache_keys: Vec<CacheKey>,
+    /// Whether the propagation learns clauses: the cache then keeps only the explorations of the
+    /// branches that are proven to have a model (see `undo`)
+    learning: bool,
+    /// With clause learning, the explorations written to the cache since the start of each
+    /// branch being explored, with the entry each one replaced (`None` for a new one): undone at
+    /// the end of a branch without a model found, kept for the enclosing branch otherwise (see
+    /// the module documentation of `search`)
+    undo: Vec<(CacheKey, Option<CacheEntry<S>>)>,
 }
 
 impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS, COMPILE> {
@@ -77,11 +85,15 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
         labels: &Labels<S>,
         caching: Caching,
         mut branching_heuristic: Box<dyn BranchingDecision<S>>,
+        learning: bool,
     ) -> Self {
         let problem = reduced.problem;
         let mut state = SearchState::new(&problem, labels);
         let mut propagator = Propagator::new(&mut state);
         propagator.init(problem.number_clauses());
+        if learning {
+            propagator.enable_learning(&mut state, problem.number_variables());
+        }
         let component_extractor =
             ComponentExtractor::new(&problem, CachingScheme::new(caching), &mut state);
         branching_heuristic.init(&problem, &state);
@@ -101,6 +113,8 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
             stop_bounds: None,
             cut_explorations: FxHashMap::default(),
             cache_keys: vec![],
+            learning,
+            undo: vec![],
         }
     }
 
@@ -122,6 +136,7 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
             self.statistics.peak_memory(PEAK_ALLOC.peak_usage_as_mb());
             self.statistics.lower_bound(sol.diagnostic_bounds().0);
             self.statistics.upper_bound(sol.diagnostic_bounds().1);
+            self.statistics.learned_clauses(self.state.number_learned());
             self.statistics.log_search(parameters.start.elapsed());
             sol
         } else {
@@ -160,6 +175,7 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
                     self.statistics.peak_memory(PEAK_ALLOC.peak_usage_as_mb());
                     self.statistics.lower_bound(sol.diagnostic_bounds().0);
                     self.statistics.upper_bound(sol.diagnostic_bounds().1);
+                    self.statistics.learned_clauses(self.state.number_learned());
                     self.statistics.log_search(parameters.start.elapsed());
                     return sol;
                 }
@@ -186,6 +202,9 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
             debug_assert!(stop_lower.is_within(&lower, 1e-9));
             debug_assert!(upper.is_within(stop_upper, 1e-9));
         }
+        // The explorations left in the cache are those of branches with a model, at every level:
+        // they are kept
+        self.undo.clear();
         Solution::new(in_down.mul_down(&lower), in_up.mul_up(&upper))
     }
 
@@ -198,10 +217,13 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
     ) -> SearchResult<S> {
         if PEAK_ALLOC.current_usage_as_mb() as u64 >= parameters.memory_limit {
             self.cache.clear();
+            self.undo.clear();
         }
         let cache_key = self.component_extractor[component].get_cache_key();
         self.statistics.cache_access();
-        let mut cache_entry = self.cache.remove(&cache_key).unwrap_or_else(|| {
+        let cached = self.cache.remove(&cache_key);
+        let in_cache = cached.is_some();
+        let mut cache_entry = cached.unwrap_or_else(|| {
             self.statistics.cache_miss();
             let cache_key_index = self.cache_keys.len();
             if COMPILE {
@@ -231,6 +253,8 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
             && !(stopping && cache_entry.discrepancy > 0);
         let mut complete = cache_entry.is_complete() || explore;
         if explore {
+            // With clause learning, the entry this exploration replaces, to undo it
+            let replaced = self.learning.then(|| in_cache.then(|| cache_entry.clone()));
             let distribution = cache_entry.distribution.unwrap();
             // When compiling, the record of this exploration (see `CacheEntry`)
             let mut branches = vec![];
@@ -301,6 +325,8 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
                         };
                         let mut branch =
                             Branch::new(forced_distribution_var, unconstrained_distribution_var);
+                        // The explorations written to the cache from here belong to this branch
+                        let mark = self.undo.len();
                         self.state.save_state();
                         if self.component_extractor.detect_components(
                             &self.problem,
@@ -385,6 +411,9 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
                         }
                         lower = lower.add_down(&branch_lower);
                         explored_upper = explored_upper.add_up(&branch_upper);
+                        if self.learning && branch_lower.is_zero() {
+                            self.undo_since(mark);
+                        }
                         self.restore();
                     }
                 }
@@ -437,6 +466,9 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
                     complete,
                 };
             }
+            if let Some(replaced) = replaced {
+                self.undo.push((cache_key.clone(), replaced));
+            }
             cache_entry.discrepancy = discrepancy;
             cache_entry.epsilon = eps;
             cache_entry.bounds = (lower, upper);
@@ -453,6 +485,26 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
         }
         self.cache.insert(cache_key, cache_entry);
         result
+    }
+
+    /// Undoes the explorations written to the cache since `mark` in `undo`, the last first: each
+    /// entry goes back to the one it replaced. When compiling, a new exploration undone is kept
+    /// apart, as a cut one, for the circuits that refer to it.
+    fn undo_since(&mut self, mark: usize) {
+        while self.undo.len() > mark {
+            let (key, replaced) = self.undo.pop().unwrap();
+            let undone = self.cache.remove(&key);
+            match replaced {
+                Some(replaced) => {
+                    self.cache.insert(key, replaced);
+                }
+                None => {
+                    if COMPILE && let Some(undone) = undone {
+                        self.cut_explorations.insert(undone.cache_key_index, undone);
+                    }
+                }
+            }
+        }
     }
 
     /// For each distribution of `component` but `except`, the leaves of the values not fixed
@@ -494,6 +546,7 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
             self.statistics.peak_memory(PEAK_ALLOC.peak_usage_as_mb());
             self.statistics.lower_bound(sol.diagnostic_bounds().0);
             self.statistics.upper_bound(sol.diagnostic_bounds().1);
+            self.statistics.learned_clauses(self.state.number_learned());
             self.statistics.log_search(parameters.start.elapsed());
             self.circuits()
         } else {
@@ -515,6 +568,7 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
                     self.statistics.peak_memory(PEAK_ALLOC.peak_usage_as_mb());
                     self.statistics.lower_bound(sol.diagnostic_bounds().0);
                     self.statistics.upper_bound(sol.diagnostic_bounds().1);
+                    self.statistics.learned_clauses(self.state.number_learned());
                     self.statistics.log_search(parameters.start.elapsed());
                     return circuits;
                 }
@@ -899,6 +953,7 @@ pub(crate) fn generic_solver<S: OrderedSemiring>(
     branching: Branching,
     compile: bool,
     statistics: bool,
+    learning: bool,
 ) -> GenericSolver<S> {
     let branching: Box<dyn BranchingDecision<S>> = match branching {
         Branching::MinInDegree => Box::<MinInDegree>::default(),
@@ -907,11 +962,17 @@ pub(crate) fn generic_solver<S: OrderedSemiring>(
         Branching::MinMaxOccurrences => Box::<MinMaxOccurrences>::default(),
     };
     match (compile, statistics) {
-        (false, false) => GenericSolver::Search(Solver::new(reduced, labels, caching, branching)),
-        (false, true) => GenericSolver::LogSearch(Solver::new(reduced, labels, caching, branching)),
-        (true, false) => GenericSolver::Compiler(Solver::new(reduced, labels, caching, branching)),
+        (false, false) => {
+            GenericSolver::Search(Solver::new(reduced, labels, caching, branching, learning))
+        }
+        (false, true) => {
+            GenericSolver::LogSearch(Solver::new(reduced, labels, caching, branching, learning))
+        }
+        (true, false) => {
+            GenericSolver::Compiler(Solver::new(reduced, labels, caching, branching, learning))
+        }
         (true, true) => {
-            GenericSolver::LogCompiler(Solver::new(reduced, labels, caching, branching))
+            GenericSolver::LogCompiler(Solver::new(reduced, labels, caching, branching, learning))
         }
     }
 }
@@ -970,5 +1031,87 @@ mod tests {
         }
         // The split the solver used before, epsilon^(1/k), is larger than the epsilon below 1
         assert!(0.3f64.powf(0.5) > 0.3 && split_epsilon(0.3, 2) < 0.15);
+    }
+
+    /// K = {1: 0.6, 2: 0.4}, X = {3, 4, 5}, Y = {6, 7, 8}, Z = {9, 10, 11}, W = {12, 13, 14}, the
+    /// deterministic d = 15, and the clauses
+    ///     not (3 and 7)                     A = X, Y
+    ///     not (1 and 2 and 3)               ties K to A until K is decided
+    ///     d <- 1                            k1 sets d
+    ///     not (d and z and w), for each z of Z and w of W: B = Z, W has no model with d
+    /// With k1, B has no model, and the search has to branch to find out; with k2, d is free and
+    /// B always has one. The count is P(k2) P(A) = 0.4 (1 - 0.5 * 0.3) = 0.34.
+    fn poisoning_problem() -> crate::modelling::problem::examples::Weighted {
+        let mut clauses = vec![vec![-3, -7], vec![-1, -2, -3], vec![15, -1]];
+        for z in 9..=11 {
+            for w in 12..=14 {
+                clauses.push(vec![-15, -z, -w]);
+            }
+        }
+        crate::modelling::problem::examples::weighted(
+            &[
+                vec![0.6, 0.4],
+                vec![0.5, 0.3, 0.2],
+                vec![0.5, 0.3, 0.2],
+                vec![0.4, 0.35, 0.25],
+                vec![0.4, 0.35, 0.25],
+            ],
+            &clauses,
+        )
+    }
+
+    /// The bounds of the search of `poisoning_problem`, with the learned clause
+    /// not 1 or not 3 or not 6 given to the search before it starts, and the cache rule of clause
+    /// learning if `undo`
+    fn search_poisoned(undo: bool) -> (f64, f64) {
+        let w = poisoning_problem();
+        let Preprocessing::Reduced(reduced) = preprocess(&w.problem, &w.labels) else {
+            panic!("a conflict");
+        };
+        // Nothing is removed and the labels are decreasing: the variables keep their numbers
+        assert_eq!(15, reduced.problem.number_variables());
+        let lit = |v: isize| {
+            crate::modelling::literal::Literal::from_variable(
+                VariableIndex(v.unsigned_abs() - 1),
+                v > 0,
+            )
+        };
+        let mut solver = Solver::<LogProbability, false, false>::new(
+            reduced,
+            &w.labels,
+            Caching::Hybrid,
+            Box::<MinDomain>::default(),
+            true,
+        );
+        // Implied: with 1, B has no model. Under 1, it is not 3 or not 6, on the variables of A
+        // only, and removes the models of A with 3 and 6.
+        solver
+            .state
+            .add_learned(vec![lit(-1), lit(-3), lit(-6)], [0, 1]);
+        if !undo {
+            solver.learning = false;
+        }
+        let parameters = SolverParameters::new(u64::MAX, 0.0, u64::MAX, false, false);
+        let solution = solver.search(&parameters);
+        let (lower, upper) = solution.into_bounds();
+        (lower.to_linear(), upper.to_linear())
+    }
+
+    #[test]
+    fn a_learned_clause_does_not_poison_the_cache() {
+        // With k1, A is explored before B (its clause comes first), with the learned clause
+        // forcing not 6 after 3: its count, 0.85 - 0.5 * 0.5 = 0.6, is too small, and the branch
+        // is 0 anyway. With k2, A comes again with the same key.
+        let (lower, upper) = search_poisoned(true);
+        assert!(
+            (lower - 0.34).abs() < 1e-9 && (upper - 0.34).abs() < 1e-9,
+            "{lower} {upper}"
+        );
+        // Without the cache rule, k2 reuses the count of A found under k1: 0.4 * 0.6 = 0.24
+        let (lower, upper) = search_poisoned(false);
+        assert!(
+            (lower - 0.24).abs() < 1e-9 && (upper - 0.24).abs() < 1e-9,
+            "{lower} {upper}"
+        );
     }
 }
