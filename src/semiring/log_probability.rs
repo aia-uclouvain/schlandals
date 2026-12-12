@@ -142,7 +142,7 @@ impl Semiring for LogProbability {
 
     /// The sum, rounded to nearest
     fn add(&self, other: &Self) -> Self {
-        Self::sum([*self, *other])
+        log_sum_exp_pair(*self, *other).0
     }
 
     /// The product, rounded to nearest: the sum of the logarithms
@@ -158,7 +158,7 @@ impl Semiring for LogProbability {
     /// The log-sum-exp of all the values at once, more precise than term by term; 0 if there is
     /// none
     fn sum(values: impl IntoIterator<Item = Self>) -> Self {
-        log_sum_exp(values).0
+        log_sum_exp_terms(values).0
     }
 
     /// The product of `values`, rounded to nearest; 1 if there is none
@@ -174,11 +174,11 @@ impl OrderedSemiring for LogProbability {
     }
 
     fn add_down(&self, other: &Self) -> Self {
-        Self::sum_down([*self, *other])
+        rounded_down(with_error(log_sum_exp_pair(*self, *other)))
     }
 
     fn add_up(&self, other: &Self) -> Self {
-        Self::sum_up([*self, *other])
+        rounded_up(with_error(log_sum_exp_pair(*self, *other)))
     }
 
     /// The product, rounded down: the next `f64` below the sum of the logarithms
@@ -217,22 +217,12 @@ impl OrderedSemiring for LogProbability {
 
     /// The sum of `values`, rounded down
     fn sum_down(values: impl IntoIterator<Item = Self>) -> Self {
-        let (sum, error) = log_sum_exp(values);
-        if error == 0.0 {
-            sum
-        } else {
-            Self(down(sum.0, error))
-        }
+        rounded_down(log_sum_exp(values))
     }
 
     /// The sum of `values`, rounded up
     fn sum_up(values: impl IntoIterator<Item = Self>) -> Self {
-        let (sum, error) = log_sum_exp(values);
-        if error == 0.0 {
-            sum
-        } else {
-            Self(up(sum.0, error))
-        }
+        rounded_up(log_sum_exp(values))
     }
 
     fn product_down(values: impl IntoIterator<Item = Self>) -> Self {
@@ -260,19 +250,63 @@ impl FromWeight for LogProbability {
     }
 }
 
+/// The number of non-zero values that [`log_sum_exp`] gathers on the stack; the values of a longer
+/// sum go to a vector
+const STACK_TERMS: usize = 16;
+
 /// The log-sum-exp of `values` rounded to nearest, and the bound $\delta$ on its absolute error
 /// (see [`LogProbability`]). The sum of no value, or of zeros only, is 0, and the sum of a
 /// single non-zero value is that value: both are exact, with an error of 0.
 fn log_sum_exp(values: impl IntoIterator<Item = LogProbability>) -> (LogProbability, f64) {
-    let values = values
-        .into_iter()
-        .filter(|v| !v.is_zero())
-        .collect::<Vec<LogProbability>>();
+    with_error(log_sum_exp_terms(values))
+}
+
+/// The log-sum-exp of `values` rounded to nearest, and its number of non-zero terms, from which
+/// [`with_error`] gives the error bound: the sums to nearest do not need it.
+///
+/// The largest value must be known before the others are added, so the non-zero values are
+/// gathered first: on the stack up to [`STACK_TERMS`] of them, the sums of the circuits and of the
+/// distributions, so that these allocate nothing.
+fn log_sum_exp_terms(values: impl IntoIterator<Item = LogProbability>) -> (LogProbability, usize) {
+    let mut stack = [LogProbability::ZERO; STACK_TERMS];
+    let mut number = 0;
+    let mut heap = Vec::new();
+    for value in values.into_iter().filter(|v| !v.is_zero()) {
+        if number < STACK_TERMS {
+            stack[number] = value;
+            number += 1;
+        } else {
+            if heap.is_empty() {
+                heap.extend_from_slice(&stack);
+            }
+            heap.push(value);
+        }
+    }
+    if heap.is_empty() {
+        log_sum_exp_of(&stack[..number])
+    } else {
+        log_sum_exp_of(&heap)
+    }
+}
+
+/// [`log_sum_exp_terms`] of two values, the sum of the semiring
+fn log_sum_exp_pair(a: LogProbability, b: LogProbability) -> (LogProbability, usize) {
+    match (a.is_zero(), b.is_zero()) {
+        (true, true) => (a, 0),
+        (true, false) => (b, 1),
+        (false, true) => (a, 1),
+        (false, false) => log_sum_exp_of(&[a, b]),
+    }
+}
+
+/// [`log_sum_exp_terms`] of `values`, none of them zero
+fn log_sum_exp_of(values: &[LogProbability]) -> (LogProbability, usize) {
+    debug_assert!(values.iter().all(|v| !v.is_zero()));
     let Some(k) = (0..values.len()).max_by(|a, b| values[*a].0.total_cmp(&values[*b].0)) else {
-        return (LogProbability::ZERO, 0.0);
+        return (LogProbability::ZERO, 0);
     };
     if values.len() == 1 {
-        return (values[0], 0.0);
+        return (values[0], 1);
     }
     let m = values[k].0;
     let rest = values
@@ -281,10 +315,37 @@ fn log_sum_exp(values: impl IntoIterator<Item = LogProbability>) -> (LogProbabil
         .filter(|(i, _)| *i != k)
         .map(|(_, v)| (v.0 - m).exp())
         .sum::<f64>();
-    let result = m + rest.ln_1p();
-    let n = values.len() as f64;
-    let error = 2.0 * (LIBM_ULPS + n + LIBM_ULPS * n.ln() + result.abs()) * UNIT_ROUNDOFF;
-    (LogProbability(result), error)
+    (LogProbability(m + rest.ln_1p()), values.len())
+}
+
+/// A sum of [`log_sum_exp_terms`] and the bound $\delta$ on its absolute error, for its number of
+/// terms $n$: $2 (a + n + a \ln n + |r|) u$ (see [`LogProbability`]), and 0 for at most one term,
+/// which is exact
+fn with_error((sum, terms): (LogProbability, usize)) -> (LogProbability, f64) {
+    if terms < 2 {
+        return (sum, 0.0);
+    }
+    let n = terms as f64;
+    let error = 2.0 * (LIBM_ULPS + n + LIBM_ULPS * n.ln() + sum.0.abs()) * UNIT_ROUNDOFF;
+    (sum, error)
+}
+
+/// The sum given by [`log_sum_exp`], rounded down: below it by its error bound
+fn rounded_down((sum, error): (LogProbability, f64)) -> LogProbability {
+    if error == 0.0 {
+        sum
+    } else {
+        LogProbability(down(sum.0, error))
+    }
+}
+
+/// The sum given by [`log_sum_exp`], rounded up: above it by its error bound
+fn rounded_up((sum, error): (LogProbability, f64)) -> LogProbability {
+    if error == 0.0 {
+        sum
+    } else {
+        LogProbability(up(sum.0, error))
+    }
 }
 
 /// The distance from `x` to the next `f64` away from 0, the ulp of `x`
@@ -600,6 +661,71 @@ mod tests {
             // result is 0)
             let step = ulp(near).max(ulp(error));
             assert!(high - low <= 2.0 * error + 4.0 * step, "{values:?}");
+        }
+    }
+
+    /// The log-sum-exp as it was written before it stopped allocating, to check that the results
+    /// are the same to the bit
+    fn log_sum_exp_collected(values: &[LogProbability]) -> (LogProbability, f64) {
+        let values = values
+            .iter()
+            .copied()
+            .filter(|v| !v.is_zero())
+            .collect::<Vec<_>>();
+        let Some(k) = (0..values.len()).max_by(|a, b| values[*a].0.total_cmp(&values[*b].0)) else {
+            return (LogProbability::ZERO, 0.0);
+        };
+        if values.len() == 1 {
+            return (values[0], 0.0);
+        }
+        let m = values[k].0;
+        let rest = values
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != k)
+            .map(|(_, v)| (v.0 - m).exp())
+            .sum::<f64>();
+        let result = m + rest.ln_1p();
+        let n = values.len() as f64;
+        let error = 2.0 * (LIBM_ULPS + n + LIBM_ULPS * n.ln() + result.abs()) * UNIT_ROUNDOFF;
+        (LogProbability(result), error)
+    }
+
+    #[test]
+    fn sums_on_the_stack_and_on_the_heap_are_those_of_the_collected_values() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let same = |a: (LogProbability, f64), b: (LogProbability, f64)| {
+            a.0.0.to_bits() == b.0.0.to_bits() && a.1.to_bits() == b.1.to_bits()
+        };
+        // Up to STACK_TERMS non-zero values, the sum stays on the stack; more go to the heap
+        let lengths = [0, 1, 2, 3, STACK_TERMS - 1, STACK_TERMS, STACK_TERMS + 1];
+        for n in lengths.into_iter().chain([3 * STACK_TERMS]) {
+            for _ in 0..200 {
+                let values = random_values(&mut rng, n);
+                let collected = log_sum_exp_collected(&values);
+                assert!(same(log_sum_exp(values.clone()), collected));
+                assert_eq!(
+                    LogProbability::sum(values).0.to_bits(),
+                    collected.0.0.to_bits()
+                );
+            }
+        }
+        // Equal values: the same largest one is taken out as the 1 of ln_1p
+        let values = vec![LogProbability(-2.0); 2 * STACK_TERMS];
+        assert!(same(
+            log_sum_exp(values.clone()),
+            log_sum_exp_collected(&values)
+        ));
+        // The sum of two values, with zeros and ties
+        let pairs = [f64::NEG_INFINITY, -800.0, -3.5, -1.0, 0.0];
+        for a in pairs.map(LogProbability) {
+            for b in pairs.map(LogProbability) {
+                let collected = log_sum_exp_collected(&[a, b]);
+                assert!(same(with_error(log_sum_exp_pair(a, b)), collected));
+                assert_eq!(a.add(&b).0.to_bits(), collected.0.0.to_bits());
+                assert_eq!(a.add_down(&b), LogProbability::sum_down([a, b]));
+                assert_eq!(a.add_up(&b), LogProbability::sum_up([a, b]));
+            }
         }
     }
 

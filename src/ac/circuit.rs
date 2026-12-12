@@ -399,6 +399,8 @@ impl<S: Semiring> ArithmeticCircuit<S> {
         let values = self.node_values(leaves, &Nearest);
         let mut parents = vec![T::zero(); self.nodes.len()];
         parents[root.0] = T::one();
+        // The suffix products of the inputs of a product node, reused from node to node
+        let mut suffix: Vec<T> = vec![];
         // The nodes come after their inputs, so going down the indexes visits a node after all
         // its parents: its outside value is complete when it is passed on.
         for id in (0..=root.0).rev() {
@@ -407,10 +409,7 @@ impl<S: Semiring> ArithmeticCircuit<S> {
                 continue;
             }
             let node = &self.nodes[id];
-            let inputs = node
-                .inputs()
-                .map(|i| self.inputs[i].0)
-                .collect::<Vec<usize>>();
+            let inputs = &self.inputs[node.inputs()];
             match node.kind() {
                 NodeKind::Leaf {
                     distribution,
@@ -421,21 +420,22 @@ impl<S: Semiring> ArithmeticCircuit<S> {
                 }
                 NodeKind::Sum => {
                     for input in inputs {
-                        parents[input] = parents[input].add(&node_outside);
+                        parents[input.0] = parents[input.0].add(&node_outside);
                     }
                 }
                 NodeKind::Product => {
                     // The outside value of input i is that of the node times the product of the
                     // other inputs, prefix[i] * suffix[i + 1]: no division, and inputs of value
                     // 0 need no special case
-                    let mut suffix = vec![T::one(); inputs.len() + 1];
+                    suffix.clear();
+                    suffix.resize(inputs.len() + 1, T::one());
                     for i in (0..inputs.len()).rev() {
-                        suffix[i] = suffix[i + 1].mul(&values[inputs[i]]);
+                        suffix[i] = suffix[i + 1].mul(&values[inputs[i].0]);
                     }
                     let mut prefix = node_outside;
                     for (i, input) in inputs.iter().enumerate() {
-                        parents[*input] = parents[*input].add(&prefix.mul(&suffix[i + 1]));
-                        prefix = prefix.mul(&values[*input]);
+                        parents[input.0] = parents[input.0].add(&prefix.mul(&suffix[i + 1]));
+                        prefix = prefix.mul(&values[input.0]);
                     }
                 }
             }
@@ -693,6 +693,44 @@ mod tests {
             assert!(close(small_count(&w[0], &w[1]).0, value.to_linear()));
             assert!(close(2.0 * b0 + b1, o[0][0]) && close(b0, o[0][1]));
             assert!(close(2.0 * a0 + a1, o[1][0]) && close(a0, o[1][1]));
+        }
+    }
+
+    #[test]
+    fn products_of_different_numbers_of_inputs_get_their_own_outside_values() {
+        // f = a0 a1 b0 + a1 b1: df/da0 = a1 b0, df/da1 = a0 b0 + b1, df/db0 = a0 a1,
+        // df/db1 = a1. The product of two inputs comes after the one of three, so it is passed
+        // on first: the suffix products of the second node are longer than those of the first.
+        let mut circuit = ArithmeticCircuit::<LogProbability>::new();
+        let [a0, a1, b0, b1] =
+            [leaf(0, 0), leaf(0, 1), leaf(1, 0), leaf(1, 1)].map(|l| circuit.leaf(&l));
+        let three = circuit.prod_node(3);
+        for (i, input) in [a0, a1, b0].into_iter().enumerate() {
+            circuit.add_input(three.input_start() + i, input);
+        }
+        let three = circuit.add_node(three);
+        let two = circuit.prod_node(2);
+        circuit.add_input(two.input_start(), a1);
+        circuit.add_input(two.input_start() + 1, b1);
+        let two = circuit.add_node(two);
+        let root = circuit.sum_node(2);
+        circuit.add_input(root.input_start(), three);
+        circuit.add_input(root.input_start() + 1, two);
+        let root = circuit.add_node(root);
+        circuit.set_root(root);
+        let compiled = labels::<LogProbability>(&weights());
+        let value = circuit.count_nearest(&leaves_of(&compiled, Rounding::Nearest));
+        circuit.set_labels(compiled, value);
+        for [a0, a1, b0, b1] in [[0.3, 0.7, 0.4, 0.6], [0.0, 2.0, 3.0, 0.5]] {
+            let w = vec![vec![a0, a1], vec![b0, b1]];
+            let (value, o) = circuit.outside(&labels::<LogProbability>(&w)).unwrap();
+            let o = o
+                .iter()
+                .map(|d| d.iter().map(|x| x.to_linear()).collect())
+                .collect::<Vec<Vec<f64>>>();
+            assert!(close(a0 * a1 * b0 + a1 * b1, value.to_linear()));
+            assert!(close(a1 * b0, o[0][0]) && close(a0 * b0 + b1, o[0][1]));
+            assert!(close(a0 * a1, o[1][0]) && close(a1, o[1][1]));
         }
     }
 

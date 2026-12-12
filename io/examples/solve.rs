@@ -9,15 +9,18 @@
 //! Prints the bounds and the estimate on one line; the statistics of the run go to the data log.
 //! With `--semiring max`, the bounds are on the weight of the most probable model, and a
 //! compilation also prints the model decoded from its lower circuit (the value of each
-//! distribution, numbered from 0).
+//! distribution, numbered from 0). With `--compile --circuit-repeat N`, the circuit is also
+//! evaluated and its outside values computed N times, for the perf script, and the mean time of
+//! each is printed.
 
 use clap::{Parser, ValueEnum};
-use schlandals::compilation::{self, Compilation, CompilationConfig};
+use schlandals::compilation::{self, ArithmeticCircuit, Compilation, CompilationConfig};
 use schlandals::modelling::{Labels, Problem};
 use schlandals::search::{self, Branching, Caching, SearchConfig};
 use schlandals::semiring::{LogProbability, MaxLogProbability, Semiring};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Instant;
 
 /// The branching heuristics, named on the command line
 #[derive(Clone, Copy, ValueEnum)]
@@ -112,6 +115,11 @@ struct Cli {
     /// bounds, the lower one; the upper one goes to the same name with the extension upper.dot)
     #[arg(long)]
     dot: Option<PathBuf>,
+    /// With --compile, evaluate the circuit and compute its outside values this many times
+    /// (with bounds, those of the lower one), and print the mean time of each: a benchmark of the
+    /// circuits for the perf script
+    #[arg(long, default_value_t = 0)]
+    circuit_repeat: u32,
     /// Record the statistics of the run to this file, as JSON lines
     #[arg(long)]
     data_log: Option<PathBuf>,
@@ -174,6 +182,53 @@ fn write_dot<S: Semiring>(cli: &Cli, compilation: &Compilation<S>) -> std::io::R
     Ok(())
 }
 
+/// Evaluates `circuit` and computes its outside values `repeat` times each, and prints the mean
+/// time of each
+fn benchmark_circuit(
+    circuit: &ArithmeticCircuit<LogProbability>,
+    labels: &Labels<LogProbability>,
+    repeat: u32,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let start = Instant::now();
+    repeat_evaluate(circuit, labels, repeat)?;
+    let evaluate = start.elapsed() / repeat;
+    let start = Instant::now();
+    repeat_outside(circuit, labels, repeat)?;
+    let outside = start.elapsed() / repeat;
+    println!(
+        "evaluate {:.6}s | outside {:.6}s",
+        evaluate.as_secs_f64(),
+        outside.as_secs_f64()
+    );
+    Ok(())
+}
+
+// Not inlined, so that the perf script finds their instruction counts under these names
+
+#[inline(never)]
+fn repeat_evaluate(
+    circuit: &ArithmeticCircuit<LogProbability>,
+    labels: &Labels<LogProbability>,
+    repeat: u32,
+) -> schlandals::Result<()> {
+    for _ in 0..repeat {
+        std::hint::black_box(circuit.evaluate(labels)?);
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn repeat_outside(
+    circuit: &ArithmeticCircuit<LogProbability>,
+    labels: &Labels<LogProbability>,
+    repeat: u32,
+) -> schlandals::Result<()> {
+    for _ in 0..repeat {
+        std::hint::black_box(circuit.outside(labels)?);
+    }
+    Ok(())
+}
+
 /// Bounds on the probability of the problem
 fn probability(
     cli: &Cli,
@@ -199,6 +254,9 @@ fn probability(
                 upper.number_nodes()
             ),
             _ => unreachable!("a compilation is exact or bounded"),
+        }
+        if cli.circuit_repeat > 0 {
+            benchmark_circuit(compilation.lower(), &labels, cli.circuit_repeat)?;
         }
         return Ok(());
     }
