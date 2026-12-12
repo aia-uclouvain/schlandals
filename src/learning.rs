@@ -26,7 +26,7 @@
 //! 2. $\partial \ln p_{dv} = \partial p_{dv} / p_{dv}$, for the same reason;
 //! 3. dividing the first by the second,
 //!    $\mu_{dv} = \frac{p_{dv}}{f} \frac{\partial f}{\partial p_{dv}}$: the share of the models
-//!    that choose $v$ for $d$ (see the marginals in [`crate::ac`]), between 0 and 1 for an exact
+//!    that choose $v$ for $d$ (see the outside values in [`crate::ac`]), between 0 and 1 for an exact
 //!    circuit.
 //!
 //! The circuit computes $\partial f / \partial p_{dv}$ in log space ([`crate::ac`]), and
@@ -119,7 +119,7 @@ use crate::error::{Error, Result};
 use crate::modelling::labels::Labels;
 use crate::modelling::problem::Problem;
 use crate::parallel::worker_pool;
-use crate::semiring::LogProbability;
+use crate::semiring::{LogProbability, Semiring};
 use rayon::prelude::*;
 use std::sync::Arc;
 
@@ -270,8 +270,8 @@ fn check(query: usize, circuit: &ArithmeticCircuit, log_weights: &[Vec<f64>]) ->
 /// The log-count of `circuit` for the weights `leaves`, rounded in its direction, and its shares
 /// (see the module documentation)
 fn output(circuit: &ArithmeticCircuit, leaves: &[Vec<LogProbability>]) -> CircuitOutput {
-    let value = circuit.evaluate_log(leaves, false);
-    let (nearest, derivatives) = circuit.gradient_log(leaves, false);
+    let value = circuit.count_bound(leaves);
+    let (nearest, derivatives) = circuit.outside_of(leaves);
     let shares = derivatives
         .iter()
         .zip(leaves)

@@ -142,7 +142,7 @@ use crate::diagnostics;
 use crate::error::{Error, Result};
 use crate::modelling::labels::Labels;
 use crate::modelling::problem::Problem;
-use crate::semiring::{LogProbability, OrderedSemiring};
+use crate::semiring::{LogProbability, OrderedSemiring, Semiring};
 use crate::solver::{GenericSolver, SolverParameters, generic_solver};
 use std::sync::Arc;
 

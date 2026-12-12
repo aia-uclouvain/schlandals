@@ -18,12 +18,13 @@
 //! satisfiable iff the least model of the definite clauses falsifies at least one literal of
 //! every negative clause.
 
+use schlandals::compilation::ArithmeticCircuit;
 use schlandals::compilation::{self, Compilation, CompilationConfig};
 use schlandals::learning::Queries;
 use schlandals::modelling::{Labels, Problem, ProblemBuilder};
 use schlandals::search::{self, Branching, SearchConfig};
 use schlandals::semiring::{
-    Boolean, FromWeight, LogProbability, MaxLogProbability, OrderedSemiring,
+    Boolean, FromWeight, LogProbability, MaxLogProbability, OrderedSemiring, Semiring,
 };
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -267,6 +268,34 @@ impl Instance {
     }
 }
 
+/// The value of `circuit` for its compiled labels, as a probability
+fn value(circuit: &ArithmeticCircuit) -> f64 {
+    circuit.value().to_linear()
+}
+
+/// The value of `circuit` for the weights `w` of the values of `problem`, rounded in its
+/// direction
+fn at(circuit: &ArithmeticCircuit, problem: &Problem, w: &[Vec<f64>]) -> f64 {
+    let labels = Labels::<LogProbability>::from_weights(problem, w).unwrap();
+    circuit.evaluate_bound(&labels).unwrap().to_linear()
+}
+
+/// The value of `circuit` for the weights `w` of the values of `problem`, and its derivative in
+/// each weight: the outside values in probabilities
+fn derivatives(
+    circuit: &ArithmeticCircuit,
+    problem: &Problem,
+    w: &[Vec<f64>],
+) -> (f64, Vec<Vec<f64>>) {
+    let labels = Labels::<LogProbability>::from_weights(problem, w).unwrap();
+    let (value, outside) = circuit.outside(&labels).unwrap();
+    let outside = outside
+        .iter()
+        .map(|d| d.iter().map(|o| o.to_linear()).collect())
+        .collect();
+    (value.to_linear(), outside)
+}
+
 /// The value found by the solver, or `None` if it panicked.
 fn solve_exact(instance: &Instance, branching: Branching, compile: bool) -> Option<f64> {
     let (problem, labels) = instance.problem();
@@ -274,7 +303,7 @@ fn solve_exact(instance: &Instance, branching: Branching, compile: bool) -> Opti
         if compile {
             let config = CompilationConfig::default().with_branching(branching);
             match compilation::compile(&problem, &labels, &config).unwrap() {
-                Compilation::Exact(circuit) => circuit.value(),
+                Compilation::Exact(circuit) => circuit.value().to_linear(),
                 _ => unreachable!("an exact compilation"),
             }
         } else {
@@ -951,10 +980,10 @@ fn partial_compilations_bound_the_count_and_its_gradient() {
                     let (lower, upper) = (compilation.lower(), compilation.upper());
                     let tolerance = TOLERANCE * count.max(1.0);
                     assert!(
-                        lower.value() <= count + tolerance && count <= upper.value() + tolerance,
+                        value(lower) <= count + tolerance && count <= value(upper) + tolerance,
                         "{context}: [{}, {}], count {count}",
-                        lower.value(),
-                        upper.value()
+                        value(lower),
+                        value(upper)
                     );
                     let search = SearchConfig::default()
                         .with_epsilon(mode.epsilon)
@@ -963,25 +992,25 @@ fn partial_compilations_bound_the_count_and_its_gradient() {
                         .with_time_limit(time_limit);
                     let solution = search::solve(&problem, &labels, &search).unwrap();
                     assert!(
-                        solution.lower_bound() <= lower.value() + tolerance
-                            && upper.value() <= solution.upper_bound() + tolerance,
+                        solution.lower_bound() <= value(lower) + tolerance
+                            && value(upper) <= solution.upper_bound() + tolerance,
                         "{context}: circuits [{}, {}], search [{}, {}]",
-                        lower.value(),
-                        upper.value(),
+                        value(lower),
+                        value(upper),
                         solution.lower_bound(),
                         solution.upper_bound()
                     );
                     let (l, u) = (
-                        lower.evaluate(&other.distributions).unwrap(),
-                        upper.evaluate(&other.distributions).unwrap(),
+                        at(lower, &problem, &other.distributions),
+                        at(upper, &problem, &other.distributions),
                     );
                     assert!(
                         l <= other_count + TOLERANCE * other_count.max(1.0)
                             && other_count <= u + TOLERANCE * other_count.max(1.0),
                         "{context}, other weights: [{l}, {u}], count {other_count}"
                     );
-                    let (_, gl) = lower.gradient(&instance.distributions).unwrap();
-                    let (_, gu) = upper.gradient(&instance.distributions).unwrap();
+                    let (_, gl) = derivatives(lower, &problem, &instance.distributions);
+                    let (_, gu) = derivatives(upper, &problem, &instance.distributions);
                     for (d, weights) in instance.distributions.iter().enumerate() {
                         for (v, w) in weights.iter().enumerate() {
                             let derivative = by_value[d][v] / w;
@@ -1181,9 +1210,10 @@ fn the_shares_of_the_queries_are_the_shares_of_the_models() {
 }
 
 #[test]
-fn the_circuit_gives_the_gradient_and_the_marginals() {
-    // For random queries, the marginals of the circuit are the share of the models that choose
-    // each value, by enumeration, and its gradient matches central differences of its value.
+fn the_circuit_gives_the_derivatives_and_the_mass_of_the_models_of_each_value() {
+    // For random queries, a weight times the derivative of the circuit in it is the mass of the
+    // models that choose the value, by enumeration, and the derivative matches central
+    // differences of the value.
     for seed in 0..100 {
         let (instance, _) = Instance::random_query(seed);
         let (problem, labels) = instance.problem();
@@ -1194,30 +1224,24 @@ fn the_circuit_gives_the_gradient_and_the_marginals() {
             };
         let weights = instance.distributions.clone();
         let (total, by_value) = instance.brute_force_marginals();
-        let marginals = circuit.marginals(&weights).unwrap();
-        for d in 0..weights.len() {
-            for v in 0..weights[d].len() {
-                let expected = by_value[d][v] / total;
-                assert!(
-                    (marginals[d][v] - expected).abs() < 1e-9,
-                    "seed {seed}, value {v} of {d}: {} {expected}\n{}",
-                    marginals[d][v],
-                    instance.to_dimacs()
-                );
-            }
-        }
-        let (value, gradient) = circuit.gradient(&weights).unwrap();
+        let (value, gradient) = derivatives(&circuit, &problem, &weights);
         assert!((value - total).abs() < 1e-9, "seed {seed}");
         let h = 1e-6;
         for d in 0..weights.len() {
             for v in 0..weights[d].len() {
+                let mass = weights[d][v] * gradient[d][v];
+                assert!(
+                    (mass - by_value[d][v]).abs() < 1e-9,
+                    "seed {seed}, value {v} of {d}: {mass} {}\n{}",
+                    by_value[d][v],
+                    instance.to_dimacs()
+                );
                 let mut above = weights.clone();
                 above[d][v] += h;
                 let mut below = weights.clone();
                 below[d][v] -= h;
-                let numeric = (circuit.evaluate(&above).unwrap()
-                    - circuit.evaluate(&below).unwrap())
-                    / (2.0 * h);
+                let numeric =
+                    (at(&circuit, &problem, &above) - at(&circuit, &problem, &below)) / (2.0 * h);
                 assert!(
                     (numeric - gradient[d][v]).abs() < 1e-6,
                     "seed {seed}, value {v} of {d}: {numeric} {}",
@@ -1326,4 +1350,147 @@ fn the_boolean_semiring_finds_whether_a_model_exists() {
         unsatisfiable > 10,
         "{unsatisfiable} unsatisfiable instances"
     );
+}
+
+// Circuits in other semirings. A circuit compiled once counts in the semiring of the labels it is
+// evaluated with, and `compile_exact` compiles in a semiring without an order.
+
+/// For each value of each distribution, the weight of the most probable model that chooses it
+fn brute_force_max_by_value(instance: &Instance) -> Vec<Vec<f64>> {
+    let mut best: Vec<Vec<f64>> = instance
+        .distributions
+        .iter()
+        .map(|d| vec![0.0; d.len()])
+        .collect();
+    instance.for_each_model(|choice, weight| {
+        for (d, c) in choice.iter().enumerate() {
+            best[d][*c] = best[d][*c].max(weight);
+        }
+    });
+    best
+}
+
+#[test]
+fn a_circuit_compiled_in_probabilities_counts_in_the_max_and_boolean_semirings() {
+    for (context, instance) in queries_and_variants() {
+        let (problem, labels) = instance.problem();
+        let Compilation::Exact(circuit) =
+            compilation::compile(&problem, &labels, &CompilationConfig::default()).unwrap()
+        else {
+            unreachable!("an exact compilation")
+        };
+        let max_labels =
+            Labels::<MaxLogProbability>::from_weights(&problem, &instance.distributions).unwrap();
+        let (best, outside) = circuit.outside(&max_labels).unwrap();
+        let expected = instance.brute_force_max();
+        assert!(
+            (best.ln().exp() - expected).abs() < TOLERANCE,
+            "{context}: {best:?} {expected}"
+        );
+        // A label times its outside value is the best model that chooses the value
+        let by_value = brute_force_max_by_value(&instance);
+        for (d, values) in by_value.iter().enumerate() {
+            for (v, expected) in values.iter().enumerate() {
+                let got = max_labels.get(d, v).mul(&outside[d][v]).ln().exp();
+                assert!(
+                    (got - expected).abs() < TOLERANCE,
+                    "{context}, value {v} of {d}: {got} {expected}"
+                );
+            }
+        }
+        let boolean = Labels::<Boolean>::from_weights(&problem, &instance.distributions).unwrap();
+        assert_eq!(
+            Boolean(instance.brute_force_exists()),
+            circuit.evaluate(&boolean).unwrap(),
+            "{context}"
+        );
+    }
+}
+
+/// The number of models, a semiring with no order given to `compile_exact`
+#[derive(Clone, Debug, PartialEq)]
+struct Count(u64);
+
+impl Semiring for Count {
+    fn zero() -> Self {
+        Count(0)
+    }
+
+    fn one() -> Self {
+        Count(1)
+    }
+
+    fn add(&self, other: &Self) -> Self {
+        Count(self.0 + other.0)
+    }
+
+    fn mul(&self, other: &Self) -> Self {
+        Count(self.0 * other.0)
+    }
+}
+
+#[test]
+fn an_exact_compilation_counts_in_a_semiring_without_order() {
+    // Labels 1 for the values of weight above 0 and 0 for the others: the circuit counts the
+    // models of positive weight, and a label times its outside value counts those that choose
+    // the value
+    for (context, instance) in queries_and_variants() {
+        let (problem, _) = instance.problem();
+        let ones = instance
+            .distributions
+            .iter()
+            .map(|d| d.iter().map(|w| Count(u64::from(*w > 0.0))).collect())
+            .collect();
+        let labels = Labels::new(&problem, ones).unwrap();
+        let circuit =
+            compilation::compile_exact(&problem, &labels, &CompilationConfig::default()).unwrap();
+        let mut total = 0;
+        let mut by_value: Vec<Vec<u64>> = instance
+            .distributions
+            .iter()
+            .map(|d| vec![0; d.len()])
+            .collect();
+        instance.for_each_model(|choice, weight| {
+            if weight > 0.0 {
+                total += 1;
+                for (d, c) in choice.iter().enumerate() {
+                    by_value[d][*c] += 1;
+                }
+            }
+        });
+        assert_eq!(&Count(total), circuit.value(), "{context}");
+        let (count, outside) = circuit.outside(&labels).unwrap();
+        assert_eq!(Count(total), count, "{context}");
+        for (d, values) in by_value.iter().enumerate() {
+            for (v, expected) in values.iter().enumerate() {
+                assert_eq!(
+                    Count(*expected),
+                    labels.get(d, v).mul(&outside[d][v]),
+                    "{context}, value {v} of {d}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn an_exact_compilation_refuses_what_could_stop_it_early() {
+    let (instance, _) = Instance::random_query(0);
+    let (problem, _) = instance.problem();
+    let labels = Labels::<Boolean>::from_weights(&problem, &instance.distributions).unwrap();
+    for config in [
+        CompilationConfig::default().with_epsilon(0.1),
+        CompilationConfig::default().with_lds(true),
+        CompilationConfig::default().with_approximate_subproblems(true),
+    ] {
+        assert!(matches!(
+            compilation::compile_exact(&problem, &labels, &config),
+            Err(schlandals::Error::InvalidArgument(_))
+        ));
+    }
+    let stopped = CompilationConfig::default().with_time_limit(0);
+    assert!(matches!(
+        compilation::compile_exact(&problem, &labels, &stopped),
+        Err(schlandals::Error::Incomplete(_))
+    ));
 }

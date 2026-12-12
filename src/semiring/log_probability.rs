@@ -92,11 +92,6 @@ impl LogProbability {
         self.0
     }
 
-    /// Whether the value is 0
-    pub(crate) fn is_zero(self) -> bool {
-        self.0 == f64::NEG_INFINITY
-    }
-
     /// `value`, at least 0, rounded to nearest
     pub fn from_linear(value: f64) -> Self {
         debug_assert!(value >= 0.0, "the value {value}");
@@ -113,16 +108,6 @@ impl LogProbability {
     pub fn from_linear_up(value: f64) -> Self {
         let ln = Self::from_linear(value).0;
         Self(up(ln, LIBM_ULPS * ulp(ln)))
-    }
-
-    /// Whether this upper bound is within $(1 + \varepsilon)^2$ times `lower`, with
-    /// $\varepsilon$ = `epsilon`: $\ln u \le \ln \ell + 2 \ln(1 + \varepsilon)$, with the right
-    /// side rounded down (`ln_1p` within its [`LIBM_ULPS`] ulps, and the addition). So the test
-    /// never passes for bounds beyond the factor.
-    pub fn is_within(self, lower: Self, epsilon: f64) -> bool {
-        let margin = 2.0 * epsilon.ln_1p();
-        let margin = down(margin, 2.0 * LIBM_ULPS * ulp(margin));
-        self.0 <= down(lower.0 + margin, 0.0)
     }
 
     /// The value, rounded to nearest; 0 if it is below the smallest `f64`
@@ -144,86 +129,6 @@ impl LogProbability {
         let value = self.to_linear();
         up(value, LIBM_ULPS * ulp(value))
     }
-
-    /// The product with `other`, rounded to nearest
-    pub(crate) fn mul(self, other: Self) -> Self {
-        Self(self.0 + other.0)
-    }
-
-    /// The product with `other`, rounded down
-    pub(crate) fn mul_down(self, other: Self) -> Self {
-        let product = self.mul(other);
-        if product.is_zero() {
-            product
-        } else {
-            Self(product.0.next_down())
-        }
-    }
-
-    /// The product with `other`, rounded up
-    pub(crate) fn mul_up(self, other: Self) -> Self {
-        let product = self.mul(other);
-        if product.is_zero() {
-            product
-        } else {
-            Self(product.0.next_up())
-        }
-    }
-
-    /// The product of `values`, rounded to nearest; 1 if there is none
-    pub(crate) fn product(values: impl IntoIterator<Item = Self>) -> Self {
-        values.into_iter().fold(Self::ONE, Self::mul)
-    }
-
-    /// The product of `values`, rounded down
-    pub(crate) fn product_down(values: impl IntoIterator<Item = Self>) -> Self {
-        values.into_iter().fold(Self::ONE, Self::mul_down)
-    }
-
-    /// The product of `values`, rounded up
-    pub(crate) fn product_up(values: impl IntoIterator<Item = Self>) -> Self {
-        values.into_iter().fold(Self::ONE, Self::mul_up)
-    }
-
-    /// The sum with `other`, rounded to nearest
-    pub(crate) fn add(self, other: Self) -> Self {
-        Self::sum([self, other])
-    }
-
-    /// The sum with `other`, rounded down
-    pub(crate) fn add_down(self, other: Self) -> Self {
-        Self::sum_down([self, other])
-    }
-
-    /// The sum with `other`, rounded up
-    pub(crate) fn add_up(self, other: Self) -> Self {
-        Self::sum_up([self, other])
-    }
-
-    /// The sum of `values`, rounded to nearest; 0 if there is none
-    pub(crate) fn sum(values: impl IntoIterator<Item = Self>) -> Self {
-        log_sum_exp(values).0
-    }
-
-    /// The sum of `values`, rounded down
-    pub(crate) fn sum_down(values: impl IntoIterator<Item = Self>) -> Self {
-        let (sum, error) = log_sum_exp(values);
-        if error == 0.0 {
-            sum
-        } else {
-            Self(down(sum.0, error))
-        }
-    }
-
-    /// The sum of `values`, rounded up
-    pub(crate) fn sum_up(values: impl IntoIterator<Item = Self>) -> Self {
-        let (sum, error) = log_sum_exp(values);
-        if error == 0.0 {
-            sum
-        } else {
-            Self(up(sum.0, error))
-        }
-    }
 }
 
 impl Semiring for LogProbability {
@@ -235,25 +140,30 @@ impl Semiring for LogProbability {
         Self::ONE
     }
 
+    /// The sum, rounded to nearest
     fn add(&self, other: &Self) -> Self {
-        LogProbability::add(*self, *other)
+        Self::sum([*self, *other])
     }
 
+    /// The product, rounded to nearest: the sum of the logarithms
     fn mul(&self, other: &Self) -> Self {
-        LogProbability::mul(*self, *other)
+        Self(self.0 + other.0)
     }
 
+    /// Whether the value is 0, of logarithm $-\infty$
     fn is_zero(&self) -> bool {
-        LogProbability::is_zero(*self)
+        self.0 == f64::NEG_INFINITY
     }
 
-    /// The log-sum-exp of all the values at once, more precise than term by term
+    /// The log-sum-exp of all the values at once, more precise than term by term; 0 if there is
+    /// none
     fn sum(values: impl IntoIterator<Item = Self>) -> Self {
-        LogProbability::sum(values)
+        log_sum_exp(values).0
     }
 
+    /// The product of `values`, rounded to nearest; 1 if there is none
     fn product(values: impl IntoIterator<Item = Self>) -> Self {
-        LogProbability::product(values)
+        values.into_iter().fold(Self::ONE, |p, v| p.mul(&v))
     }
 }
 
@@ -264,24 +174,40 @@ impl OrderedSemiring for LogProbability {
     }
 
     fn add_down(&self, other: &Self) -> Self {
-        LogProbability::add_down(*self, *other)
+        Self::sum_down([*self, *other])
     }
 
     fn add_up(&self, other: &Self) -> Self {
-        LogProbability::add_up(*self, *other)
+        Self::sum_up([*self, *other])
     }
 
+    /// The product, rounded down: the next `f64` below the sum of the logarithms
     fn mul_down(&self, other: &Self) -> Self {
-        LogProbability::mul_down(*self, *other)
+        let product = self.mul(other);
+        if product.is_zero() {
+            product
+        } else {
+            Self(product.0.next_down())
+        }
     }
 
+    /// The product, rounded up: the next `f64` above the sum of the logarithms
     fn mul_up(&self, other: &Self) -> Self {
-        LogProbability::mul_up(*self, *other)
+        let product = self.mul(other);
+        if product.is_zero() {
+            product
+        } else {
+            Self(product.0.next_up())
+        }
     }
 
-    /// $u \le \ell (1 + \varepsilon)^2$, the test of [`LogProbability::is_within`]
+    /// $u \le \ell (1 + \varepsilon)^2$: $\ln u \le \ln \ell + 2 \ln(1 + \varepsilon)$, with the
+    /// right side rounded down (`ln_1p` within its [`LIBM_ULPS`] ulps, and the addition). So the
+    /// test never passes for bounds beyond the factor.
     fn is_within(&self, lower: &Self, epsilon: f64) -> bool {
-        LogProbability::is_within(*self, *lower, epsilon)
+        let margin = 2.0 * epsilon.ln_1p();
+        let margin = down(margin, 2.0 * LIBM_ULPS * ulp(margin));
+        self.0 <= down(lower.0 + margin, 0.0)
     }
 
     /// The probability, 0 below the smallest `f64`
@@ -289,20 +215,32 @@ impl OrderedSemiring for LogProbability {
         Some(self.to_linear())
     }
 
+    /// The sum of `values`, rounded down
     fn sum_down(values: impl IntoIterator<Item = Self>) -> Self {
-        LogProbability::sum_down(values)
+        let (sum, error) = log_sum_exp(values);
+        if error == 0.0 {
+            sum
+        } else {
+            Self(down(sum.0, error))
+        }
     }
 
+    /// The sum of `values`, rounded up
     fn sum_up(values: impl IntoIterator<Item = Self>) -> Self {
-        LogProbability::sum_up(values)
+        let (sum, error) = log_sum_exp(values);
+        if error == 0.0 {
+            sum
+        } else {
+            Self(up(sum.0, error))
+        }
     }
 
     fn product_down(values: impl IntoIterator<Item = Self>) -> Self {
-        LogProbability::product_down(values)
+        values.into_iter().fold(Self::ONE, |p, v| p.mul_down(&v))
     }
 
     fn product_up(values: impl IntoIterator<Item = Self>) -> Self {
-        LogProbability::product_up(values)
+        values.into_iter().fold(Self::ONE, |p, v| p.mul_up(&v))
     }
 }
 
@@ -584,10 +522,11 @@ mod tests {
     #[test]
     fn zero_and_one_are_the_identities() {
         let x = LogProbability(-1.5);
-        assert_eq!(x, x.mul(LogProbability::ONE));
-        assert!(x.mul(LogProbability::ZERO).is_zero());
+        assert_eq!(x, x.mul(&LogProbability::ONE));
+        assert!(x.mul(&LogProbability::ZERO).is_zero());
         assert!(
-            x.mul_up(LogProbability::ZERO).is_zero() && x.mul_down(LogProbability::ZERO).is_zero()
+            x.mul_up(&LogProbability::ZERO).is_zero()
+                && x.mul_down(&LogProbability::ZERO).is_zero()
         );
         for sum in [
             LogProbability::sum,
@@ -610,7 +549,7 @@ mod tests {
         assert!((small.ln() - 200.0 * 0.001f64.ln()).abs() < 1e-9);
         assert_eq!(0.0, small.to_linear());
         // and sums of them keep their scale: 1e-600 + 1e-600 = 2e-600
-        let double = small.add(small);
+        let double = small.add(&small);
         assert!((double.ln() - small.ln() - 2.0f64.ln()).abs() < 1e-12);
     }
 
@@ -624,10 +563,10 @@ mod tests {
             );
             // The sum of two f64 is exactly two f64 (TwoSum)
             let exact = two_sum(a.0, b.0);
-            let (low, high) = (a.mul_down(b).0, a.mul_up(b).0);
+            let (low, high) = (a.mul_down(&b).0, a.mul_up(&b).0);
             assert!(exact.at_least(low) && exact.at_most(high), "{a:?} {b:?}");
             assert!(
-                low < high && high - low <= 4.0 * ulp(a.mul(b).0),
+                low < high && high - low <= 4.0 * ulp(a.mul(&b).0),
                 "{a:?} {b:?}"
             );
         }
@@ -684,16 +623,16 @@ mod tests {
         let w = |x: f64| LogProbability::from_linear(x);
         // 1.21 = 1.1^2: within for 0.1, not for 0.09; equal bounds are within any epsilon
         // above 0, and only zero bounds are within epsilon 0 (the test is strict there)
-        assert!(w(1.2).is_within(w(1.0), 0.1));
-        assert!(!w(1.2).is_within(w(1.0), 0.09));
-        assert!(w(0.5).is_within(w(0.5), 1e-9));
-        assert!(!w(0.5).is_within(w(0.5), 0.0));
-        assert!(LogProbability::ZERO.is_within(LogProbability::ZERO, 0.0));
-        assert!(!w(0.1).is_within(LogProbability::ZERO, 1.0));
+        assert!(w(1.2).is_within(&w(1.0), 0.1));
+        assert!(!w(1.2).is_within(&w(1.0), 0.09));
+        assert!(w(0.5).is_within(&w(0.5), 1e-9));
+        assert!(!w(0.5).is_within(&w(0.5), 0.0));
+        assert!(LogProbability::ZERO.is_within(&LogProbability::ZERO, 0.0));
+        assert!(!w(0.1).is_within(&LogProbability::ZERO, 1.0));
         // At the limit, the test fails rather than accept bounds a hair wider than the factor
         let lower = w(0.3);
         let upper = LogProbability(lower.0 + 2.0 * 0.5f64.ln_1p());
-        assert!(!upper.is_within(lower, 0.5));
+        assert!(!upper.is_within(&lower, 0.5));
     }
 
     #[test]

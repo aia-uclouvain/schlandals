@@ -43,7 +43,7 @@ impl Semiring for MaxLogProbability {
     }
 
     fn mul(&self, other: &Self) -> Self {
-        Self(self.0.mul(other.0))
+        Self(self.0.mul(&other.0))
     }
 }
 
@@ -61,15 +61,15 @@ impl OrderedSemiring for MaxLogProbability {
     }
 
     fn mul_down(&self, other: &Self) -> Self {
-        Self(self.0.mul_down(other.0))
+        Self(self.0.mul_down(&other.0))
     }
 
     fn mul_up(&self, other: &Self) -> Self {
-        Self(self.0.mul_up(other.0))
+        Self(self.0.mul_up(&other.0))
     }
 
     fn is_within(&self, lower: &Self, epsilon: f64) -> bool {
-        self.0.is_within(lower.0, epsilon)
+        self.0.is_within(&lower.0, epsilon)
     }
 
     /// The weight of the model, 0 below the smallest `f64`

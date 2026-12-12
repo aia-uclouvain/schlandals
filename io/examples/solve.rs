@@ -125,7 +125,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 println!(
                     "value {} | nodes {}",
-                    circuit.value(),
+                    circuit.value().to_linear(),
                     circuit.number_nodes()
                 );
             }
@@ -136,8 +136,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 println!(
                     "lower bound {} | upper bound {} | nodes {} and {}",
-                    lower.value(),
-                    upper.value(),
+                    lower.value().to_linear_down(),
+                    upper.value().to_linear_up(),
                     lower.number_nodes(),
                     upper.number_nodes()
                 );

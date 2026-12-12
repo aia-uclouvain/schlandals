@@ -37,6 +37,9 @@ pub enum Error {
     /// An argument is not one the function accepts. The message names the argument and says
     /// what is wrong with it.
     InvalidArgument(String),
+    /// A computation stopped before giving the result it was asked for (an exact compilation
+    /// stopped by its time limit). The message says what was stopped and by what.
+    Incomplete(String),
     /// A file could not be read or written.
     Io {
         /// What was being done, for instance "read the problem".
@@ -62,6 +65,11 @@ impl Error {
         Self::InvalidArgument(message.into())
     }
 
+    /// An [`Error::Incomplete`] with `message`.
+    pub fn incomplete(message: impl Into<String>) -> Self {
+        Self::Incomplete(message.into())
+    }
+
     /// An [`Error::Io`]: `action` on `path` failed with `source`.
     pub fn io(action: impl Into<String>, path: impl Into<PathBuf>, source: std::io::Error) -> Self {
         Self::Io {
@@ -77,6 +85,7 @@ impl fmt::Display for Error {
         match self {
             Error::InvalidProblem(message) => write!(f, "invalid problem: {message}"),
             Error::InvalidArgument(message) => write!(f, "invalid argument: {message}"),
+            Error::Incomplete(message) => write!(f, "incomplete: {message}"),
             Error::Io {
                 action,
                 path,
@@ -109,6 +118,10 @@ mod tests {
         assert_eq!(
             "invalid argument: epsilon: must be at least 0, got -1",
             Error::invalid_argument("epsilon: must be at least 0, got -1").to_string()
+        );
+        assert_eq!(
+            "incomplete: the compilation was stopped by its time limit",
+            Error::incomplete("the compilation was stopped by its time limit").to_string()
         );
     }
 

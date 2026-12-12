@@ -15,7 +15,8 @@
 //! - [`search`]: [`search::solve`] a problem with a [`search::SearchConfig`].
 //! - [`compilation`]: [`compilation::compile`] a problem into an arithmetic circuit with a
 //!   [`compilation::CompilationConfig`].
-//! - [`ac`]: the [`ac::ArithmeticCircuit`], evaluated, differentiated and queried for any weights.
+//! - [`ac`]: the [`ac::ArithmeticCircuit`], evaluated for labels of any semiring, with the
+//!   outside value (the gradient, for probabilities) of each value.
 //! - [`learning`]: [`learning::Queries`] compiled once and evaluated, with their derivatives,
 //!   for the weights a neural network gives.
 //! - [`semiring`]: the semirings the counts are computed in ([`semiring::LogProbability`] for

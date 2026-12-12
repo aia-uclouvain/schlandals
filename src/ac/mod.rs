@@ -2,76 +2,81 @@
 //!
 //! # Meaning
 //!
-//! An [`ArithmeticCircuit`] computes, for given weights of the distributions, the weighted count
-//! $f(w)$ of the models of the problem it was compiled from: the sum, over the models, of the
-//! product of the weights of the values they choose. Its leaves are the weights $w_{dv}$ of the
-//! values, and its other nodes are sums and products. Once compiled, a circuit is evaluated for
-//! any weights in time linear in its size, without searching again; it also gives the gradient
-//! of $f$ with respect to the weights, and the marginal probability of each value.
+//! An [`ArithmeticCircuit`] computes, for given labels of the values of the distributions, the
+//! algebraic model count of the problem it was compiled from (see [`crate::semiring`]):
+//! $$f(\lambda) = \bigoplus_{m \text{ model}} \thinspace \bigotimes_d \lambda_{d, m(d)}.$$
+//! Its leaves are the labels $\lambda_{dv}$ of the values, and its other nodes are sums
+//! ($\oplus$) and products ($\otimes$). The circuit is smooth, decomposable and deterministic, so
+//! the same circuit counts in any commutative semiring: the probability for probabilities, the
+//! weight of the most probable model with $\max$, whether a model exists with $\vee$. Once
+//! compiled, it is evaluated for any labels in time linear in its size, without searching again
+//! ([`ArithmeticCircuit::evaluate`]), and gives the outside value of every value
+//! ([`ArithmeticCircuit::outside`]).
 //!
 //! A compilation stopped before the end gives two circuits instead, of a lower and an upper bound
-//! on $f$ (see [`crate::compilation`]). Each is the weighted count of a set of assignments, some
-//! of the models for the lower one, the models and some non-models for the upper one; what
+//! on $f$ (see [`crate::compilation`]). Each is the count of a set of assignments, some of the
+//! models for the lower one, the models and some non-models for the upper one; they are bounds
+//! for the labels of any ordered semiring ([`ArithmeticCircuit::evaluate_bound`]), and what
 //! follows holds for them with that set in place of the models.
 //!
-//! The values of weight 0 when the problem was compiled are impossible (see
-//! [`crate::modelling::ProblemBuilder`]): they are not in the circuit, whatever the weights it is
-//! evaluated with.
+//! The values labelled $\bar 0$ when the problem was compiled are impossible: they are not in the
+//! circuit, whatever the labels it is evaluated with.
 //!
-//! # Gradient
+//! # Outside values, step by step
 //!
-//! The circuit computes the derivatives of $f$ with respect to every node in two passes (Darwiche,
-//! "A differential approach to inference in Bayesian networks", JACM 2003). The first goes up
-//! and computes the value of every node. The second goes down from the root, for which
-//! $\partial f / \partial \text{root} = 1$, and gives each input $c$ of a node $n$ the
-//! contribution $\frac{\partial f}{\partial n} \frac{\partial n}{\partial c}$, which adds up over
-//! the parents of $c$ (chain rule):
+//! The circuit computes, for every node $n$, its outside value $O_n$ in two passes (Goodman,
+//! "Semiring parsing", Computational Linguistics, 1999; Darwiche, "A differential approach to
+//! inference in Bayesian networks", JACM, 2003). The first goes up and computes the value of every
+//! node. The second goes down from the root, for which $O = \bar 1$, and gives each input $c$ of a
+//! node $n$ the contribution $O_n$ if $n$ is a sum, and $O_n \otimes \bigotimes_{j \ne i} c_j$ if
+//! $n = \bigotimes_j c_j$ is a product and $c = c_i$; the contributions add up ($\oplus$) over the
+//! parents of $c$. The product of the other inputs is the prefix product $\bigotimes_{j < i} c_j$
+//! times the suffix product $\bigotimes_{j > i} c_j$: $2k$ products for the $k$ inputs, no
+//! division, and inputs of value $\bar 0$ need no special case.
 //!
-//! - if $n$ is a sum, $\partial n / \partial c = 1$;
-//! - if $n = \prod_{j=1}^k c_j$ is a product, $\partial n / \partial c_i = \prod_{j \ne i} c_j$,
-//!   computed as the prefix product $\prod_{j < i} c_j$ times the suffix product
-//!   $\prod_{j > i} c_j$: $2k$ products for the $k$ inputs, no division, and inputs of value 0
-//!   need no special case.
+//! What the outside value of a leaf is:
 //!
-//! The leaf of value $v$ of distribution $d$ then holds $\partial f / \partial w_{dv}$. Every
-//! derivative is a sum of products of non-negative weights, so it is at least 0 and has a
-//! logarithm: the whole pass runs in log space, as the values.
+//! 1. Distributing every product over the sums below it writes $f$ as a $\oplus$ of terms, one per
+//!    model: each model appears once (the circuit is deterministic), each term holds one label of
+//!    every distribution (smooth), and no label twice (decomposable). The distributions that
+//!    preprocessing left in no clause multiply the whole circuit by the $\oplus$ of their labels,
+//!    which keeps these properties.
+//! 2. Fix a value $v$ of a distribution $d$. Each term of a model that chooses $v$ is
+//!    $\lambda_v \otimes R_m$, with $R_m$ the $\otimes$ of the labels of the other
+//!    distributions, which does not hold $\lambda_v$ (decomposable); the other terms do not hold
+//!    $\lambda_v$ (they hold another value of $d$).
+//! 3. Distributing the products of the second pass over the sums that make up their inputs walks
+//!    every path from the root to the leaf of $v$: $O_v$ is the $\oplus$, over the terms through
+//!    $v$, of what multiplies $\lambda_v$ in them, $O_v = \bigoplus_{m(d) = v} R_m$.
+//! 4. So $\lambda_v \otimes O_v = \bigoplus_{m(d) = v} \bigotimes_{e} \lambda_{e, m(e)}$: the
+//!    count of the models that choose $v$.
 //!
-//! # Marginals
-//!
-//! Every model chooses exactly one value of each distribution, and the circuit has, on every
-//! product of a model, exactly one leaf or one sum of leaves of each distribution (the
-//! distributions that preprocessing left in no clause multiply the whole circuit by the sum of
-//! their weights, a sum of leaves shared by all the models). So $f$ is linear in each weight:
-//! $f = w_{dv} A + B$, where neither $A$ nor $B$ contains $w_{dv}$. Then:
-//!
-//! 1. $\partial f / \partial w_{dv} = A$;
-//! 2. the terms of $f$ that contain $w_{dv}$ are the models that choose $v$ for $d$, and they weigh
-//!    $w_{dv} A$ together;
-//! 3. dividing by the weight $f$ of all the models,
-//!    $$P(d = v \mid \text{models}) = \frac{w_{dv}}{f} \frac{\partial f}{\partial w_{dv}},$$
-//!    computed as $\exp(\ln w_{dv} + \ln \partial f / \partial w_{dv} - \ln f)$: a number between
-//!    0 and 1, even when $f$ is below the smallest `f64`.
+//! For probabilities, $f$ is linear in $\lambda_v$ (step 2), so $O_v = \partial f / \partial
+//! \lambda_v$, the gradient, and $\lambda_v O_v / f$ is the probability of $v$ given the formula.
+//! With $\max$, $\lambda_v \otimes O_v$ is the weight of the most probable model that chooses
+//! $v$; with $\vee$, whether a model chooses $v$.
 //!
 //! # Rounding
 //!
-//! The circuit computes in log space, as the search does (see
-//! [Rounding](crate::search#rounding)): each node holds the natural logarithm of its value, so the
-//! long products of small weights do not underflow, and [`ArithmeticCircuit::log_value`],
-//! [`ArithmeticCircuit::log_evaluate`] and [`ArithmeticCircuit::log_gradient`] give the
-//! logarithms when the values are below the smallest `f64`. The value of an exact circuit is
-//! rounded to nearest. The circuit of a lower bound rounds every operation down, and that of an
-//! upper bound every operation up (see [`crate::compilation::Compilation::Bounds`]), so that they
-//! stay bounds despite the rounding. The gradient and the marginals are rounded to nearest: they
-//! are not bounds.
+//! The circuit computes with the operations of the semiring of the labels: for
+//! [`LogProbability`](crate::semiring::LogProbability), in log space, as the search does (see
+//! [Rounding](crate::search#rounding)), so long products of small weights do not underflow.
+//! [`ArithmeticCircuit::evaluate`] and [`ArithmeticCircuit::outside`] round to nearest.
+//! [`ArithmeticCircuit::evaluate_bound`] and [`ArithmeticCircuit::value`] round down for the
+//! circuit of a lower bound, up for that of an upper bound (see
+//! [`crate::compilation::Compilation::Bounds`]), and to nearest for an exact circuit, so that the
+//! bounds stay bounds despite the rounding. The outside values are not bounds.
 //!
 //! # Design notes
 //!
-//! - **The weights are an argument, and evaluation does not change the circuit**: each call works
-//!   in its own buffer, so one circuit can be evaluated for several weights at once, from several
+//! - **The labels are an argument, and evaluation does not change the circuit**: each call works
+//!   in its own buffer, so one circuit can be evaluated for several labels at once, from several
 //!   threads.
-//! - **Linear `f64` by default, with `log_*` variants**: the weights are given as they are, and
-//!   the logarithms are there for the queries whose counts underflow.
+//! - **The value is computed once**, when the compilation ends: rounding a bound needs an ordered
+//!   semiring, and a circuit of a semiring without an order is exact; the compilation knows which.
+//! - **No division**: the probability of a value given the formula is
+//!   $\lambda_v O_v / f$, which the semiring cannot compute; [`crate::learning`] gives it for its
+//!   queries, as the shares.
 
 pub(crate) mod circuit;
 mod node;

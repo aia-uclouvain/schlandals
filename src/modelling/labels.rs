@@ -88,6 +88,18 @@ impl<S: Semiring> Labels<S> {
         &labels[distribution][value]
     }
 
+    /// The labels `f` makes of these, in each rounding
+    pub(crate) fn map<T>(&self, f: impl Fn(&S) -> T) -> Labels<T> {
+        let map = |labels: &Vec<Vec<S>>| -> Vec<Vec<T>> {
+            labels.iter().map(|d| d.iter().map(&f).collect()).collect()
+        };
+        Labels {
+            nearest: map(&self.nearest),
+            down: map(&self.down),
+            up: map(&self.up),
+        }
+    }
+
     /// Refuses labels that do not have the shape of the distributions of `problem`
     pub(crate) fn check(&self, problem: &Problem) -> Result<()> {
         let expected = problem.domain_sizes();

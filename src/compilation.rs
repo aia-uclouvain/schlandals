@@ -4,9 +4,12 @@
 //!
 //! [`compile`] searches the problem as [`crate::search::solve`] does, with the settings of a
 //! [`CompilationConfig`], and records the search as [`ArithmeticCircuit`]s: their leaves are the
-//! weights of the distributions, their other nodes sums and products. A circuit gives a weighted
-//! count for any weights, its gradient and the marginals, each in time linear in its size (see
-//! [`crate::ac`]); the learning ([`crate::learning`]) compiles its queries so.
+//! labels of the values, their other nodes sums ($\oplus$) and products ($\otimes$). A circuit
+//! gives the count for any labels, of any semiring, and its outside values (the gradient, for
+//! probabilities), each in time linear in its size (see [`crate::ac`]); the learning
+//! ([`crate::learning`]) compiles its queries so. [`compile`] needs labels of an ordered semiring,
+//! as the search; [`compile_exact`] compiles in any semiring, searching in
+//! [`Boolean`].
 //!
 //! The result is a [`Compilation`]. When the search explores the whole problem, it is
 //! [`Compilation::Exact`]: the circuit of the models. When the search is stopped before (by the
@@ -107,7 +110,7 @@
 //! ```
 //! use schlandals::compilation::{self, Compilation, CompilationConfig};
 //! use schlandals::modelling::{Labels, ProblemBuilder};
-//! use schlandals::semiring::LogProbability;
+//! use schlandals::semiring::{LogProbability, MaxLogProbability};
 //! use std::sync::Arc;
 //!
 //! // 5 <- 1, 3 and 5 <- 2, 4, and 5 is false: the probability is 0.2 * 0.7 + 0.8 * 0.3.
@@ -124,10 +127,13 @@
 //! let Compilation::Exact(circuit) = compilation::compile(&problem, &labels, &config)? else {
 //!     unreachable!("an exact compilation")
 //! };
-//! assert!((circuit.value() - 0.38).abs() < 1e-9);
+//! assert!((circuit.value().to_linear() - 0.38).abs() < 1e-9);
 //! // With the first distribution at 0.5 / 0.5: 0.5 * 0.7 + 0.5 * 0.3
-//! let reweighted = circuit.evaluate(&[vec![0.5, 0.5], vec![0.3, 0.7]])?;
-//! assert!((reweighted - 0.5).abs() < 1e-9);
+//! let other = Labels::<LogProbability>::from_weights(&problem, &[vec![0.5, 0.5], vec![0.3, 0.7]])?;
+//! assert!((circuit.evaluate(&other)?.to_linear() - 0.5).abs() < 1e-9);
+//! // In the max semiring, the most probable model: 0.8 * 0.3, against 0.2 * 0.7
+//! let max = Labels::<MaxLogProbability>::from_weights(&problem, &[vec![0.2, 0.8], vec![0.3, 0.7]])?;
+//! assert!((circuit.evaluate(&max)?.ln() - 0.24f64.ln()).abs() < 1e-9);
 //!
 //! // With limited discrepancy search, stopped at the first iteration (an epsilon of 2 accepts
 //! // bounds within a factor 9): it explores only the first value of the first distribution,
@@ -137,8 +143,8 @@
 //! let config = CompilationConfig::default().with_lds(true).with_epsilon(2.0);
 //! let compilation = compilation::compile(&problem, &labels, &config)?;
 //! assert!(matches!(compilation, Compilation::Bounds { .. }));
-//! assert!((compilation.lower().value() - 0.24).abs() < 1e-9);
-//! assert!((compilation.upper().value() - 0.44).abs() < 1e-9);
+//! assert!((compilation.lower().value().to_linear() - 0.24).abs() < 1e-9);
+//! assert!((compilation.upper().value().to_linear() - 0.44).abs() < 1e-9);
 //! # Ok::<(), schlandals::Error>(())
 //! ```
 
@@ -147,11 +153,12 @@ use crate::error::Result;
 use crate::modelling::labels::Labels;
 use crate::modelling::problem::Problem;
 use crate::search::check_epsilon;
-use crate::semiring::{LogProbability, Rounding};
+use crate::semiring::{Boolean, LogProbability, OrderedSemiring, Rounding, Semiring};
 use crate::solver::{GenericSolver, SolverParameters, generic_solver};
 use std::sync::Arc;
 
 pub use crate::ac::ArithmeticCircuit;
+use crate::ac::circuit::leaves_of;
 pub use crate::common::{Branching, Caching};
 
 /// The settings of a compilation. Built from the default (exact compilation, no time limit, the
@@ -233,22 +240,22 @@ impl CompilationConfig {
 // `Bounds` holds two circuits and `Exact` one; a compilation is built once and moved rarely, so
 // boxing them would only make the matches heavier
 #[allow(clippy::large_enum_variant)]
-pub enum Compilation {
+pub enum Compilation<S = LogProbability> {
     /// The circuit of all the models of the problem
-    Exact(ArithmeticCircuit),
-    /// Circuits that bound the weighted count of the models from below and from above, for any
-    /// non-negative weights (see the [module documentation](self))
+    Exact(ArithmeticCircuit<S>),
+    /// Circuits that bound the count of the models from below and from above, for any labels of
+    /// an ordered semiring (see the [module documentation](self))
     Bounds {
-        /// The circuit of some of the models, whose evaluation rounds down
-        lower: ArithmeticCircuit,
-        /// The circuit of the models and of some non-models, whose evaluation rounds up
-        upper: ArithmeticCircuit,
+        /// The circuit of some of the models, whose bounds round down
+        lower: ArithmeticCircuit<S>,
+        /// The circuit of the models and of some non-models, whose bounds round up
+        upper: ArithmeticCircuit<S>,
     },
 }
 
-impl Compilation {
+impl<S> Compilation<S> {
     /// The circuit of the lower bound: the exact one for [`Compilation::Exact`].
-    pub fn lower(&self) -> &ArithmeticCircuit {
+    pub fn lower(&self) -> &ArithmeticCircuit<S> {
         match self {
             Compilation::Exact(circuit) => circuit,
             Compilation::Bounds { lower, .. } => lower,
@@ -256,7 +263,7 @@ impl Compilation {
     }
 
     /// The circuit of the upper bound: the exact one for [`Compilation::Exact`].
-    pub fn upper(&self) -> &ArithmeticCircuit {
+    pub fn upper(&self) -> &ArithmeticCircuit<S> {
         match self {
             Compilation::Exact(circuit) => circuit,
             Compilation::Bounds { upper, .. } => upper,
@@ -264,22 +271,87 @@ impl Compilation {
     }
 }
 
-/// Compiles `problem`, its values labelled by `labels`, with the settings of `config`: the exact
-/// circuit if the search explored the whole problem, and circuits of a lower and an upper bound
-/// otherwise. The labels decide the structure of the circuits (the values labelled $\bar 0$ are
-/// not in them, see [`crate::ac`]), and are those of their [`ArithmeticCircuit::value`].
+/// Compiles `problem`, its values labelled by `labels` in an ordered semiring, with the settings
+/// of `config`: the exact circuit if the search explored the whole problem, and circuits of a
+/// lower and an upper bound otherwise. The labels decide the structure of the circuits (the values
+/// labelled $\bar 0$ are not in them, see [`crate::ac`]), and are those of their
+/// [`ArithmeticCircuit::value`].
 ///
 /// # Errors
 ///
 /// [`Error::InvalidArgument`](crate::error::Error::InvalidArgument) if the epsilon of `config` is
 /// negative or not finite, or if `labels` are not those of the distributions of `problem`.
-pub fn compile(
+pub fn compile<S: OrderedSemiring>(
     problem: &Arc<Problem>,
-    labels: &Labels<LogProbability>,
+    labels: &Labels<S>,
     config: &CompilationConfig,
-) -> Result<Compilation> {
+) -> Result<Compilation<S>> {
     config.check()?;
     labels.check(problem)?;
+    let (mut lower, upper) = circuits(problem, labels, config);
+    Ok(match upper {
+        None => {
+            let value = lower.count_bound(&leaves_of(labels, Rounding::Nearest));
+            lower.set_labels(labels.clone(), value);
+            Compilation::Exact(lower)
+        }
+        Some(mut upper) => {
+            // Each circuit stays a bound despite the rounding of its evaluation
+            lower.set_rounding(Rounding::Down);
+            upper.set_rounding(Rounding::Up);
+            let value = lower.count_bound(&leaves_of(labels, Rounding::Down));
+            lower.set_labels(labels.clone(), value);
+            let value = upper.count_bound(&leaves_of(labels, Rounding::Up));
+            upper.set_labels(labels.clone(), value);
+            Compilation::Bounds { lower, upper }
+        }
+    })
+}
+
+/// Compiles `problem`, its values labelled by `labels` in any semiring, into the circuit of all its
+/// models: the search runs in [`Boolean`], a value being possible when its label is not
+/// $\bar 0$, and the circuit takes `labels`. Without an order, a semiring has no bounds, so the
+/// compilation must explore the whole problem: `config` has no epsilon, no limited discrepancy
+/// search and no approximated sub-problems.
+///
+/// # Errors
+///
+/// [`Error::InvalidArgument`](crate::error::Error::InvalidArgument) if `config` has an epsilon
+/// above 0, limited discrepancy search or approximated sub-problems, or if `labels` are not those
+/// of the distributions of `problem`; [`Error::Incomplete`](crate::error::Error::Incomplete) if
+/// the time limit stops the compilation.
+pub fn compile_exact<S: Semiring>(
+    problem: &Arc<Problem>,
+    labels: &Labels<S>,
+    config: &CompilationConfig,
+) -> Result<ArithmeticCircuit<S>> {
+    config.check()?;
+    if config.epsilon > 0.0 || config.lds || config.approximate_subproblems {
+        return Err(crate::error::Error::invalid_argument(
+            "config: an exact compilation has no epsilon, no limited discrepancy search and no \
+             approximated sub-problems",
+        ));
+    }
+    labels.check(problem)?;
+    let possible = labels.map(|label| Boolean(!label.is_zero()));
+    let (mut circuit, upper) = circuits::<Boolean, S>(problem, &possible, config);
+    if upper.is_some() {
+        return Err(crate::error::Error::incomplete(
+            "the exact compilation was stopped by its time limit",
+        ));
+    }
+    let value = circuit.count_nearest(&leaves_of(labels, Rounding::Nearest));
+    circuit.set_labels(labels.clone(), value);
+    Ok(circuit)
+}
+
+/// The circuits of `problem`, searched with `labels` in `R` and built for labels in `T`: the
+/// lower-bound circuit, and the upper-bound one if the search did not explore the whole problem
+fn circuits<R: OrderedSemiring, T: Semiring>(
+    problem: &Arc<Problem>,
+    labels: &Labels<R>,
+    config: &CompilationConfig,
+) -> (ArithmeticCircuit<T>, Option<ArithmeticCircuit<T>>) {
     let compiler = generic_solver(
         problem.clone(),
         labels,
@@ -296,7 +368,7 @@ pub fn compile(
         config.lds,
         config.approximate_subproblems,
     );
-    let (mut lower, upper) = match compiler {
+    let (lower, upper) = match compiler {
         GenericSolver::Compiler(mut solver) => solver.compile(&parameters),
         GenericSolver::LogCompiler(mut solver) => solver.compile(&parameters),
         GenericSolver::Search(_) | GenericSolver::LogSearch(_) => {
@@ -310,24 +382,42 @@ pub fn compile(
         complete = upper.is_none(),
         elapsed_s = parameters.elapsed().as_secs_f64(),
     );
-    lower.set_labels(labels.clone());
-    Ok(match upper {
-        None => Compilation::Exact(lower),
-        Some(mut upper) => {
-            upper.set_labels(labels.clone());
-            // Each circuit stays a bound despite the rounding of its evaluation
-            lower.set_rounding(Rounding::Down);
-            upper.set_rounding(Rounding::Up);
-            Compilation::Bounds { lower, upper }
-        }
-    })
+    (lower, upper)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modelling::problem::examples::{Weighted, two_paths_weighted, weighted};
+    use crate::modelling::problem::examples::{
+        Weighted, labels_of_shape, two_paths_weighted, weighted,
+    };
     use crate::search::{self, SearchConfig};
+
+    /// The value of `circuit` for its compiled labels, as a probability
+    fn value(circuit: &ArithmeticCircuit) -> f64 {
+        circuit.value().to_linear()
+    }
+
+    /// The value of `circuit` for the weights `w`, rounded in its direction
+    fn at(circuit: &ArithmeticCircuit, w: &[Vec<f64>]) -> f64 {
+        circuit
+            .evaluate_bound(&labels_of_shape::<LogProbability>(w))
+            .unwrap()
+            .to_linear()
+    }
+
+    /// The value of `circuit` for the weights `w`, and its derivative in each of them: the outside
+    /// values in probabilities
+    fn derivatives(circuit: &ArithmeticCircuit, w: &[Vec<f64>]) -> (f64, Vec<Vec<f64>>) {
+        let (value, outside) = circuit
+            .outside(&labels_of_shape::<LogProbability>(w))
+            .unwrap();
+        let outside = outside
+            .iter()
+            .map(|d| d.iter().map(|o| o.to_linear()).collect())
+            .collect();
+        (value.to_linear(), outside)
+    }
 
     fn circuit_of(w: &Weighted) -> ArithmeticCircuit {
         match compile(&w.problem, &w.labels, &CompilationConfig::default()).unwrap() {
@@ -392,8 +482,8 @@ mod tests {
         let w = two_paths_weighted(&[]);
         let circuit = circuit_of(&w);
         assert_eq!(&w.labels, circuit.labels());
-        assert!(close(0.58, circuit.value()));
-        let reweighted = circuit.evaluate(&[vec![0.3, 0.7], vec![0.2, 0.8]]).unwrap();
+        assert!(close(0.58, value(&circuit)));
+        let reweighted = at(&circuit, &[vec![0.3, 0.7], vec![0.2, 0.8]]);
         assert!(close(0.94, reweighted));
     }
 
@@ -403,7 +493,7 @@ mod tests {
         let w = two_paths_weighted(&[]);
         let circuit = circuit_of(&w);
         let weights = w.weights;
-        let (value, gradient) = circuit.gradient(&weights).unwrap();
+        let (value, gradient) = derivatives(&circuit, &weights);
         assert!(close(0.58, value));
         let h = 1e-6;
         for d in 0..2 {
@@ -412,9 +502,7 @@ mod tests {
                 above[d][v] += h;
                 let mut below = weights.clone();
                 below[d][v] -= h;
-                let numeric = (circuit.evaluate(&above).unwrap()
-                    - circuit.evaluate(&below).unwrap())
-                    / (2.0 * h);
+                let numeric = (at(&circuit, &above) - at(&circuit, &below)) / (2.0 * h);
                 assert!(
                     (numeric - gradient[d][v]).abs() < 1e-6,
                     "{d} {v}: {numeric} {}",
@@ -425,25 +513,20 @@ mod tests {
     }
 
     #[test]
-    fn the_marginals_are_the_probabilities_given_the_formula() {
-        // P(value v of d | formula) = P(formula and v) / P(formula), with P(formula and v) the
-        // probability of the problem with the fact v, computed by the search
+    fn a_weight_times_its_derivative_is_the_mass_of_the_models_that_choose_it() {
+        // w_v df/dw_v = P(formula and v), the probability of the problem with the fact v,
+        // computed by the search
         let w = two_paths_weighted(&[]);
-        let marginals = circuit_of(&w).marginals(&w.weights).unwrap();
+        let (_, d) = derivatives(&circuit_of(&w), &w.weights);
         let probability = |w: Weighted| {
             search::solve(&w.problem, &w.labels, &SearchConfig::default())
                 .unwrap()
                 .estimate()
         };
-        let all = probability(w);
-        for (variable, (d, v)) in [(1, (0, 0)), (2, (0, 1)), (3, (1, 0)), (4, (1, 1))] {
+        for (variable, (dist, v)) in [(1, (0, 0)), (2, (0, 1)), (3, (1, 0)), (4, (1, 1))] {
             let with = probability(two_paths_weighted(&[vec![variable]]));
-            assert!(
-                close(with / all, marginals[d][v]),
-                "{variable}: {} {}",
-                with / all,
-                marginals[d][v]
-            );
+            let share = w.weights[dist][v] * d[dist][v];
+            assert!(close(with, share), "{variable}: {with} {share}");
         }
     }
 
@@ -466,21 +549,22 @@ mod tests {
     #[test]
     fn the_mass_of_a_distribution_preprocessing_left_in_no_clause_is_counted() {
         for (a, b) in [(1.0, 1.0), (2.0, 3.0)] {
-            let value = circuit_of(&preprocessed_distribution(a, b)).value();
+            let value = value(&circuit_of(&preprocessed_distribution(a, b)));
             assert!(close(0.51 * a * b, value), "{a} {b}: {value}");
         }
         // Compiled with normalised weights, the circuit still counts the weights it is given
         let circuit = circuit_of(&preprocessed_distribution(1.0, 1.0));
-        let value = circuit
-            .evaluate(&[vec![0.8, 0.6, 0.6], vec![1.5, 1.5], vec![0.3, 0.7]])
-            .unwrap();
+        let value = at(
+            &circuit,
+            &[vec![0.8, 0.6, 0.6], vec![1.5, 1.5], vec![0.3, 0.7]],
+        );
         assert!(close(0.51 * 2.0 * 3.0, value), "{value}");
     }
 
     #[test]
     fn an_unsatisfiable_problem_compiles_to_an_empty_circuit() {
         let circuit = circuit_of(&weighted(&[vec![0.5, 0.5]], &[vec![3], vec![-3]]));
-        assert_eq!(0.0, circuit.value());
+        assert_eq!(0.0, value(&circuit));
         assert_eq!(0, circuit.number_nodes());
     }
 
@@ -495,8 +579,8 @@ mod tests {
             &[vec![1.0, 0.0], vec![0.4, 0.6]],
             &[vec![5, -1, -3], vec![-5]],
         ));
-        assert!(close(0.6, circuit.value()));
-        let reweighted = circuit.evaluate(&[vec![0.3, 0.0], vec![0.4, 0.6]]).unwrap();
+        assert!(close(0.6, value(&circuit)));
+        let reweighted = at(&circuit, &[vec![0.3, 0.0], vec![0.4, 0.6]]);
         assert!(close(0.18, reweighted), "{reweighted}");
     }
 
@@ -511,13 +595,9 @@ mod tests {
             &[vec![0.6, 0.4, 0.0], vec![0.5, 0.5]],
             &[vec![6, -4], vec![-6]],
         ));
-        let value = circuit
-            .evaluate(&[vec![0.5, 0.3, 0.2], vec![0.5, 0.5]])
-            .unwrap();
+        let value = at(&circuit, &[vec![0.5, 0.3, 0.2], vec![0.5, 0.5]]);
         assert!(close(0.4, value), "{value}");
-        let value = circuit
-            .evaluate(&[vec![1.2, 0.8, 0.0], vec![0.5, 0.5]])
-            .unwrap();
+        let value = at(&circuit, &[vec![1.2, 0.8, 0.0], vec![0.5, 0.5]]);
         assert!(close(1.0, value), "{value}");
     }
 
@@ -533,9 +613,9 @@ mod tests {
             panic!("an exact compilation");
         };
         // (the upper circuit rounds up: at least 1, by a few ulps)
-        assert_eq!(0.0, lower.value());
-        assert!(1.0 <= upper.value() && upper.value() < 1.0 + 1e-12);
-        let doubled = upper.evaluate(&[vec![1.2, 0.8], vec![2.1, 0.9]]).unwrap();
+        assert_eq!(0.0, value(&lower));
+        assert!(1.0 <= value(&upper) && value(&upper) < 1.0 + 1e-12);
+        let doubled = at(&upper, &[vec![1.2, 0.8], vec![2.1, 0.9]]);
         assert!(close(6.0, doubled), "{doubled}");
     }
 
@@ -599,7 +679,7 @@ mod tests {
                 vec![1.5, 1.5],
             ],
         ] {
-            let (l, u) = (lower.evaluate(&w).unwrap(), upper.evaluate(&w).unwrap());
+            let (l, u) = (at(&lower, &w), at(&upper, &w));
             assert!(
                 l <= count(&w) + 1e-9 && count(&w) <= u + 1e-9,
                 "{w:?}: {l} {u}"
@@ -623,8 +703,8 @@ mod tests {
             vec![0.7, 0.3],
             vec![0.2, 0.8],
         ];
-        let (_, gl) = lower.gradient(&weights).unwrap();
-        let (_, gu) = upper.gradient(&weights).unwrap();
+        let (_, gl) = derivatives(&lower, &weights);
+        let (_, gu) = derivatives(&upper, &weights);
         let h = 1e-6;
         for d in 0..4 {
             for v in 0..2 {

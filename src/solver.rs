@@ -19,7 +19,7 @@ use crate::modelling::labels::Labels;
 use crate::modelling::problem::Problem;
 use crate::preprocess::{Preprocessor, reduce};
 use crate::propagator::Propagator;
-use crate::semiring::OrderedSemiring;
+use crate::semiring::{OrderedSemiring, Semiring};
 use std::time::Instant;
 
 /// A value that propagation set to true
@@ -551,10 +551,10 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
     /// did not explore the whole problem (it was stopped by the time limit, the epsilon or the
     /// discrepancy). When it did, the lower-bound circuit is exact. See [`crate::compilation`] for
     /// how the two are built.
-    pub(crate) fn compile(
+    pub(crate) fn compile<T: Semiring>(
         &mut self,
         parameters: &SolverParameters,
-    ) -> (ArithmeticCircuit, Option<ArithmeticCircuit>) {
+    ) -> (ArithmeticCircuit<T>, Option<ArithmeticCircuit<T>>) {
         self.state.save_state();
         // Preprocessing that finds the formula unsatisfiable leaves nothing to reduce: the
         // circuit is empty, of value 0 whatever the weights
@@ -604,10 +604,10 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
 
     /// The circuits of the last iteration of the search: the lower-bound one, and the upper-bound
     /// one if the iteration did not explore the whole problem
-    fn circuits(
+    fn circuits<T: Semiring>(
         &self,
         forced_by_propagation: &(Vec<DistributionChoice>, Vec<UnconstrainedDistribution>),
-    ) -> (ArithmeticCircuit, Option<ArithmeticCircuit>) {
+    ) -> (ArithmeticCircuit<T>, Option<ArithmeticCircuit<T>>) {
         let lower = self.build_ac(forced_by_propagation, false);
         let upper = (!self.last_complete).then(|| self.build_ac(forced_by_propagation, true));
         (lower, upper)
@@ -616,11 +616,11 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
     /// The lower-bound circuit of the cache, or its upper-bound one if `upper`. At the root, the
     /// values that preprocessing forced and the distributions it left in no clause multiply the
     /// circuit of the search.
-    fn build_ac(
+    fn build_ac<T: Semiring>(
         &self,
         forced_by_propagation: &(Vec<DistributionChoice>, Vec<UnconstrainedDistribution>),
         upper: bool,
-    ) -> ArithmeticCircuit {
+    ) -> ArithmeticCircuit<T> {
         let mut dac = ArithmeticCircuit::new();
 
         let has_node_search = self
@@ -654,9 +654,9 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
     /// The node of the sub-problem of the cache entry `cache_key_index`, in the lower-bound
     /// circuit or, if `upper`, in the upper-bound one: a sum with a product for each value of its
     /// distribution that counts in that bound. `c` maps the entries already built to their node.
-    fn explore_cache(
+    fn explore_cache<T: Semiring>(
         &self,
-        dac: &mut ArithmeticCircuit,
+        dac: &mut ArithmeticCircuit<T>,
         cache_key_index: usize,
         c: &mut FxHashMap<usize, NodeIndex>,
         upper: bool,

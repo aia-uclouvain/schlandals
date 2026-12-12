@@ -343,6 +343,17 @@ pub(crate) mod examples {
         }
     }
 
+    /// The labels in `T` of `weights`, for a problem with distributions of their sizes
+    pub(crate) fn labels_of_shape<T: crate::semiring::FromWeight>(
+        weights: &[Vec<f64>],
+    ) -> Labels<T> {
+        let mut builder = ProblemBuilder::new();
+        for w in weights {
+            builder.add_distribution(w.len()).unwrap();
+        }
+        Labels::from_weights(&builder.build(), weights).unwrap()
+    }
+
     /// `two_paths_with(more)` and its labels
     pub(crate) fn two_paths_weighted(more: &[Vec<isize>]) -> Weighted {
         let problem = two_paths_with(more);

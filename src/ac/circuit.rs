@@ -6,7 +6,7 @@ use crate::error::{Error, Result};
 use crate::modelling::index::VariableIndex;
 use crate::modelling::labels::Labels;
 use crate::modelling::problem::Problem;
-use crate::semiring::{LogProbability, Rounding};
+use crate::semiring::{LogProbability, OrderedSemiring, Rounding, Semiring};
 use rustc_hash::FxHashMap;
 use std::fmt::Write;
 
@@ -35,14 +35,15 @@ impl Leaf {
     }
 }
 
-/// An arithmetic circuit compiled from a problem. See the [module documentation](super).
+/// An arithmetic circuit compiled from a problem in the semiring `S`. See the
+/// [module documentation](super).
 ///
-/// The weights given to [`evaluate`](Self::evaluate), [`gradient`](Self::gradient) and
-/// [`marginals`](Self::marginals) have the shape of the [`labels`](Self::labels) it was compiled
-/// with: entry `d` holds the weights of the values of distribution `d`, in the order of the
-/// input.
+/// The labels given to [`evaluate`](Self::evaluate), [`evaluate_bound`](Self::evaluate_bound) and
+/// [`outside`](Self::outside) may be of any semiring, and have the shape of the
+/// [`labels`](Self::labels) it was compiled with: entry `d` holds the labels of the values of
+/// distribution `d`, in the order of the input.
 #[derive(Debug, Clone)]
-pub struct ArithmeticCircuit {
+pub struct ArithmeticCircuit<S = LogProbability> {
     /// The nodes, each after its inputs
     nodes: Vec<Node>,
     /// The inputs of the nodes, a slice per node
@@ -54,21 +55,20 @@ pub struct ArithmeticCircuit {
     /// The root, `None` for the empty circuit (no model)
     root: Option<NodeIndex>,
     /// The distributions that preprocessing left in no clause, with their remaining values: any of
-    /// these values extends a model, so the value of the circuit is that of the root times the sum
-    /// of their weights, for each of them. They are kept out of the nodes, which they would
+    /// these values extends a model, so the value of the circuit is that of the root times the
+    /// $\oplus$ of their labels, for each of them. They are kept out of the nodes, which they would
     /// otherwise give a leaf per value.
     free: Vec<(usize, Vec<usize>)>,
     /// The labels the circuit was compiled with
-    labels: Labels<LogProbability>,
-    /// For each node, whether it is the sum of all the values of a distribution (1 for weights
-    /// that sum to 1)
-    full_sums: Vec<bool>,
-    /// How the value is rounded: down for the circuit of a lower bound, up for that of an upper
-    /// bound
+    labels: Labels<S>,
+    /// The value of the circuit for `labels`, computed when the compilation ends
+    value: S,
+    /// How a bound is rounded: down for the circuit of a lower bound, up for that of an upper
+    /// bound, to nearest for an exact circuit
     rounding: Rounding,
 }
 
-impl Default for ArithmeticCircuit {
+impl<S: Semiring> Default for ArithmeticCircuit<S> {
     fn default() -> Self {
         Self::new()
     }
@@ -76,8 +76,8 @@ impl Default for ArithmeticCircuit {
 
 // --- CONSTRUCTION, BY THE COMPILER ---
 
-impl ArithmeticCircuit {
-    /// An empty circuit, whose value is 0
+impl<S: Semiring> ArithmeticCircuit<S> {
+    /// An empty circuit, whose value is $\bar 0$
     pub(crate) fn new() -> Self {
         Self {
             nodes: vec![],
@@ -87,38 +87,21 @@ impl ArithmeticCircuit {
             root: None,
             free: vec![],
             labels: Labels::empty(),
-            full_sums: vec![],
+            value: S::zero(),
             rounding: Rounding::Nearest,
         }
     }
 
-    /// Rounds the value of the circuit with `rounding`: down for a lower bound, up for an upper
+    /// Rounds the bounds of the circuit with `rounding`: down for a lower bound, up for an upper
     /// bound
     pub(crate) fn set_rounding(&mut self, rounding: Rounding) {
         self.rounding = rounding;
     }
 
-    /// Records the labels the circuit was compiled with, once it is built, and which of its sums
-    /// are the sum of all the values of a distribution
-    pub(crate) fn set_labels(&mut self, labels: Labels<LogProbability>) {
-        let shape = labels.shape();
-        self.full_sums = vec![false; self.nodes.len()];
-        for (leaves, sum) in self.leaf_sums.iter() {
-            let distributions = leaves
-                .iter()
-                .filter_map(|l| match self.nodes[l.0].kind() {
-                    NodeKind::Leaf { distribution, .. } => Some(distribution),
-                    _ => None,
-                })
-                .collect::<Vec<usize>>();
-            if let Some(d) = distributions.first()
-                && distributions.iter().all(|x| x == d)
-                && leaves.len() == shape[*d]
-            {
-                self.full_sums[sum.0] = true;
-            }
-        }
+    /// Records the labels the circuit was compiled with, once it is built, and its value for them
+    pub(crate) fn set_labels(&mut self, labels: Labels<S>, value: S) {
         self.labels = labels;
+        self.value = value;
     }
 
     /// A product node with `number_inputs` inputs, to set with `add_input` before `add_node`
@@ -200,167 +183,99 @@ impl ArithmeticCircuit {
 
 // --- EVALUATION ---
 
-/// The operations of a circuit on its values, rounded as the circuit asks (see the module
-/// documentation): to nearest for an exact circuit, down for the circuit of a lower bound and up
-/// for that of an upper bound
-trait Rounded {
-    fn leaf(self, weight: f64) -> LogProbability;
-    fn label(
-        self,
-        labels: &Labels<LogProbability>,
-        distribution: usize,
-        value: usize,
-    ) -> LogProbability;
-    fn sum(self, values: impl IntoIterator<Item = LogProbability>) -> LogProbability;
-    fn product(self, values: impl IntoIterator<Item = LogProbability>) -> LogProbability;
-    fn to_linear(self, value: LogProbability) -> f64;
+/// How the operations of an evaluation are rounded
+trait Operations<T> {
+    fn sum(&self, values: impl Iterator<Item = T>) -> T;
+    fn product(&self, values: impl Iterator<Item = T>) -> T;
 }
 
-impl Rounded for Rounding {
-    fn leaf(self, weight: f64) -> LogProbability {
-        match self {
-            Rounding::Nearest => LogProbability::from_linear(weight),
-            Rounding::Down => LogProbability::from_linear_down(weight),
-            Rounding::Up => LogProbability::from_linear_up(weight),
+/// The operations of the semiring, to nearest
+struct Nearest;
+
+impl<T: Semiring> Operations<T> for Nearest {
+    fn sum(&self, values: impl Iterator<Item = T>) -> T {
+        T::sum(values)
+    }
+
+    fn product(&self, values: impl Iterator<Item = T>) -> T {
+        T::product(values)
+    }
+}
+
+/// The operations of an ordered semiring, rounded as given
+struct Directed(Rounding);
+
+impl<T: OrderedSemiring> Operations<T> for Directed {
+    fn sum(&self, values: impl Iterator<Item = T>) -> T {
+        match self.0 {
+            Rounding::Nearest => T::sum(values),
+            Rounding::Down => T::sum_down(values),
+            Rounding::Up => T::sum_up(values),
         }
     }
 
-    fn label(
-        self,
-        labels: &Labels<LogProbability>,
-        distribution: usize,
-        value: usize,
-    ) -> LogProbability {
-        *labels.rounded(distribution, value, self)
-    }
-
-    fn sum(self, values: impl IntoIterator<Item = LogProbability>) -> LogProbability {
-        match self {
-            Rounding::Nearest => LogProbability::sum(values),
-            Rounding::Down => LogProbability::sum_down(values),
-            Rounding::Up => LogProbability::sum_up(values),
-        }
-    }
-
-    fn product(self, values: impl IntoIterator<Item = LogProbability>) -> LogProbability {
-        match self {
-            Rounding::Nearest => LogProbability::product(values),
-            Rounding::Down => LogProbability::product_down(values),
-            Rounding::Up => LogProbability::product_up(values),
-        }
-    }
-
-    fn to_linear(self, value: LogProbability) -> f64 {
-        match self {
-            Rounding::Nearest => value.to_linear(),
-            Rounding::Down => value.to_linear_down(),
-            Rounding::Up => value.to_linear_up(),
+    fn product(&self, values: impl Iterator<Item = T>) -> T {
+        match self.0 {
+            Rounding::Nearest => T::product(values),
+            Rounding::Down => T::product_down(values),
+            Rounding::Up => T::product_up(values),
         }
     }
 }
 
-impl ArithmeticCircuit {
+impl<S: Semiring> ArithmeticCircuit<S> {
     /// The labels the circuit was compiled with, in the order of the input
-    pub fn labels(&self) -> &Labels<LogProbability> {
+    pub fn labels(&self) -> &Labels<S> {
         &self.labels
     }
 
+    /// The count of the models for the labels the circuit was compiled with: for a bound circuit,
+    /// rounded in its direction, so that it stays a bound
+    pub fn value(&self) -> &S {
+        &self.value
+    }
+
     /// The number of nodes (leaves, sums and products). The distributions that preprocessing
-    /// left in no clause are not nodes: the value is multiplied by the sum of their weights.
+    /// left in no clause are not nodes: the value is multiplied by the $\oplus$ of their labels.
     pub fn number_nodes(&self) -> usize {
         self.nodes.len()
     }
 
-    /// The weighted count of the models for the labels the circuit was compiled with: 0 if it is
-    /// below the smallest `f64` (see [`log_value`](Self::log_value))
-    pub fn value(&self) -> f64 {
-        self.rounding
-            .to_linear(self.evaluate_log(&self.compiled_leaves(), false))
-    }
-
-    /// The natural logarithm of [`value`](Self::value), $-\infty$ for 0. It does not underflow.
-    pub fn log_value(&self) -> f64 {
-        self.evaluate_log(&self.compiled_leaves(), false).ln()
-    }
-
-    /// The weighted count of the models for `weights`.
+    /// The count of the models for `labels`, in their semiring, with its operations rounded to
+    /// nearest.
     ///
     /// # Errors
     ///
-    /// [`Error::InvalidArgument`] if `weights` does not have the shape of
-    /// [`labels`](Self::labels), or holds a negative or non-finite weight.
-    pub fn evaluate(&self, weights: &[Vec<f64>]) -> Result<f64> {
-        self.check(weights)?;
-        Ok(self
-            .rounding
-            .to_linear(self.evaluate_log(&self.leaves_of(weights), false)))
+    /// [`Error::InvalidArgument`] if `labels` do not have the shape of [`labels`](Self::labels).
+    pub fn evaluate<T: Semiring>(&self, labels: &Labels<T>) -> Result<T> {
+        self.check(labels)?;
+        Ok(self.count_nearest(&leaves_of(labels, Rounding::Nearest)))
     }
 
-    /// The natural logarithm of [`evaluate`](Self::evaluate).
+    /// The count of the models for `labels`, in their ordered semiring, rounded down for the
+    /// circuit of a lower bound and up for that of an upper bound: a bound on the count of the
+    /// problem for these labels, despite the rounding.
     ///
     /// # Errors
     ///
     /// As [`evaluate`](Self::evaluate).
-    pub fn log_evaluate(&self, weights: &[Vec<f64>]) -> Result<f64> {
-        self.check(weights)?;
-        Ok(self.evaluate_log(&self.leaves_of(weights), false).ln())
+    pub fn evaluate_bound<T: OrderedSemiring>(&self, labels: &Labels<T>) -> Result<T> {
+        self.check(labels)?;
+        Ok(self.count_bound(&leaves_of(labels, self.rounding)))
     }
 
-    /// The weighted count of the models for `weights`, and its derivative with respect to each
-    /// weight, with the shape of `weights` (0 for the values not in the circuit). Both are
-    /// rounded to nearest, and are 0 below the smallest `f64` (see
-    /// [`log_gradient`](Self::log_gradient)).
+    /// The count of the models for `labels`, and the outside value $O_v$ of each value $v$ of
+    /// each distribution, with the shape of `labels` ($\bar 0$ for the values not in the circuit),
+    /// rounded to nearest: $\lambda_v \otimes O_v$ is the $\oplus$ of the models that choose $v$
+    /// (see the module documentation). For probabilities, $O_v$ is the derivative of the count in
+    /// $\lambda_v$.
     ///
     /// # Errors
     ///
     /// As [`evaluate`](Self::evaluate).
-    pub fn gradient(&self, weights: &[Vec<f64>]) -> Result<(f64, Vec<Vec<f64>>)> {
-        let (value, gradient) = self.log_gradient(weights)?;
-        Ok((value.exp(), map(&gradient, f64::exp)))
-    }
-
-    /// The natural logarithms of [`gradient`](Self::gradient): of the count and of each
-    /// derivative ($-\infty$ for 0). The derivatives of the count are at least 0, so they have a
-    /// logarithm.
-    ///
-    /// # Errors
-    ///
-    /// As [`evaluate`](Self::evaluate).
-    pub fn log_gradient(&self, weights: &[Vec<f64>]) -> Result<(f64, Vec<Vec<f64>>)> {
-        self.check(weights)?;
-        let leaves = map(weights, LogProbability::from_linear);
-        let (value, gradient) = self.gradient_log(&leaves, false);
-        Ok((value.ln(), map(&gradient, LogProbability::ln)))
-    }
-
-    /// The probability of each value given that the formula holds, for `weights`: the weight of
-    /// the models that choose it divided by the weight of all the models,
-    /// $w \thinspace (\partial f / \partial w) / f$, computed from the logarithms so that it does
-    /// not underflow.
-    ///
-    /// # Errors
-    ///
-    /// As [`evaluate`](Self::evaluate), and [`Error::InvalidArgument`] if the formula has no model
-    /// of positive weight for `weights`.
-    pub fn marginals(&self, weights: &[Vec<f64>]) -> Result<Vec<Vec<f64>>> {
-        self.check(weights)?;
-        let leaves = map(weights, LogProbability::from_linear);
-        let (value, gradient) = self.gradient_log(&leaves, false);
-        if value.is_zero() {
-            return Err(Error::invalid_argument(
-                "weights: the formula has no model of positive weight, so no marginal",
-            ));
-        }
-        Ok(gradient
-            .iter()
-            .zip(leaves.iter())
-            .map(|(g, w)| {
-                g.iter()
-                    .zip(w.iter())
-                    .map(|(g, w)| (g.ln() + w.ln() - value.ln()).exp())
-                    .collect()
-            })
-            .collect())
+    pub fn outside<T: Semiring>(&self, labels: &Labels<T>) -> Result<(T, Vec<Vec<T>>)> {
+        self.check(labels)?;
+        Ok(self.outside_of(&leaves_of(labels, Rounding::Nearest)))
     }
 
     /// The circuit in the DOT language of Graphviz: leaves are labelled `d<distribution>
@@ -386,138 +301,86 @@ impl ArithmeticCircuit {
         for (distribution, values) in self.free.iter() {
             let _ = writeln!(
                 out,
-                "\t// times the sum of the weights of values {values:?} of distribution {distribution}"
+                "\t// times the sum of the labels of values {values:?} of distribution {distribution}"
             );
         }
         out.push_str("}\n");
         out
     }
 
-    /// Refuses weights that do not have the shape of the compiled ones or are not finite and
-    /// non-negative
-    fn check(&self, weights: &[Vec<f64>]) -> Result<()> {
-        let given = weights.iter().map(|d| d.len()).collect::<Vec<_>>();
-        if given != self.labels.shape() {
+    /// Refuses labels that do not have the shape of the compiled ones
+    fn check<T: Semiring>(&self, labels: &Labels<T>) -> Result<()> {
+        if labels.shape() != self.labels.shape() {
             return Err(Error::invalid_argument(format!(
-                "weights: the circuit has distributions of {:?} values, {given:?} were given",
+                "labels: the circuit has distributions of {:?} values, {:?} were given",
                 self.labels.shape(),
-            )));
-        }
-        if let Some((d, w)) = weights
-            .iter()
-            .enumerate()
-            .flat_map(|(d, ws)| ws.iter().map(move |w| (d, *w)))
-            .find(|(_, w)| !(w.is_finite() && *w >= 0.0))
-        {
-            return Err(Error::invalid_argument(format!(
-                "weights: distribution {d} has the weight {w}, which is not finite and at least 0"
+                labels.shape()
             )));
         }
         Ok(())
     }
 
-    /// The leaves for the linear `weights`, rounded in the direction of the circuit
-    fn leaves_of(&self, weights: &[Vec<f64>]) -> Vec<Vec<LogProbability>> {
-        map(weights, |w| self.rounding.leaf(w))
-    }
-
-    /// The leaves for the labels the circuit was compiled with, rounded in its direction
-    fn compiled_leaves(&self) -> Vec<Vec<LogProbability>> {
-        self.labels
-            .shape()
-            .iter()
-            .enumerate()
-            .map(|(d, size)| {
-                (0..*size)
-                    .map(|v| self.rounding.label(&self.labels, d, v))
-                    .collect()
-            })
-            .collect()
-    }
-
-    /// The value of every node for the weights `leaves` (one entry per distribution and value),
-    /// with `rounding`. With `normalised` (see `gradient_log`), the sums of all the values of a
-    /// distribution are exactly 1.
-    fn node_values(
-        &self,
-        leaves: &[Vec<LogProbability>],
-        normalised: bool,
-        rounding: Rounding,
-    ) -> Vec<LogProbability> {
-        let mut values: Vec<LogProbability> = Vec::with_capacity(self.nodes.len());
-        for (id, node) in self.nodes.iter().enumerate() {
-            let inputs = || node.inputs().map(|i| values[self.inputs[i].0]);
+    /// The value of every node for the labels `leaves` (one entry per distribution and value),
+    /// with the operations `operations`
+    fn node_values<T: Clone>(&self, leaves: &[Vec<T>], operations: &impl Operations<T>) -> Vec<T> {
+        let mut values: Vec<T> = Vec::with_capacity(self.nodes.len());
+        for node in self.nodes.iter() {
+            let inputs = node.inputs().map(|i| values[self.inputs[i].0].clone());
             let value = match node.kind() {
                 NodeKind::Leaf {
                     distribution,
                     value,
-                } => leaves[distribution][value],
-                NodeKind::Sum if normalised && self.is_full_sum(id) => LogProbability::ONE,
-                NodeKind::Sum => rounding.sum(inputs()),
-                NodeKind::Product => rounding.product(inputs()),
+                } => leaves[distribution][value].clone(),
+                NodeKind::Sum => operations.sum(inputs),
+                NodeKind::Product => operations.product(inputs),
             };
             values.push(value);
         }
         values
     }
 
-    /// Whether node `id` is the sum of all the values of a distribution
-    fn is_full_sum(&self, id: usize) -> bool {
-        self.full_sums.get(id).copied().unwrap_or(false)
-    }
-
-    /// The sum of the weights of each free distribution
-    fn free_sums(&self, leaves: &[Vec<LogProbability>]) -> Vec<LogProbability> {
-        self.free
+    /// The count for the labels `leaves`: the value of the root times the $\oplus$ of the labels
+    /// of each free distribution, with the operations `operations`
+    fn count<T: Semiring>(&self, leaves: &[Vec<T>], operations: &impl Operations<T>) -> T {
+        let Some(root) = self.root else {
+            return T::zero();
+        };
+        let root = self.node_values(leaves, operations)[root.0].clone();
+        let free = self
+            .free
             .iter()
-            .map(|(d, values)| self.rounding.sum(values.iter().map(|v| leaves[*d][*v])))
-            .collect()
+            .map(|(d, values)| operations.sum(values.iter().map(|v| leaves[*d][*v].clone())));
+        operations.product(std::iter::once(root).chain(free))
     }
 
-    /// The value of the circuit for the weights `leaves`, rounded in its direction; with
-    /// `normalised` as in `gradient_log`
-    pub(crate) fn evaluate_log(
-        &self,
-        leaves: &[Vec<LogProbability>],
-        normalised: bool,
-    ) -> LogProbability {
-        let Some(root) = self.root else {
-            return LogProbability::ZERO;
-        };
-        let root = self.node_values(leaves, normalised, self.rounding)[root.0];
-        self.rounding
-            .product(std::iter::once(root).chain(self.free_sums(leaves)))
+    /// The count for the labels `leaves`, rounded to nearest
+    pub(crate) fn count_nearest<T: Semiring>(&self, leaves: &[Vec<T>]) -> T {
+        self.count(leaves, &Nearest)
     }
 
-    /// The value of the circuit for the weights `leaves`, and its derivative with respect to each
-    /// of them, rounded to nearest (see the module documentation).
-    ///
-    /// With `normalised`, the weights of each distribution sum to 1, the sums of all the values
-    /// of a distribution are taken as exactly 1, and the derivatives that go through them are
-    /// left out. Such a sum is 1 whatever the weights that sum to 1, so moving them along such
-    /// weights does not change it: through a softmax $p_v = e^{\theta_v} / \sum_u e^{\theta_u}$,
-    /// the leaves of the sum contribute
-    /// $\sum_v \frac{\partial p_v}{\partial \theta_k} = \sum_v p_v (\delta_{vk} - p_k) = p_k -
-    /// p_k \sum_v p_v = 0$ to the derivative in $\theta_k$. The learning uses it, and saves the
-    /// propagation through these sums.
-    pub(crate) fn gradient_log(
-        &self,
-        leaves: &[Vec<LogProbability>],
-        normalised: bool,
-    ) -> (LogProbability, Vec<Vec<LogProbability>>) {
-        let mut gradient = map(leaves, |_| LogProbability::ZERO);
+    /// The count for the labels `leaves`, rounded in the direction of the circuit
+    pub(crate) fn count_bound<T: OrderedSemiring>(&self, leaves: &[Vec<T>]) -> T {
+        self.count(leaves, &Directed(self.rounding))
+    }
+
+    /// The count for the labels `leaves`, and the outside value of each of them, rounded to
+    /// nearest (see the module documentation)
+    pub(crate) fn outside_of<T: Semiring>(&self, leaves: &[Vec<T>]) -> (T, Vec<Vec<T>>) {
+        let mut outside = leaves
+            .iter()
+            .map(|d| vec![T::zero(); d.len()])
+            .collect::<Vec<Vec<T>>>();
         let Some(root) = self.root else {
-            return (LogProbability::ZERO, gradient);
+            return (T::zero(), outside);
         };
-        // The values to nearest, whatever the direction of the circuit
-        let values = self.node_values(leaves, normalised, Rounding::Nearest);
-        let mut derivatives = vec![LogProbability::ZERO; self.nodes.len()];
-        derivatives[root.0] = LogProbability::ONE;
+        let values = self.node_values(leaves, &Nearest);
+        let mut parents = vec![T::zero(); self.nodes.len()];
+        parents[root.0] = T::one();
         // The nodes come after their inputs, so going down the indexes visits a node after all
-        // its parents: its derivative is complete when it is passed on.
+        // its parents: its outside value is complete when it is passed on.
         for id in (0..=root.0).rev() {
-            let derivative = derivatives[id];
-            if derivative.is_zero() || (normalised && self.is_full_sum(id)) {
+            let node_outside = std::mem::replace(&mut parents[id], T::zero());
+            if node_outside.is_zero() {
                 continue;
             }
             let node = &self.nodes[id];
@@ -529,65 +392,71 @@ impl ArithmeticCircuit {
                 NodeKind::Leaf {
                     distribution,
                     value,
-                } => gradient[distribution][value] = gradient[distribution][value].add(derivative),
+                } => {
+                    let entry = &mut outside[distribution][value];
+                    *entry = entry.add(&node_outside);
+                }
                 NodeKind::Sum => {
                     for input in inputs {
-                        derivatives[input] = derivatives[input].add(derivative);
+                        parents[input] = parents[input].add(&node_outside);
                     }
                 }
                 NodeKind::Product => {
-                    // The derivative in input i is that of the node times the product of the
+                    // The outside value of input i is that of the node times the product of the
                     // other inputs, prefix[i] * suffix[i + 1]: no division, and inputs of value
-                    // 0 need no special case (their logarithm is -inf)
-                    let mut suffix = vec![LogProbability::ONE; inputs.len() + 1];
+                    // 0 need no special case
+                    let mut suffix = vec![T::one(); inputs.len() + 1];
                     for i in (0..inputs.len()).rev() {
-                        suffix[i] = suffix[i + 1].mul(values[inputs[i]]);
+                        suffix[i] = suffix[i + 1].mul(&values[inputs[i]]);
                     }
-                    let mut prefix = derivative;
+                    let mut prefix = node_outside;
                     for (i, input) in inputs.iter().enumerate() {
-                        if !(normalised && self.is_full_sum(*input)) {
-                            derivatives[*input] =
-                                derivatives[*input].add(prefix.mul(suffix[i + 1]));
-                        }
-                        prefix = prefix.mul(values[*input]);
+                        parents[*input] = parents[*input].add(&prefix.mul(&suffix[i + 1]));
+                        prefix = prefix.mul(&values[*input]);
                     }
                 }
             }
         }
-        // The value is r S_1 ... S_k, with r that of the root and S_i the sum of the weights of
-        // free distribution i: its derivative is that of r times the product of the S_i for a
-        // leaf of the nodes, and r times the product of the other S_j for a value of free
-        // distribution i (prefix and suffix products again)
+        // The count is r S_1 ... S_k, with r the value of the root and S_i the sum of the labels
+        // of free distribution i: the outside value of a leaf of the nodes is the one above times
+        // the product of the S_i, and that of a value of free distribution i is r times the
+        // product of the other S_j (prefix and suffix products again)
         let sums = self
             .free
             .iter()
-            .map(|(d, values)| LogProbability::sum(values.iter().map(|v| leaves[*d][*v])))
-            .collect::<Vec<LogProbability>>();
-        let mut suffix_sums = vec![LogProbability::ONE; sums.len() + 1];
+            .map(|(d, values)| T::sum(values.iter().map(|v| leaves[*d][*v].clone())))
+            .collect::<Vec<T>>();
+        let mut suffix_sums = vec![T::one(); sums.len() + 1];
         for i in (0..sums.len()).rev() {
-            suffix_sums[i] = suffix_sums[i + 1].mul(sums[i]);
+            suffix_sums[i] = suffix_sums[i + 1].mul(&sums[i]);
         }
-        let free_product = suffix_sums[0];
-        for g in gradient.iter_mut().flatten() {
-            *g = g.mul(free_product);
+        let free_product = suffix_sums[0].clone();
+        for o in outside.iter_mut().flatten() {
+            *o = o.mul(&free_product);
         }
-        let mut prefix = values[root.0];
+        let mut prefix = values[root.0].clone();
         for (i, (d, free_values)) in self.free.iter().enumerate() {
-            let others = prefix.mul(suffix_sums[i + 1]);
+            let others = prefix.mul(&suffix_sums[i + 1]);
             for v in free_values {
-                gradient[*d][*v] = gradient[*d][*v].add(others);
+                outside[*d][*v] = outside[*d][*v].add(&others);
             }
-            prefix = prefix.mul(sums[i]);
+            prefix = prefix.mul(&sums[i]);
         }
-        (values[root.0].mul(free_product), gradient)
+        (values[root.0].mul(&free_product), outside)
     }
 }
 
-/// `values` with `f` applied to each entry
-fn map<A: Copy, B>(values: &[Vec<A>], f: impl Fn(A) -> B) -> Vec<Vec<B>> {
-    values
+/// The labels of `labels`, rounded with `rounding`, one entry per distribution and value
+pub(crate) fn leaves_of<T: Semiring>(labels: &Labels<T>, rounding: Rounding) -> Vec<Vec<T>> {
+    labels
+        .shape()
         .iter()
-        .map(|d| d.iter().map(|v| f(*v)).collect())
+        .enumerate()
+        .map(|(d, size)| {
+            (0..*size)
+                .map(|v| labels.rounded(d, v, rounding).clone())
+                .collect()
+        })
         .collect()
 }
 
@@ -597,6 +466,7 @@ mod tests {
     use crate::modelling::builder::ProblemBuilder;
     use crate::preprocess::reduce;
     use crate::search_state::SearchState;
+    use crate::semiring::{Boolean, FromWeight, MaxLogProbability};
 
     fn leaf(distribution: usize, value: usize) -> Leaf {
         Leaf {
@@ -605,8 +475,8 @@ mod tests {
         }
     }
 
-    /// The labels of `weights`, for distributions of their sizes
-    fn labels(weights: &[Vec<f64>]) -> Labels<LogProbability> {
+    /// The labels in `T` of `weights`, for distributions of their sizes
+    fn labels<T: FromWeight>(weights: &[Vec<f64>]) -> Labels<T> {
         let mut builder = ProblemBuilder::new();
         for w in weights {
             builder.add_distribution(w.len()).unwrap();
@@ -615,10 +485,13 @@ mod tests {
     }
 
     /// The weights `small_circuit` is compiled with
-    const WEIGHTS: [[f64; 2]; 2] = [[0.3, 0.7], [0.4, 0.6]];
+    fn weights() -> Vec<Vec<f64>> {
+        vec![vec![0.3, 0.7], vec![0.4, 0.6]]
+    }
 
     /// The circuit (d0v0 + d0v1) * d1v0 + d0v0 * (d1v0 + d1v1), whose value is
-    /// (a0 + a1) b0 + a0 (b0 + b1) for the weights a of distribution 0 and b of distribution 1.
+    /// (a0 + a1) b0 + a0 (b0 + b1) for the labels a of distribution 0 and b of distribution 1,
+    /// compiled with the probabilities `weights`, of value 0.7
     fn small_circuit() -> ArithmeticCircuit {
         let mut circuit = ArithmeticCircuit::new();
         let a = circuit.leaf_sum(&[leaf(0, 0), leaf(0, 1)]);
@@ -638,12 +511,21 @@ mod tests {
         circuit.add_input(root.input_start() + 1, right);
         let root = circuit.add_node(root);
         circuit.set_root(root);
-        circuit.set_labels(labels(&WEIGHTS.map(|w| w.to_vec())));
+        let labels = labels(&weights());
+        let value = circuit.count_nearest(&leaves_of(&labels, Rounding::Nearest));
+        circuit.set_labels(labels, value);
         circuit
     }
 
     fn close(a: f64, b: f64) -> bool {
         (a - b).abs() < 1e-12
+    }
+
+    /// The count of the small circuit for the labels a and b, by its formula, in each semiring
+    fn small_count(a: &[f64], b: &[f64]) -> (f64, f64) {
+        let sum = (a[0] + a[1]) * b[0] + a[0] * (b[0] + b[1]);
+        let max = (a[0].max(a[1]) * b[0]).max(a[0] * b[0].max(b[1]));
+        (sum, max)
     }
 
     #[test]
@@ -655,7 +537,7 @@ mod tests {
         builder.add_distribution(2).unwrap();
         builder.add_clause(vec![-1, -3]).unwrap();
         let problem = builder.build();
-        let labels = labels(&[vec![0.3, 0.7]]);
+        let labels = labels::<LogProbability>(&[vec![0.3, 0.7]]);
         let state = SearchState::new(&problem, &labels);
         let problem = reduce(&problem, &state).problem;
         let l = Leaf::of(&problem, VariableIndex(1));
@@ -666,7 +548,7 @@ mod tests {
             },
             l
         );
-        let mut circuit = ArithmeticCircuit::new();
+        let mut circuit = ArithmeticCircuit::<LogProbability>::new();
         let node = circuit.leaf(&l);
         assert_eq!(node, circuit.leaf(&l.clone()));
         assert_ne!(node, circuit.leaf(&Leaf::of(&problem, VariableIndex(0))));
@@ -675,27 +557,41 @@ mod tests {
 
     #[test]
     fn a_sum_of_leaves_is_built_once_whatever_the_order_of_the_leaves() {
-        let mut circuit = ArithmeticCircuit::new();
+        let mut circuit = ArithmeticCircuit::<LogProbability>::new();
         let sum = circuit.leaf_sum(&[leaf(0, 0), leaf(0, 1)]);
         assert_eq!(sum, circuit.leaf_sum(&[leaf(0, 1), leaf(0, 0)]));
         assert_eq!(3, circuit.number_nodes());
     }
 
     #[test]
-    fn the_value_follows_the_weights() {
+    fn the_circuit_counts_in_the_semiring_of_the_labels() {
         let circuit = small_circuit();
         // (0.3 + 0.7) 0.4 + 0.3 (0.4 + 0.6) = 0.7
-        assert!(close(0.7, circuit.value()));
-        // (1 + 2) 3 + 1 (3 + 4) = 16
+        assert!(close(0.7, circuit.value().to_linear()));
         let w = vec![vec![1.0, 2.0], vec![3.0, 4.0]];
-        assert!(close(16.0, circuit.evaluate(&w).unwrap()));
+        let (sum, max) = small_count(&w[0], &w[1]);
+        // (1 + 2) 3 + 1 (3 + 4) = 16, and max(2 * 3, 1 * 4) = 6
+        assert_eq!((16.0, 6.0), (sum, max));
+        let probability = circuit.evaluate(&labels::<LogProbability>(&w)).unwrap();
+        assert!(close(sum, probability.to_linear()));
+        let best = circuit.evaluate(&labels::<MaxLogProbability>(&w)).unwrap();
+        assert!(close(max.ln(), best.ln()));
+        // A model exists unless a0 and either a1 or b0 are impossible
+        for (w, exists) in [
+            (vec![vec![1.0, 0.0], vec![0.0, 1.0]], true),
+            (vec![vec![0.0, 1.0], vec![0.0, 1.0]], false),
+        ] {
+            let found = circuit.evaluate(&labels::<Boolean>(&w)).unwrap();
+            assert_eq!(Boolean(exists), found);
+        }
     }
 
     #[test]
     fn an_empty_product_is_1_an_empty_sum_is_0_and_an_empty_circuit_is_0() {
-        let mut circuit = ArithmeticCircuit::new();
-        circuit.set_labels(labels(&[vec![0.25]]));
-        assert!(close(0.0, circuit.value()));
+        let mut circuit = ArithmeticCircuit::<LogProbability>::new();
+        let labels = labels::<LogProbability>(&[vec![0.25]]);
+        let leaves = leaves_of(&labels, Rounding::Nearest);
+        assert!(circuit.count_nearest(&leaves).is_zero());
         let a = circuit.leaf(&leaf(0, 0));
         let product = circuit.prod_node(0);
         let product = circuit.add_node(product);
@@ -706,9 +602,8 @@ mod tests {
         circuit.add_input(root.input_start() + 1, product);
         let root = circuit.add_node(root);
         circuit.set_root(root);
-        assert!(close(0.25, circuit.value()));
-        let leaves = map(&[vec![0.25]], LogProbability::from_linear);
-        let values = circuit.node_values(&leaves, false, Rounding::Nearest);
+        assert!(close(0.25, circuit.count_nearest(&leaves).to_linear()));
+        let values = circuit.node_values(&leaves, &Nearest);
         assert_eq!(
             (LogProbability::ONE, LogProbability::ZERO),
             (values[product.0], values[sum.0])
@@ -716,43 +611,70 @@ mod tests {
     }
 
     #[test]
-    fn the_gradient_is_the_derivative_of_the_value() {
-        // f = (a0 + a1) b0 + a0 (b0 + b1): df/da0 = 2 b0 + b1, df/da1 = b0, df/db0 = a0 + a1 + a0,
+    fn the_outside_values_are_the_derivatives_of_the_probability() {
+        // f = (a0 + a1) b0 + a0 (b0 + b1): df/da0 = 2 b0 + b1, df/da1 = b0, df/db0 = 2 a0 + a1,
         // df/db1 = a0. With a0 = 0 and b1 = 0, an input of a product is 0.
         let circuit = small_circuit();
         for (a0, a1, b0, b1) in [(0.3, 0.7, 0.4, 0.6), (0.0, 2.0, 3.0, 0.0)] {
-            let (value, g) = circuit.gradient(&[vec![a0, a1], vec![b0, b1]]).unwrap();
-            assert!(close((a0 + a1) * b0 + a0 * (b0 + b1), value));
-            assert!(close(2.0 * b0 + b1, g[0][0]) && close(b0, g[0][1]));
-            assert!(close(2.0 * a0 + a1, g[1][0]) && close(a0, g[1][1]));
+            let w = vec![vec![a0, a1], vec![b0, b1]];
+            let (value, o) = circuit.outside(&labels::<LogProbability>(&w)).unwrap();
+            let o = o
+                .iter()
+                .map(|d| d.iter().map(|x| x.to_linear()).collect())
+                .collect::<Vec<Vec<f64>>>();
+            assert!(close(small_count(&w[0], &w[1]).0, value.to_linear()));
+            assert!(close(2.0 * b0 + b1, o[0][0]) && close(b0, o[0][1]));
+            assert!(close(2.0 * a0 + a1, o[1][0]) && close(a0, o[1][1]));
         }
     }
 
     #[test]
-    fn the_marginals_are_the_share_of_each_value() {
-        // f = (a0 + a1) b0 + a0 (b0 + b1). With a = (0.3, 0.7) and b = (0.4, 0.6), f = 0.7, and
-        // the models with a0 weigh a0 b0 + a0 (b0 + b1) = 0.42: P(a0) = 0.6.
+    fn a_label_times_its_outside_value_is_the_best_model_that_chooses_it() {
+        // In the max semiring, lambda_v O_v is the largest term of f that holds v. The terms are
+        // a0 b0, a1 b0, a0 b0 and a0 b1.
         let circuit = small_circuit();
-        let m = circuit.marginals(&WEIGHTS.map(|w| w.to_vec())).unwrap();
-        assert!(close(0.42 / 0.7, m[0][0]) && close(0.28 / 0.7, m[0][1]));
-        assert!(close((0.4 + 0.12) / 0.7, m[1][0]) && close(0.18 / 0.7, m[1][1]));
-        assert!(matches!(
-            circuit.marginals(&[vec![0.0, 0.0], vec![1.0, 1.0]]),
-            Err(Error::InvalidArgument(_))
-        ));
+        let (a, b) = ([1.0, 2.0], [3.0, 4.0]);
+        let w = vec![a.to_vec(), b.to_vec()];
+        let (best, o) = circuit.outside(&labels::<MaxLogProbability>(&w)).unwrap();
+        assert!(close(small_count(&a, &b).1.ln(), best.ln()));
+        let expected = [
+            [(a[0] * b[0]).max(a[0] * b[1]), a[1] * b[0]],
+            [(a[0] * b[0]).max(a[1] * b[0]), a[0] * b[1]],
+        ];
+        for d in 0..2 {
+            for v in 0..2 {
+                let got = (w[d][v].ln() + o[d][v].ln()).exp();
+                assert!(close(expected[d][v], got), "{d} {v}: {got}");
+            }
+        }
+        // In the Boolean semiring, lambda_v O_v says whether a model holds the value. Without b1,
+        // every value but b1 is in one: a0 b0 and a1 b0.
+        let w = vec![vec![1.0, 1.0], vec![1.0, 0.0]];
+        let labels = labels::<Boolean>(&w);
+        let (exists, o) = circuit.outside(&labels).unwrap();
+        assert_eq!(Boolean(true), exists);
+        let in_a_model = |d: usize, v: usize| labels.get(d, v).mul(&o[d][v]);
+        assert_eq!(
+            [Boolean(true), Boolean(true), Boolean(true), Boolean(false)],
+            [
+                in_a_model(0, 0),
+                in_a_model(0, 1),
+                in_a_model(1, 0),
+                in_a_model(1, 1)
+            ]
+        );
     }
 
     #[test]
-    fn weights_of_another_shape_or_not_finite_are_refused() {
+    fn labels_of_another_shape_are_refused() {
         let circuit = small_circuit();
-        for weights in [
-            vec![vec![0.5, 0.5]],
-            vec![vec![0.5, 0.5], vec![1.0]],
-            vec![vec![0.5, -0.5], vec![0.5, 0.5]],
-            vec![vec![0.5, f64::NAN], vec![0.5, 0.5]],
-        ] {
+        for w in [vec![vec![0.5, 0.5]], vec![vec![0.5, 0.5], vec![1.0]]] {
             assert!(matches!(
-                circuit.evaluate(&weights),
+                circuit.evaluate(&labels::<LogProbability>(&w)),
+                Err(Error::InvalidArgument(_))
+            ));
+            assert!(matches!(
+                circuit.outside(&labels::<Boolean>(&w)),
                 Err(Error::InvalidArgument(_))
             ));
         }
@@ -768,74 +690,34 @@ mod tests {
     }
 
     #[test]
-    fn the_sums_of_all_the_values_of_a_distribution_are_known() {
-        let circuit = small_circuit();
-        let full = (0..circuit.number_nodes())
-            .filter(|id| circuit.is_full_sum(*id))
-            .count();
-        assert_eq!(2, full);
-    }
-
-    #[test]
-    fn normalised_weights_skip_the_full_sums_without_changing_the_softmax_gradient() {
-        // f = (a0 + a1) b0 + a0 (b0 + b1). With weights that sum to 1, the derivative of f in a
-        // softmax parameter of a distribution, sum_v df/dp_v p_v (delta_vk - p_k), is the same
-        // with or without the derivatives through the full sums.
-        let circuit = small_circuit();
-        let weights = [vec![0.25, 0.75], vec![0.5, 0.5]];
-        let leaves = map(&weights, LogProbability::from_linear);
-        let (value, all) = circuit.gradient_log(&leaves, false);
-        let (same, skipped) = circuit.gradient_log(&leaves, true);
-        assert!(close(value.to_linear(), same.to_linear()));
-        for d in 0..2 {
-            for k in 0..2 {
-                let through_softmax = |g: &[Vec<LogProbability>]| {
-                    (0..2).fold(0.0, |acc, v| {
-                        let delta = if v == k { 1.0 } else { 0.0 };
-                        acc + g[d][v].to_linear() * weights[d][v] * (delta - weights[d][k])
-                    })
-                };
-                assert!(close(through_softmax(&all), through_softmax(&skipped)));
-            }
-        }
-    }
-
-    #[test]
     fn a_circuit_rounded_down_or_up_brackets_the_value() {
-        // f = 0.7 for the compiled weights (see `the_value_follows_the_weights`)
+        // f = 0.7 for the compiled weights
         let mut circuit = small_circuit();
-        let nearest = circuit.log_value();
+        let labels = labels::<LogProbability>(&weights());
+        let nearest = circuit.evaluate_bound(&labels).unwrap().ln();
         circuit.set_rounding(Rounding::Down);
-        let (down, down_linear) = (circuit.log_value(), circuit.value());
+        let down = circuit.evaluate_bound(&labels).unwrap();
         circuit.set_rounding(Rounding::Up);
-        let (up, up_linear) = (circuit.log_value(), circuit.value());
-        assert!(down < nearest && nearest < up && up - down < 1e-14);
-        assert!(down_linear <= 0.7 && 0.7 <= up_linear);
+        let up = circuit.evaluate_bound(&labels).unwrap();
+        assert!(down.ln() < nearest && nearest < up.ln() && up.ln() - down.ln() < 1e-14);
+        assert!(down.to_linear_down() <= 0.7 && 0.7 <= up.to_linear_up());
     }
 
     #[test]
     fn values_below_the_smallest_f64_keep_their_logarithm() {
         // With every weight multiplied by 1e-200, f = (a0 + a1) b0 + a0 (b0 + b1) is multiplied by
-        // 1e-400: its value underflows to 0, not its logarithm, nor the marginals, which do not
-        // change (the models keep their shares)
+        // 1e-400: its value underflows to 0, not its logarithm, nor that of its derivatives
         let circuit = small_circuit();
-        let small = [vec![0.3e-200, 0.7e-200], vec![0.4e-200, 0.6e-200]];
-        assert_eq!(0.0, circuit.evaluate(&small).unwrap());
-        let log = circuit.log_evaluate(&small).unwrap();
+        let small = labels::<LogProbability>(&[vec![0.3e-200, 0.7e-200], vec![0.4e-200, 0.6e-200]]);
+        let value = circuit.evaluate(&small).unwrap();
+        assert_eq!(0.0, value.to_linear());
         assert!(
-            (log - (0.7f64.ln() - 400.0 * 10f64.ln())).abs() < 1e-9,
-            "{log}"
+            (value.ln() - (0.7f64.ln() - 400.0 * 10f64.ln())).abs() < 1e-9,
+            "{value:?}"
         );
-        let (log_value, log_gradient) = circuit.log_gradient(&small).unwrap();
-        assert!((log_value - log).abs() < 1e-12);
+        let (same, o) = circuit.outside(&small).unwrap();
+        assert!((same.ln() - value.ln()).abs() < 1e-12);
         // df/da1 = b0 = 0.4e-200
-        assert!((log_gradient[0][1] - 0.4e-200f64.ln()).abs() < 1e-12);
-        let tiny = circuit.marginals(&small).unwrap();
-        let normal = circuit.marginals(&WEIGHTS.map(|w| w.to_vec())).unwrap();
-        for d in 0..2 {
-            for v in 0..2 {
-                assert!(close(normal[d][v], tiny[d][v]), "{d} {v}");
-            }
-        }
+        assert!((o[0][1].ln() - 0.4e-200f64.ln()).abs() < 1e-12);
     }
 }

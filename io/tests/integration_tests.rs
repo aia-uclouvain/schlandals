@@ -19,7 +19,7 @@ fn solve(dir: &str, name: &str, compile: bool) -> f64 {
     let problem = Arc::new(problem);
     if compile {
         match compilation::compile(&problem, &labels, &CompilationConfig::default()).unwrap() {
-            Compilation::Exact(circuit) => circuit.value(),
+            Compilation::Exact(circuit) => circuit.value().to_linear(),
             _ => unreachable!("an exact compilation"),
         }
     } else {
