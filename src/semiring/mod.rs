@@ -198,6 +198,19 @@ pub enum Rounding {
     Up,
 }
 
+/// A semiring whose $\oplus$ selects one of its arguments: $a \oplus b \in \{a, b\}$, exactly, for all
+/// $a$, $b$ (a selective semiring, Gondran and Minoux, "Graphs, Dioids and Semirings", 2008; the
+/// "path property" of Mohri, "Semiring frameworks and algorithms for shortest-distance problems",
+/// Journal of Automata, Languages and Combinatorics, 2002).
+///
+/// A sum of a circuit then equals one of its inputs, and keeping that input at every sum, from the
+/// root down, gives a model whose weight is the count: a best model
+/// ([`ArithmeticCircuit::best_model`](crate::ac::ArithmeticCircuit::best_model); Goodman,
+/// "Semiring parsing", Computational Linguistics, 1999). [`MaxLogProbability`] gives the most
+/// probable model, and [`Boolean`] some model; the sum of [`LogProbability`] equals none of its
+/// inputs.
+pub trait SelectiveSemiring: Semiring {}
+
 /// A semiring whose labels can be made from numbers, as the input formats give them.
 ///
 /// Laws: `from_weight(0.0, r)` is $\bar 0$ for every rounding `r`; for an [`OrderedSemiring`],
@@ -242,6 +255,17 @@ pub(crate) mod laws {
             }
         }
         assert!(zero.is_zero() && (S::sum([]) == zero) && (S::product([]) == one));
+    }
+
+    /// Whether $a \oplus b$ is $a$ or $b$, exactly, for every pair of `elements`: the law of
+    /// [`SelectiveSemiring`]
+    pub(crate) fn selects<S: Semiring>(elements: &[S]) -> bool {
+        elements.iter().all(|a| {
+            elements.iter().all(|b| {
+                let sum = a.add(b);
+                sum == *a || sum == *b
+            })
+        })
     }
 
     /// Checks the laws of [`OrderedSemiring`] on every triple of `elements`

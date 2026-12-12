@@ -1,6 +1,6 @@
 //! The max-product semiring in log space (see [`MaxLogProbability`]).
 
-use super::{FromWeight, LogProbability, OrderedSemiring, Rounding, Semiring};
+use super::{FromWeight, LogProbability, OrderedSemiring, Rounding, SelectiveSemiring, Semiring};
 use crate::error::Result;
 
 /// The max-product semiring in log space: $\oplus = \max$ and $\otimes = \times$ on non-negative
@@ -78,6 +78,9 @@ impl OrderedSemiring for MaxLogProbability {
     }
 }
 
+/// $\max(a, b)$ is $a$ or $b$, computed exactly
+impl SelectiveSemiring for MaxLogProbability {}
+
 impl FromWeight for MaxLogProbability {
     /// The logarithm of `weight`, as for [`LogProbability`]
     fn from_weight(weight: f64, rounding: Rounding) -> Result<Self> {
@@ -88,7 +91,7 @@ impl FromWeight for MaxLogProbability {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::semiring::laws::{check_ordered, check_semiring};
+    use crate::semiring::laws::{check_ordered, check_semiring, selects};
 
     fn elements() -> Vec<MaxLogProbability> {
         [f64::NEG_INFINITY, -800.0, -3.5, -1.0, -0.25, 0.0, 0.5]
@@ -103,6 +106,7 @@ mod tests {
             (a.ln() - b.ln()).abs() < 1e-12 || a == b
         });
         check_ordered(&elements());
+        assert!(selects(&elements()));
     }
 
     #[test]

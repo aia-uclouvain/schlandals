@@ -56,6 +56,39 @@
 //! With $\max$, $\lambda_v \otimes O_v$ is the weight of the most probable model that chooses
 //! $v$; with $\vee$, whether a model chooses $v$.
 //!
+//! # Best models
+//!
+//! In a selective semiring ([`SelectiveSemiring`](crate::semiring::SelectiveSemiring)),
+//! $a \oplus b$ is $a$ or $b$, so the value of a sum is the value of one of its inputs.
+//! [`ArithmeticCircuit::best_model`] goes down from the root, keeps every input of a product and,
+//! of a sum, its first input of the same value, and reads the values of the leaves it reaches.
+//! Step by step:
+//!
+//! 1. Going up from the leaves, the $\otimes$ of the labels kept below a node is its value: a leaf
+//!    is its label, a product the $\otimes$ of all its inputs, which are kept, and a sum the
+//!    value of the input kept (selectivity).
+//! 2. What is kept is one term of the expansion of $f$ (first section): one model, with one value
+//!    of each distribution (smooth and decomposable).
+//! 3. So the model weighs the count, the $\oplus$ of all the models: with $\max$, the weight of
+//!    the most probable model; with $\vee$, the model exists.
+//!
+//! The first input of a sum is the first value the search explored, the one of the largest label:
+//! the tie between equally good models is broken so, deterministically. The circuit of a lower
+//! bound counts only models, so its best model is a model whose count is the lower bound: with an
+//! upper bound $u$ and a lower bound $\ell$, the best count is at most $u / \ell$ times its count.
+//! The circuit of an upper bound also counts non-models, and is not decoded. A semiring that is
+//! not selective has no best model:
+//!
+//! ```compile_fail
+//! # use schlandals::compilation::ArithmeticCircuit;
+//! # use schlandals::modelling::Labels;
+//! # use schlandals::semiring::LogProbability;
+//! # fn decode(circuit: &ArithmeticCircuit, labels: &Labels<LogProbability>) {
+//! // The sum of probabilities is none of its inputs
+//! let model = circuit.best_model(labels);
+//! # }
+//! ```
+//!
 //! # Rounding
 //!
 //! The circuit computes with the operations of the semiring of the labels: for

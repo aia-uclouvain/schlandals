@@ -3,15 +3,19 @@
 //! ```text
 //! cargo run --release -p schlandals-io --example solve -- -i tests/instances/bayesian_networks/asia_xray_true.cnf
 //! cargo run --release -p schlandals-io --example solve -- -i net.graph --query "58 61" -e 0.1 --data-log run.jsonl
+//! cargo run --release -p schlandals-io --example solve -- -i net.graph --query "58 61" --semiring max --compile
 //! ```
 //!
 //! Prints the bounds and the estimate on one line; the statistics of the run go to the data log.
+//! With `--semiring max`, the bounds are on the weight of the most probable model, and a
+//! compilation also prints the model decoded from its lower circuit (the value of each
+//! distribution, numbered from 0).
 
 use clap::{Parser, ValueEnum};
 use schlandals::compilation::{self, Compilation, CompilationConfig};
-use schlandals::modelling::Labels;
+use schlandals::modelling::{Labels, Problem};
 use schlandals::search::{self, Branching, Caching, SearchConfig};
-use schlandals::semiring::LogProbability;
+use schlandals::semiring::{LogProbability, MaxLogProbability, Semiring};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -35,6 +39,15 @@ impl From<BranchingArg> for Branching {
             BranchingArg::MinMaxOccurrences => Branching::MinMaxOccurrences,
         }
     }
+}
+
+/// The semiring the problem is counted in
+#[derive(Clone, Copy, ValueEnum)]
+enum SemiringArg {
+    /// The probability of the query
+    Probability,
+    /// The weight of the most probable model of the query
+    Max,
 }
 
 /// The caching strategies, named on the command line
@@ -61,6 +74,9 @@ struct Cli {
     /// The problem: a .cnf, .uai or .graph file
     #[arg(short, long)]
     input: PathBuf,
+    /// The semiring the problem is counted in
+    #[arg(long, value_enum, default_value_t = SemiringArg::Probability)]
+    semiring: SemiringArg,
     /// The query, for the formats that need one (a file, or the query itself)
     #[arg(long)]
     query: Option<String>,
@@ -104,69 +120,121 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         schlandals::diagnostics::enable(path)?;
     }
     let (problem, weights) = schlandals_io::read_problem(&cli.input, cli.query.as_deref())?;
-    let labels = Labels::<LogProbability>::from_weights(&problem, &weights)?;
     let problem = Arc::new(problem);
-    if cli.compile {
-        let mut config = CompilationConfig::default()
-            .with_branching(cli.branching.into())
-            .with_caching(cli.caching.into())
-            .with_epsilon(cli.epsilon)
-            .with_lds(cli.lds)
-            .with_approximate_subproblems(cli.approx_subproblems);
-        if let Some(seconds) = cli.timeout {
-            config = config.with_time_limit(seconds);
+    match cli.semiring {
+        SemiringArg::Probability => probability(&cli, &problem, &weights),
+        SemiringArg::Max => most_probable_model(&cli, &problem, &weights),
+    }
+}
+
+/// The settings of a compilation given on the command line
+fn compilation_config(cli: &Cli) -> CompilationConfig {
+    let mut config = CompilationConfig::default()
+        .with_branching(cli.branching.into())
+        .with_caching(cli.caching.into())
+        .with_epsilon(cli.epsilon)
+        .with_lds(cli.lds)
+        .with_approximate_subproblems(cli.approx_subproblems);
+    if let Some(seconds) = cli.timeout {
+        config = config.with_time_limit(seconds);
+    }
+    config
+}
+
+/// The settings of a search given on the command line
+fn search_config(cli: &Cli) -> SearchConfig {
+    let mut config = SearchConfig::default()
+        .with_branching(cli.branching.into())
+        .with_caching(cli.caching.into())
+        .with_epsilon(cli.epsilon)
+        .with_lds(cli.lds)
+        .with_approximate_subproblems(cli.approx_subproblems);
+    if let Some(seconds) = cli.timeout {
+        config = config.with_time_limit(seconds);
+    }
+    if let Some(megabytes) = cli.memory {
+        config = config.with_memory_limit(megabytes);
+    }
+    config
+}
+
+/// Writes the circuits of `compilation` to the DOT file of the command line, if any
+fn write_dot<S: Semiring>(cli: &Cli, compilation: &Compilation<S>) -> std::io::Result<()> {
+    if let Some(path) = &cli.dot {
+        std::fs::write(path, compilation.lower().to_dot())?;
+        if let Compilation::Bounds { upper, .. } = compilation {
+            std::fs::write(path.with_extension("upper.dot"), upper.to_dot())?;
         }
-        let compilation = compilation::compile(&problem, &labels, &config)?;
+    }
+    Ok(())
+}
+
+/// Bounds on the probability of the problem
+fn probability(
+    cli: &Cli,
+    problem: &Arc<Problem>,
+    weights: &[Vec<f64>],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let labels = Labels::<LogProbability>::from_weights(problem, weights)?;
+    if cli.compile {
+        let compilation = compilation::compile(problem, &labels, &compilation_config(cli))?;
         schlandals::diagnostics::disable();
+        write_dot(cli, &compilation)?;
         match &compilation {
-            Compilation::Exact(circuit) => {
-                if let Some(path) = &cli.dot {
-                    std::fs::write(path, circuit.to_dot())?;
-                }
-                println!(
-                    "value {} | nodes {}",
-                    circuit.value().to_linear(),
-                    circuit.number_nodes()
-                );
-            }
-            Compilation::Bounds { lower, upper } => {
-                if let Some(path) = &cli.dot {
-                    std::fs::write(path, lower.to_dot())?;
-                    std::fs::write(path.with_extension("upper.dot"), upper.to_dot())?;
-                }
-                println!(
-                    "lower bound {} | upper bound {} | nodes {} and {}",
-                    lower.value().to_linear_down(),
-                    upper.value().to_linear_up(),
-                    lower.number_nodes(),
-                    upper.number_nodes()
-                );
-            }
+            Compilation::Exact(circuit) => println!(
+                "value {} | nodes {}",
+                circuit.value().to_linear(),
+                circuit.number_nodes()
+            ),
+            Compilation::Bounds { lower, upper } => println!(
+                "lower bound {} | upper bound {} | nodes {} and {}",
+                lower.value().to_linear_down(),
+                upper.value().to_linear_up(),
+                lower.number_nodes(),
+                upper.number_nodes()
+            ),
             _ => unreachable!("a compilation is exact or bounded"),
         }
         return Ok(());
     }
-    let solution = {
-        let mut config = SearchConfig::default()
-            .with_branching(cli.branching.into())
-            .with_caching(cli.caching.into())
-            .with_epsilon(cli.epsilon)
-            .with_lds(cli.lds)
-            .with_approximate_subproblems(cli.approx_subproblems);
-        if let Some(seconds) = cli.timeout {
-            config = config.with_time_limit(seconds);
-        }
-        if let Some(megabytes) = cli.memory {
-            config = config.with_memory_limit(megabytes);
-        }
-        search::solve(&problem, &labels, &config)?
-    };
+    let solution = search::solve(problem, &labels, &search_config(cli))?;
     schlandals::diagnostics::disable();
     println!(
         "lower bound {} | upper bound {} | estimate {}",
         solution.lower_bound(),
         solution.upper_bound(),
         solution.estimate()
+    );
+    Ok(())
+}
+
+/// Bounds on the weight of the most probable model, and, when compiling, a model of the lower
+/// bound
+fn most_probable_model(
+    cli: &Cli,
+    problem: &Arc<Problem>,
+    weights: &[Vec<f64>],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let labels = Labels::<MaxLogProbability>::from_weights(problem, weights)?;
+    let weight = |x: &MaxLogProbability| x.ln().exp();
+    if cli.compile {
+        let compilation = compilation::compile(problem, &labels, &compilation_config(cli))?;
+        schlandals::diagnostics::disable();
+        write_dot(cli, &compilation)?;
+        println!(
+            "lower bound {} | upper bound {} | model {:?}",
+            weight(compilation.lower().value()),
+            weight(compilation.upper().value()),
+            compilation.best_model(&labels)?
+        );
+        return Ok(());
+    }
+    let solution = search::solve(problem, &labels, &search_config(cli))?;
+    schlandals::diagnostics::disable();
+    println!(
+        "lower bound {} | upper bound {}",
+        weight(solution.lower()),
+        weight(solution.upper())
     );
     Ok(())
 }

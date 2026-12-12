@@ -487,7 +487,7 @@ mod tests {
 
     #[test]
     fn the_laws_hold() {
-        use crate::semiring::laws::{check_ordered, check_semiring};
+        use crate::semiring::laws::{check_ordered, check_semiring, selects};
         let elements = [f64::NEG_INFINITY, -800.0, -3.5, -1.0, -0.25, 0.0, 0.5]
             .into_iter()
             .map(LogProbability)
@@ -497,6 +497,8 @@ mod tests {
             a == b || (a.0 - b.0).abs() <= 1e-12 * a.0.abs().max(1.0)
         });
         check_ordered(&elements);
+        // The sum of two non-zero values is neither of them: not a selective semiring
+        assert!(!selects(&elements));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! The Boolean semiring (see [`Boolean`]).
 
-use super::{FromWeight, OrderedSemiring, Rounding, Semiring};
+use super::{FromWeight, OrderedSemiring, Rounding, SelectiveSemiring, Semiring};
 use crate::error::{Error, Result};
 
 /// The Boolean semiring: $\oplus = \vee$, $\otimes = \wedge$, $\bar 0 = \bot$, $\bar 1 = \top$, ordered
@@ -64,6 +64,9 @@ impl OrderedSemiring for Boolean {
     }
 }
 
+/// $a \vee b$ is $a$ or $b$
+impl SelectiveSemiring for Boolean {}
+
 impl FromWeight for Boolean {
     /// $\top$ for a positive weight, $\bot$ for 0
     fn from_weight(weight: f64, _rounding: Rounding) -> Result<Self> {
@@ -79,13 +82,14 @@ impl FromWeight for Boolean {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::semiring::laws::{check_ordered, check_semiring};
+    use crate::semiring::laws::{check_ordered, check_semiring, selects};
 
     #[test]
     fn the_laws_hold() {
         let elements = [Boolean(false), Boolean(true)];
         check_semiring(&elements, |a, b| a == b);
         check_ordered(&elements);
+        assert!(selects(&elements));
     }
 
     #[test]

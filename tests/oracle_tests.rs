@@ -151,45 +151,54 @@ impl Instance {
         }
     }
 
-    /// Calls `f` with the choice (one value per distribution) and the weight of every model.
-    fn for_each_model(&self, mut f: impl FnMut(&[usize], f64)) {
+    /// The weight of a choice of one value per distribution
+    fn weight(&self, choice: &[usize]) -> f64 {
+        self.distributions
+            .iter()
+            .zip(choice)
+            .map(|(d, c)| d[*c])
+            .product()
+    }
+
+    /// Whether the formula is satisfiable for the choice of one value per distribution: the least
+    /// model of the definite clauses, by forward chaining, falsifies a literal of every negative
+    /// clause
+    fn is_model(&self, choice: &[usize]) -> bool {
         let n_prob = self.n_vars() - self.n_deterministic;
-        let mut choice = vec![0usize; self.distributions.len()];
+        let mut model = vec![false; self.n_vars() + 1];
+        let mut first = 1;
+        for (d, c) in self.distributions.iter().zip(choice.iter()) {
+            model[first + *c] = true;
+            first += d.len();
+        }
+        debug_assert_eq!(first, n_prob + 1);
         loop {
-            let mut weight = 1.0;
-            let mut model = vec![false; self.n_vars() + 1];
-            let mut first = 1;
-            for (d, c) in self.distributions.iter().zip(choice.iter()) {
-                weight *= d[*c];
-                model[first + *c] = true;
-                first += d.len();
-            }
-            debug_assert_eq!(first, n_prob + 1);
-            // Least model of the definite clauses, by forward chaining
-            loop {
-                let mut changed = false;
-                for c in self.clauses.iter() {
-                    if let Some(head) = c.iter().find(|l| **l > 0) {
-                        let head = *head as usize;
-                        if !model[head]
-                            && c.iter().filter(|l| **l < 0).all(|l| model[(-*l) as usize])
-                        {
-                            model[head] = true;
-                            changed = true;
-                        }
+            let mut changed = false;
+            for c in self.clauses.iter() {
+                if let Some(head) = c.iter().find(|l| **l > 0) {
+                    let head = *head as usize;
+                    if !model[head] && c.iter().filter(|l| **l < 0).all(|l| model[(-*l) as usize]) {
+                        model[head] = true;
+                        changed = true;
                     }
                 }
-                if !changed {
-                    break;
-                }
             }
-            let satisfiable = self
-                .clauses
-                .iter()
-                .filter(|c| c.iter().all(|l| *l < 0))
-                .all(|c| c.iter().any(|l| !model[(-*l) as usize]));
-            if satisfiable {
-                f(&choice, weight);
+            if !changed {
+                break;
+            }
+        }
+        self.clauses
+            .iter()
+            .filter(|c| c.iter().all(|l| *l < 0))
+            .all(|c| c.iter().any(|l| !model[(-*l) as usize]))
+    }
+
+    /// Calls `f` with the choice (one value per distribution) and the weight of every model.
+    fn for_each_model(&self, mut f: impl FnMut(&[usize], f64)) {
+        let mut choice = vec![0usize; self.distributions.len()];
+        loop {
+            if self.is_model(&choice) {
+                f(&choice, self.weight(&choice));
             }
             // Next choice
             let mut i = 0;
@@ -1493,4 +1502,111 @@ fn an_exact_compilation_refuses_what_could_stop_it_early() {
         compilation::compile_exact(&problem, &labels, &stopped),
         Err(schlandals::Error::Incomplete(_))
     ));
+}
+
+// Best models. In a selective semiring, the circuit gives a model whose weight is its count: the
+// most probable model with `MaxLogProbability`, some model with `Boolean`.
+
+/// The weight of the model `model` of `instance`, checking that it is one
+fn weight_of_model(instance: &Instance, model: &[usize], context: &str) -> f64 {
+    assert_eq!(instance.distributions.len(), model.len(), "{context}");
+    assert!(
+        instance.is_model(model),
+        "{context}: {model:?} is not a model\n{}",
+        instance.to_dimacs()
+    );
+    instance.weight(model)
+}
+
+#[test]
+fn the_most_probable_model_is_decoded_from_the_circuit() {
+    for (context, instance) in queries_and_variants() {
+        let (problem, _) = instance.problem();
+        let labels =
+            Labels::<MaxLogProbability>::from_weights(&problem, &instance.distributions).unwrap();
+        let compilation =
+            compilation::compile(&problem, &labels, &CompilationConfig::default()).unwrap();
+        let Compilation::Exact(circuit) = &compilation else {
+            unreachable!("an exact compilation")
+        };
+        let best = instance.brute_force_max();
+        match compilation.best_model(&labels).unwrap() {
+            None => assert_eq!(0.0, best, "{context}"),
+            Some(model) => {
+                let weight = weight_of_model(&instance, &model, &context);
+                assert!(
+                    (weight - best).abs() < TOLERANCE,
+                    "{context}: {weight} {best}"
+                );
+                let value = circuit.value().ln().exp();
+                assert!(
+                    (weight - value).abs() < TOLERANCE,
+                    "{context}: {weight} {value}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_bounded_compilation_decodes_a_model_of_the_lower_bound() {
+    let (mut decoded, mut bounded) = (0, 0);
+    for (context, instance) in queries_and_variants() {
+        let (problem, _) = instance.problem();
+        let labels =
+            Labels::<MaxLogProbability>::from_weights(&problem, &instance.distributions).unwrap();
+        let best = instance.brute_force_max();
+        for mode in MODES {
+            let config = CompilationConfig::default()
+                .with_epsilon(mode.epsilon)
+                .with_lds(mode.lds)
+                .with_approximate_subproblems(mode.approx_subproblems);
+            let compilation = compilation::compile(&problem, &labels, &config).unwrap();
+            if matches!(compilation, Compilation::Bounds { .. }) {
+                bounded += 1;
+            }
+            let (lower, upper) = (
+                compilation.lower().value().ln().exp(),
+                compilation.upper().value().ln().exp(),
+            );
+            let context = format!("{context}, {mode:?}");
+            match compilation.best_model(&labels).unwrap() {
+                None => assert_eq!(0.0, lower, "{context}"),
+                Some(model) => {
+                    decoded += 1;
+                    let weight = weight_of_model(&instance, &model, &context);
+                    assert!(
+                        (weight - lower).abs() < TOLERANCE,
+                        "{context}: {weight} {lower}"
+                    );
+                    // The best weight is at most the upper bound, so at most u / l times the
+                    // weight of the model, and (1 + epsilon)^2 times when the bounds met it
+                    assert!(best <= weight * upper / lower + TOLERANCE, "{context}");
+                    let factor = (1.0 + mode.epsilon).powi(2);
+                    if upper <= lower * factor {
+                        assert!(best <= weight * factor + TOLERANCE, "{context}");
+                    }
+                }
+            }
+        }
+    }
+    assert!(decoded > 1000, "{decoded} models decoded");
+    assert!(bounded > 100, "{bounded} bounded compilations");
+}
+
+#[test]
+fn a_boolean_compilation_decodes_a_model_when_one_exists() {
+    for (context, instance) in queries_and_variants() {
+        let (problem, _) = instance.problem();
+        let labels = Labels::<Boolean>::from_weights(&problem, &instance.distributions).unwrap();
+        let circuit =
+            compilation::compile_exact(&problem, &labels, &CompilationConfig::default()).unwrap();
+        match circuit.best_model(&labels).unwrap() {
+            None => assert!(!instance.brute_force_exists(), "{context}"),
+            Some(model) => {
+                let weight = weight_of_model(&instance, &model, &context);
+                assert!(weight > 0.0, "{context}: {model:?} has an impossible value");
+            }
+        }
+    }
 }

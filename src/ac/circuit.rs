@@ -6,7 +6,7 @@ use crate::error::{Error, Result};
 use crate::modelling::index::VariableIndex;
 use crate::modelling::labels::Labels;
 use crate::modelling::problem::Problem;
-use crate::semiring::{LogProbability, OrderedSemiring, Rounding, Semiring};
+use crate::semiring::{LogProbability, OrderedSemiring, Rounding, SelectiveSemiring, Semiring};
 use rustc_hash::FxHashMap;
 use std::fmt::Write;
 
@@ -278,6 +278,23 @@ impl<S: Semiring> ArithmeticCircuit<S> {
         Ok(self.outside_of(&leaves_of(labels, Rounding::Nearest)))
     }
 
+    /// A model of the circuit of the largest count for `labels`, of a selective semiring: the value
+    /// of each distribution, in the order of the input; `None` if the count is $\bar 0$. Of the
+    /// best models, the one that takes, at each sum, its first input of the largest count (see the
+    /// module documentation). For the circuit of a lower bound, a model whose count is the lower
+    /// bound.
+    ///
+    /// # Errors
+    ///
+    /// As [`evaluate`](Self::evaluate).
+    pub fn best_model<T: SelectiveSemiring>(
+        &self,
+        labels: &Labels<T>,
+    ) -> Result<Option<Vec<usize>>> {
+        self.check(labels)?;
+        Ok(self.best_model_of(&leaves_of(labels, Rounding::Nearest)))
+    }
+
     /// The circuit in the DOT language of Graphviz: leaves are labelled `d<distribution>
     /// v<value>`, sums `+` and products `x`, and every edge goes from an input to its node.
     pub fn to_dot(&self) -> String {
@@ -443,6 +460,51 @@ impl<S: Semiring> ArithmeticCircuit<S> {
             prefix = prefix.mul(&sums[i]);
         }
         (values[root.0].mul(&free_product), outside)
+    }
+}
+
+impl<S: Semiring> ArithmeticCircuit<S> {
+    /// The best model for the labels `leaves` (see `best_model`)
+    fn best_model_of<T: SelectiveSemiring>(&self, leaves: &[Vec<T>]) -> Option<Vec<usize>> {
+        let root = self.root?;
+        if self.count_nearest(leaves).is_zero() {
+            return None;
+        }
+        const LAW: &str = "the sum of a selective semiring is one of its inputs";
+        let values = self.node_values(leaves, &Nearest);
+        let mut choice: Vec<Option<usize>> = vec![None; leaves.len()];
+        let mut stack = vec![root.0];
+        while let Some(id) = stack.pop() {
+            let node = &self.nodes[id];
+            let mut inputs = node.inputs().map(|i| self.inputs[i].0);
+            match node.kind() {
+                NodeKind::Leaf {
+                    distribution,
+                    value,
+                } => choice[distribution] = Some(value),
+                NodeKind::Product => stack.extend(inputs),
+                NodeKind::Sum => {
+                    let input = inputs.find(|i| values[*i] == values[id]).expect(LAW);
+                    stack.push(input);
+                }
+            }
+        }
+        // A distribution left in no clause by preprocessing multiplies the count by the sum of
+        // its labels: the value whose label is that sum
+        for (d, free_values) in self.free.iter() {
+            let sum = T::sum(free_values.iter().map(|v| leaves[*d][*v].clone()));
+            let value = free_values
+                .iter()
+                .find(|v| leaves[*d][**v] == sum)
+                .expect(LAW);
+            choice[*d] = Some(*value);
+        }
+        Some(
+            choice
+                .into_iter()
+                .map(|c| c.expect("a model of the circuit has a value of every distribution"))
+                .collect(),
+        )
     }
 }
 
@@ -719,5 +781,49 @@ mod tests {
         assert!((same.ln() - value.ln()).abs() < 1e-12);
         // df/da1 = b0 = 0.4e-200
         assert!((o[0][1].ln() - 0.4e-200f64.ln()).abs() < 1e-12);
+    }
+
+    #[test]
+    fn the_best_model_is_the_largest_term_and_ties_go_to_the_first_input() {
+        // The terms of f are a0 b0, a1 b0, a0 b0 and a0 b1
+        let circuit = small_circuit();
+        let best = |w: Vec<Vec<f64>>| {
+            circuit
+                .best_model(&labels::<MaxLogProbability>(&w))
+                .unwrap()
+        };
+        // 1 * 3, 2 * 3, 1 * 3, 1 * 4: a1 b0
+        assert_eq!(Some(vec![1, 0]), best(vec![vec![1.0, 2.0], vec![3.0, 4.0]]));
+        // All the terms weigh 1: the first input of the root, then of the sum of a, is a0 b0
+        assert_eq!(Some(vec![0, 0]), best(vec![vec![1.0, 1.0], vec![1.0, 1.0]]));
+        // Without b0, only a0 b1 is left
+        assert_eq!(Some(vec![0, 1]), best(vec![vec![1.0, 2.0], vec![0.0, 4.0]]));
+    }
+
+    #[test]
+    fn a_boolean_best_model_is_a_model_when_one_exists() {
+        let circuit = small_circuit();
+        let model = |w: Vec<Vec<f64>>| circuit.best_model(&labels::<Boolean>(&w)).unwrap();
+        // Only a0 b1 has every value possible
+        assert_eq!(
+            Some(vec![0, 1]),
+            model(vec![vec![1.0, 0.0], vec![0.0, 1.0]])
+        );
+        assert_eq!(None, model(vec![vec![0.0, 1.0], vec![0.0, 1.0]]));
+        // The empty circuit has no model
+        let empty = ArithmeticCircuit::<Boolean>::new();
+        assert_eq!(None, empty.best_model_of(&[vec![Boolean(true)]]));
+    }
+
+    #[test]
+    fn a_distribution_left_in_no_clause_takes_its_best_value() {
+        // The small circuit times the sum of the two values of a third distribution c
+        let mut circuit = small_circuit();
+        circuit.add_free_distribution(&[leaf(2, 0), leaf(2, 1)]);
+        let w = vec![vec![1.0, 2.0], vec![3.0, 4.0], vec![0.2, 0.5]];
+        let leaves = leaves_of(&labels::<MaxLogProbability>(&w), Rounding::Nearest);
+        assert_eq!(Some(vec![1, 0, 1]), circuit.best_model_of(&leaves));
+        // Its count is the best one: 2 * 3 * 0.5
+        assert!(close(3f64.ln(), circuit.count_nearest(&leaves).ln()));
     }
 }

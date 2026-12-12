@@ -131,9 +131,11 @@
 //! // With the first distribution at 0.5 / 0.5: 0.5 * 0.7 + 0.5 * 0.3
 //! let other = Labels::<LogProbability>::from_weights(&problem, &[vec![0.5, 0.5], vec![0.3, 0.7]])?;
 //! assert!((circuit.evaluate(&other)?.to_linear() - 0.5).abs() < 1e-9);
-//! // In the max semiring, the most probable model: 0.8 * 0.3, against 0.2 * 0.7
+//! // In the max semiring, the weight of the most probable model, 0.8 * 0.3 against 0.2 * 0.7,
+//! // and the model: the value 2 of the first distribution (index 1) and 3 (index 0)
 //! let max = Labels::<MaxLogProbability>::from_weights(&problem, &[vec![0.2, 0.8], vec![0.3, 0.7]])?;
 //! assert!((circuit.evaluate(&max)?.ln() - 0.24f64.ln()).abs() < 1e-9);
+//! assert_eq!(Some(vec![1, 0]), circuit.best_model(&max)?);
 //!
 //! // With limited discrepancy search, stopped at the first iteration (an epsilon of 2 accepts
 //! // bounds within a factor 9): it explores only the first value of the first distribution,
@@ -153,7 +155,9 @@ use crate::error::Result;
 use crate::modelling::labels::Labels;
 use crate::modelling::problem::Problem;
 use crate::search::check_epsilon;
-use crate::semiring::{Boolean, LogProbability, OrderedSemiring, Rounding, Semiring};
+use crate::semiring::{
+    Boolean, LogProbability, OrderedSemiring, Rounding, SelectiveSemiring, Semiring,
+};
 use crate::solver::{GenericSolver, SolverParameters, generic_solver};
 use std::sync::Arc;
 
@@ -260,6 +264,23 @@ impl<S> Compilation<S> {
             Compilation::Exact(circuit) => circuit,
             Compilation::Bounds { lower, .. } => lower,
         }
+    }
+
+    /// A model of the largest count for `labels`, of a selective semiring, decoded from the lower
+    /// circuit (the exact one for [`Compilation::Exact`]): the value of each distribution, in the
+    /// order of the input, `None` if no model has a count above $\bar 0$. For
+    /// [`Compilation::Bounds`], its count is the lower bound, so the best count is at most
+    /// `upper / lower` times its count (see [`ArithmeticCircuit::best_model`]). The upper circuit
+    /// is not decoded: it counts non-models too.
+    ///
+    /// # Errors
+    ///
+    /// As [`ArithmeticCircuit::best_model`].
+    pub fn best_model<T: SelectiveSemiring>(&self, labels: &Labels<T>) -> Result<Option<Vec<usize>>>
+    where
+        S: Semiring,
+    {
+        self.lower().best_model(labels)
     }
 
     /// The circuit of the upper bound: the exact one for [`Compilation::Exact`].
