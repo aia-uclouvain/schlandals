@@ -96,7 +96,9 @@ impl<S> Component<S> {
 }
 
 impl<S: OrderedSemiring> ComponentExtractor<S> {
-    /// Creates a new component extractor for the implication problem `g`
+    /// Creates a new component extractor for the problem `g`: a single root component, holding
+    /// every clause and distribution, of mass the $\otimes$ of the remaining masses of the
+    /// distributions, rounded up
     pub(crate) fn new(
         g: &Problem,
         caching_scheme: CachingScheme<S>,
@@ -117,22 +119,15 @@ impl<S: OrderedSemiring> ComponentExtractor<S> {
             variables_cache: vec![],
             removed_cache: vec![],
         };
-        extractor.reset_layout(g, S::one());
+        let mass = S::product_up(
+            g.distributions_iter()
+                .map(|d| state.remaining_up(d).clone()),
+        );
+        extractor.reset_layout(g, mass);
         extractor
-    }
-
-    /// Starts again on a new problem and search state (after preprocessing reduced the problem),
-    /// with the given mass for the root component.
-    pub(crate) fn reset(&mut self, g: &Problem, state: &mut SearchState<S>, mass: S) {
-        self.base = state.trail_mut().manage_usize(0);
-        self.limit = state.trail_mut().manage_usize(1);
-        self.exploration_stack.clear();
-        self.clauses_cache.clear();
-        self.variables_cache.clear();
-        self.removed_cache.clear();
-        self.reset_layout(g, mass);
-        self.caching_scheme
+            .caching_scheme
             .init(g.number_clauses(), g.number_variables());
+        extractor
     }
 
     /// A single root component holding every clause and distribution of `g`

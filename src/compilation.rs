@@ -154,11 +154,12 @@ use crate::diagnostics::{self, data_log};
 use crate::error::Result;
 use crate::modelling::labels::Labels;
 use crate::modelling::problem::Problem;
+use crate::preprocess::Preprocessing;
 use crate::search::check_epsilon;
 use crate::semiring::{
     Boolean, LogProbability, OrderedSemiring, Rounding, SelectiveSemiring, Semiring,
 };
-use crate::solver::{GenericSolver, SolverParameters, generic_solver};
+use crate::solver::{GenericSolver, SolverParameters, generic_solver, preprocessed};
 use std::sync::Arc;
 
 pub use crate::ac::ArithmeticCircuit;
@@ -373,14 +374,6 @@ fn circuits<R: OrderedSemiring, T: Semiring>(
     labels: &Labels<R>,
     config: &CompilationConfig,
 ) -> (ArithmeticCircuit<T>, Option<ArithmeticCircuit<T>>) {
-    let compiler = generic_solver(
-        problem.clone(),
-        labels,
-        config.caching,
-        config.branching,
-        true,
-        diagnostics::is_enabled(),
-    );
     // The memory limit is not applied when compiling
     let parameters = SolverParameters::new(
         u64::MAX,
@@ -389,11 +382,25 @@ fn circuits<R: OrderedSemiring, T: Semiring>(
         config.lds,
         config.approximate_subproblems,
     );
-    let (lower, upper) = match compiler {
-        GenericSolver::Compiler(mut solver) => solver.compile(&parameters),
-        GenericSolver::LogCompiler(mut solver) => solver.compile(&parameters),
-        GenericSolver::Search(_) | GenericSolver::LogSearch(_) => {
-            unreachable!("a search was built for a compilation")
+    let (lower, upper) = match preprocessed(problem, labels, &parameters) {
+        // No model: the empty circuit, of value 0 whatever the labels
+        Preprocessing::Unsatisfiable => (ArithmeticCircuit::default(), None),
+        Preprocessing::Reduced(reduced) => {
+            let compiler = generic_solver(
+                reduced,
+                labels,
+                config.caching,
+                config.branching,
+                true,
+                diagnostics::is_enabled(),
+            );
+            match compiler {
+                GenericSolver::Compiler(mut solver) => solver.compile(&parameters),
+                GenericSolver::LogCompiler(mut solver) => solver.compile(&parameters),
+                GenericSolver::Search(_) | GenericSolver::LogSearch(_) => {
+                    unreachable!("a search was built for a compilation")
+                }
+            }
         }
     };
     data_log!(

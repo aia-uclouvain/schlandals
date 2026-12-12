@@ -11,13 +11,13 @@ use crate::branching::{
 use crate::caching::{CacheKey, CachingScheme};
 use crate::common::*;
 use crate::components::{ComponentExtractor, ComponentIndex};
-use crate::diagnostics::data_log;
+use crate::diagnostics::{self, data_log};
 use crate::logger::Logger;
 use crate::logger::PEAK_ALLOC;
 use crate::modelling::index::{DistributionIndex, VariableIndex};
 use crate::modelling::labels::Labels;
 use crate::modelling::problem::Problem;
-use crate::preprocess::{Preprocessor, reduce};
+use crate::preprocess::{Preprocessing, Reduced, preprocess};
 use crate::propagator::Propagator;
 use crate::semiring::{OrderedSemiring, Semiring};
 use std::time::Instant;
@@ -34,9 +34,6 @@ type UnconstrainedDistribution = Vec<Leaf>;
 pub(crate) struct Solver<S, const STATS: bool, const COMPILE: bool> {
     /// Implication problem of the (Horn) clauses in the input
     problem: Arc<Problem>,
-    /// The labels of the values, in the order of the input: the search state of the reduced
-    /// problem takes them again
-    labels: Labels<S>,
     /// Manages (save/restore) the states (e.g., reversible primitive types)
     state: SearchState<S>,
     /// Extracts the connected components in the problem
@@ -48,9 +45,12 @@ pub(crate) struct Solver<S, const STATS: bool, const COMPILE: bool> {
     cache: FxHashMap<CacheKey, CacheEntry<S>>,
     /// Statistics gathered during the solving
     statistics: Logger<STATS>,
-    /// Product of the labels of the values that preprocessing set to true, and of the remaining
-    /// mass of the distributions that it left in no clause, rounded down and up
-    preproc_in: Option<(S, S)>,
+    /// The factor of preprocessing, by which the bounds of the problem it left are multiplied
+    /// (see `crate::preprocess`), rounded down and up
+    factor: (S, S),
+    /// The leaves of the values that preprocessing set to true, and of the remaining values of
+    /// each distribution it left in no clause, for the root of the circuits
+    root_leaves: (Vec<Leaf>, Vec<Vec<Leaf>>),
     /// Whether the last discrepancy iteration explored the whole problem
     last_complete: bool,
     /// The sub-problems being explored, from the root, when the search stops on the global
@@ -70,24 +70,31 @@ pub(crate) struct Solver<S, const STATS: bool, const COMPILE: bool> {
 }
 
 impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS, COMPILE> {
+    /// The solver of the problem that preprocessing left, `reduced`, whose values are labelled by
+    /// `labels` (given in the order of the input), with the given caching and heuristic
     pub(crate) fn new(
-        problem: Arc<Problem>,
-        labels: Labels<S>,
-        state: SearchState<S>,
-        component_extractor: ComponentExtractor<S>,
-        branching_heuristic: Box<dyn BranchingDecision<S>>,
-        propagator: Propagator<S>,
+        reduced: Reduced<S>,
+        labels: &Labels<S>,
+        caching: Caching,
+        mut branching_heuristic: Box<dyn BranchingDecision<S>>,
     ) -> Self {
+        let problem = reduced.problem;
+        let mut state = SearchState::new(&problem, labels);
+        let mut propagator = Propagator::new(&mut state);
+        propagator.init(problem.number_clauses());
+        let component_extractor =
+            ComponentExtractor::new(&problem, CachingScheme::new(caching), &mut state);
+        branching_heuristic.init(&problem, &state);
         Self {
             problem,
-            labels,
             state,
             component_extractor,
             branching_heuristic,
             propagator,
             cache: FxHashMap::default(),
             statistics: Logger::default(),
-            preproc_in: None,
+            factor: reduced.factor,
+            root_leaves: (reduced.forced, reduced.free),
             last_complete: true,
             frames: vec![],
             stopped: false,
@@ -106,15 +113,9 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
     /// Solves the problem represented by this solver using a DPLL-search based method.
     pub(crate) fn search(&mut self, parameters: &SolverParameters) -> Solution<S> {
         self.state.save_state();
-        if let Some(sol) = self.preprocess() {
-            self.statistics.log_search(parameters.start.elapsed());
-            return sol;
-        }
-        let all_mass = self.all_mass();
-        self.restructure_after_preprocess(parameters);
-
+        // Without clause, the count is the factor of preprocessing
         if self.problem.number_clauses() == 0 {
-            return Solution::new(all_mass.0, all_mass.1);
+            return Solution::new(self.factor.0.clone(), self.factor.1.clone());
         }
         if !parameters.lds {
             let sol = self.do_discrepancy_iteration(usize::MAX, parameters.epsilon, parameters);
@@ -166,89 +167,17 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
         }
     }
 
-    /// Preprocesses the problem. Returns the solution if preprocessing found the problem
-    /// unsatisfiable, and `None` otherwise, with the mass of the propagation in `preproc_in`.
-    fn preprocess(&mut self) -> Option<Solution<S>> {
-        self.propagator.init(self.problem.number_clauses());
-        let mut preprocessor = Preprocessor::new(
-            &self.problem,
-            &mut self.state,
-            &mut self.propagator,
-            &mut self.component_extractor,
-        );
-        match preprocessor.preprocess() {
-            None => Some(Solution::new(S::zero(), S::zero())),
-            Some(mass) => {
-                self.preproc_in = Some(mass);
-                None
-            }
-        }
-    }
-
-    /// The product of the remaining masses of all the distributions, rounded down and up: the
-    /// count of the problem once preprocessing left no clause
-    fn all_mass(&self) -> (S, S) {
-        let distributions = || self.problem.distributions_iter();
-        (
-            S::product_down(distributions().map(|d| self.state.remaining_down(d).clone())),
-            S::product_up(distributions().map(|d| self.state.remaining_up(d).clone())),
-        )
-    }
-
-    /// Replaces the problem by what preprocessing left of it, and starts a new search state on
-    /// it. The distributions keep the values that preprocessing left them, and so their mass.
-    fn restructure_after_preprocess(&mut self, parameters: &SolverParameters) {
-        let before = (
-            self.problem.number_variables(),
-            self.problem.number_clauses(),
-            self.problem.number_distributions(),
-        );
-        let reduction = reduce(&self.problem, &self.state);
-        self.problem = Arc::new(reduction.problem);
-        self.state = SearchState::new(&self.problem, &self.labels);
-        let mass = S::product_up(
-            self.problem
-                .distributions_iter()
-                .map(|d| self.state.remaining_up(d).clone()),
-        );
-        self.component_extractor
-            .reset(&self.problem, &mut self.state, mass);
-        self.propagator
-            .reset(&mut self.state, self.problem.number_clauses());
-
-        // Init the various structures
-        self.branching_heuristic.init(&self.problem, &self.state);
-
-        data_log!(
-            "preprocessing",
-            probability_in = self
-                .preproc_in
-                .as_ref()
-                .and_then(|(down, _)| down.diagnostic_value()),
-            variables_before = before.0,
-            clauses_before = before.1,
-            distributions_before = before.2,
-            variables_after = self.problem.number_variables(),
-            clauses_after = self.problem.number_clauses(),
-            distributions_after = self.problem.number_distributions(),
-            elapsed_s = parameters.start.elapsed().as_secs_f64(),
-        );
-    }
-
     pub(crate) fn do_discrepancy_iteration(
         &mut self,
         discrepancy: usize,
         eps: f64,
         parameters: &SolverParameters,
     ) -> Solution<S> {
-        // An assignment of the original problem that preprocessing did not falsify is the values
-        // it forced, a value of each distribution it left in no clause, and an assignment of the
-        // reduced problem; so its mass is `preproc_in` times that of the reduced assignment, and
-        // the bounds of the problem are `preproc_in` times those of the reduced one (see the
-        // documentation of `compilation`).
+        // The bounds of the input are the factor of preprocessing times those of the problem it
+        // left (see `crate::preprocess`)
         let result = self.pwmc(ComponentIndex(0), discrepancy, eps, parameters);
         self.last_complete = result.complete;
-        let (in_down, in_up) = self.preproc_in.as_ref().unwrap();
+        let (in_down, in_up) = &self.factor;
         let (lower, upper) = result.bounds;
         // The search returns the global bounds it stopped on, or tighter ones, in the problem
         // left by preprocessing (up to the rounding of the two computations: `is_within` with a
@@ -366,7 +295,7 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
                         let mut branch_upper = p_up;
                         // The leaves of the branch, only needed to build a circuit
                         let (forced_distribution_var, unconstrained_distribution_var) = if COMPILE {
-                            self.forced_from_propagation()
+                            self.propagator.leaves(&self.problem, &self.state)
                         } else {
                             (vec![], vec![])
                         };
@@ -556,17 +485,9 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
         parameters: &SolverParameters,
     ) -> (ArithmeticCircuit<T>, Option<ArithmeticCircuit<T>>) {
         self.state.save_state();
-        // Preprocessing that finds the formula unsatisfiable leaves nothing to reduce: the
-        // circuit is empty, of value 0 whatever the weights
-        if self.preprocess().is_some() {
-            return (ArithmeticCircuit::default(), None);
-        }
-        // Create the DAC and add elements from the preprocessing
-        let forced_by_propagation = self.forced_from_propagation();
-        self.restructure_after_preprocess(parameters);
-        // Perform the actual search that will fill the cache
+        // Without clause, the circuit is the root alone: the leaves of preprocessing
         if self.problem.number_clauses() == 0 {
-            return (self.build_ac(&forced_by_propagation, false), None);
+            return (self.build_ac(false), None);
         }
         if !parameters.lds {
             let sol = self.do_discrepancy_iteration(usize::MAX, parameters.epsilon, parameters);
@@ -574,7 +495,7 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
             self.statistics.lower_bound(sol.diagnostic_bounds().0);
             self.statistics.upper_bound(sol.diagnostic_bounds().1);
             self.statistics.log_search(parameters.start.elapsed());
-            self.circuits(&forced_by_propagation)
+            self.circuits()
         } else {
             // As the search, keeps the circuits of the last iteration that ended within the time
             // limit (or of the first one)
@@ -583,7 +504,7 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
             loop {
                 let solution = self.do_discrepancy_iteration(discrepancy, 0.0, parameters);
                 if parameters.start.elapsed().as_secs() < parameters.timeout || last.is_none() {
-                    last = Some((solution, self.circuits(&forced_by_propagation)));
+                    last = Some((solution, self.circuits()));
                 }
                 let (sol, _) = last.as_ref().unwrap();
                 if parameters.start.elapsed().as_secs() >= parameters.timeout
@@ -604,23 +525,17 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
 
     /// The circuits of the last iteration of the search: the lower-bound one, and the upper-bound
     /// one if the iteration did not explore the whole problem
-    fn circuits<T: Semiring>(
-        &self,
-        forced_by_propagation: &(Vec<DistributionChoice>, Vec<UnconstrainedDistribution>),
-    ) -> (ArithmeticCircuit<T>, Option<ArithmeticCircuit<T>>) {
-        let lower = self.build_ac(forced_by_propagation, false);
-        let upper = (!self.last_complete).then(|| self.build_ac(forced_by_propagation, true));
+    fn circuits<T: Semiring>(&self) -> (ArithmeticCircuit<T>, Option<ArithmeticCircuit<T>>) {
+        let lower = self.build_ac(false);
+        let upper = (!self.last_complete).then(|| self.build_ac(true));
         (lower, upper)
     }
 
     /// The lower-bound circuit of the cache, or its upper-bound one if `upper`. At the root, the
     /// values that preprocessing forced and the distributions it left in no clause multiply the
     /// circuit of the search.
-    fn build_ac<T: Semiring>(
-        &self,
-        forced_by_propagation: &(Vec<DistributionChoice>, Vec<UnconstrainedDistribution>),
-        upper: bool,
-    ) -> ArithmeticCircuit<T> {
+    fn build_ac<T: Semiring>(&self, upper: bool) -> ArithmeticCircuit<T> {
+        let forced_by_propagation = &self.root_leaves;
         let mut dac = ArithmeticCircuit::new();
 
         let has_node_search = self
@@ -726,52 +641,6 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
         let sum_index = dac.add_node(sum_node);
         c.insert(cache_key_index, sum_index);
         sum_index
-    }
-
-    /// Returns the choices (i.e., assignments to the distributions) made during the propagation as
-    /// well as the distributions that are not constrained anymore.
-    /// A choice for a distribution is a pair (d, i) = (DistributionIndex, usize) that indicates that
-    /// the i-th value of disitribution d is true.
-    /// An unconstrained distribution is a pair (d, v) = (DistributionIndex, Vec<usize>) that
-    /// indicates that distribution d does not appear in any clauses and its values in v are not
-    /// set yet.
-    fn forced_from_propagation(
-        &mut self,
-    ) -> (Vec<DistributionChoice>, Vec<UnconstrainedDistribution>) {
-        let mut forced_distribution_variables: Vec<DistributionChoice> = vec![];
-        let mut unconstrained_distribution_variables: Vec<UnconstrainedDistribution> = vec![];
-
-        if self.propagator.has_assignments(&self.state)
-            || self.propagator.has_unconstrained_distribution()
-        {
-            // First, we look at the assignments
-            for literal in self.propagator.assignments_iter(&self.state) {
-                let variable = literal.to_variable();
-                // Only take probabilistic variables set to true. A value of weight 1 is kept too:
-                // the circuit may be evaluated for other weights (learning).
-                if self.problem[variable].is_probabilitic() && literal.is_positive() {
-                    forced_distribution_variables.push(Leaf::of(&self.problem, variable));
-                }
-            }
-
-            // Then, for each distribution that the propagation left in no clause, the sum of its
-            // remaining values. It is added even when its value is 1 (no value removed and weights
-            // that sum to 1), so that the circuit has a leaf of every distribution in every model
-            // and is right for any weights (see the documentation of `ac`): the sum is built once
-            // per set of values.
-            for distribution in self.propagator.unconstrained_distributions_iter() {
-                let values = self.problem[distribution]
-                    .iter_variables()
-                    .filter(|v| !self.state.is_fixed(*v))
-                    .map(|v| Leaf::of(&self.problem, v))
-                    .collect::<Vec<Leaf>>();
-                unconstrained_distribution_variables.push(values);
-            }
-        }
-        (
-            forced_distribution_variables,
-            unconstrained_distribution_variables,
-        )
     }
 }
 
@@ -991,67 +860,59 @@ pub(crate) enum GenericSolver<S> {
     LogCompiler(Solver<S, true, true>),
 }
 
-/// The solver of `problem`, its values labelled by `labels`, for the given caching, heuristic and
-/// mode, with a new search state. Statistics are collected only if `statistics`.
+/// Preprocesses `problem`, its values labelled by `labels` (see `crate::preprocess`), and records
+/// in the data log what preprocessing left of it. An unsatisfiable problem records an empty search,
+/// with the statistics of a search that explored nothing.
+pub(crate) fn preprocessed<S: OrderedSemiring>(
+    problem: &Problem,
+    labels: &Labels<S>,
+    parameters: &SolverParameters,
+) -> Preprocessing<S> {
+    let preprocessing = preprocess(problem, labels);
+    match &preprocessing {
+        Preprocessing::Unsatisfiable => {
+            if diagnostics::is_enabled() {
+                Logger::<true>::default().log_search(parameters.elapsed());
+            }
+        }
+        Preprocessing::Reduced(reduced) => data_log!(
+            "preprocessing",
+            probability_in = reduced.factor.0.diagnostic_value(),
+            variables_before = problem.number_variables(),
+            clauses_before = problem.number_clauses(),
+            distributions_before = problem.number_distributions(),
+            variables_after = reduced.problem.number_variables(),
+            clauses_after = reduced.problem.number_clauses(),
+            distributions_after = reduced.problem.number_distributions(),
+            elapsed_s = parameters.elapsed().as_secs_f64(),
+        ),
+    }
+    preprocessing
+}
+
+/// The solver of the problem that preprocessing left, `reduced`, its values labelled by `labels`,
+/// for the given caching, heuristic and mode. Statistics are collected only if `statistics`.
 pub(crate) fn generic_solver<S: OrderedSemiring>(
-    problem: Arc<Problem>,
+    reduced: Reduced<S>,
     labels: &Labels<S>,
     caching: Caching,
     branching: Branching,
     compile: bool,
     statistics: bool,
 ) -> GenericSolver<S> {
-    let mut state = SearchState::new(&problem, labels);
-    let propagator = Propagator::new(&mut state);
-    let component_extractor =
-        ComponentExtractor::new(&problem, CachingScheme::new(caching), &mut state);
-    let labels = labels.clone();
     let branching: Box<dyn BranchingDecision<S>> = match branching {
         Branching::MinInDegree => Box::<MinInDegree>::default(),
         Branching::MinOutDegree => Box::<MinOutDegree>::default(),
         Branching::MinDomain => Box::<MinDomain>::default(),
         Branching::MinMaxOccurrences => Box::<MinMaxOccurrences>::default(),
     };
-    if !compile && !statistics {
-        let solver = Solver::<S, false, false>::new(
-            problem,
-            labels,
-            state,
-            component_extractor,
-            branching,
-            propagator,
-        );
-        GenericSolver::Search(solver)
-    } else if !compile && statistics {
-        let solver = Solver::<S, true, false>::new(
-            problem,
-            labels,
-            state,
-            component_extractor,
-            branching,
-            propagator,
-        );
-        GenericSolver::LogSearch(solver)
-    } else if compile && !statistics {
-        let solver = Solver::<S, false, true>::new(
-            problem,
-            labels,
-            state,
-            component_extractor,
-            branching,
-            propagator,
-        );
-        GenericSolver::Compiler(solver)
-    } else {
-        let solver = Solver::<S, true, true>::new(
-            problem,
-            labels,
-            state,
-            component_extractor,
-            branching,
-            propagator,
-        );
-        GenericSolver::LogCompiler(solver)
+    match (compile, statistics) {
+        (false, false) => GenericSolver::Search(Solver::new(reduced, labels, caching, branching)),
+        (false, true) => GenericSolver::LogSearch(Solver::new(reduced, labels, caching, branching)),
+        (true, false) => GenericSolver::Compiler(Solver::new(reduced, labels, caching, branching)),
+        (true, true) => {
+            GenericSolver::LogCompiler(Solver::new(reduced, labels, caching, branching))
+        }
     }
 }
 

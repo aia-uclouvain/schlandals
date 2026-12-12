@@ -1,78 +1,98 @@
+//! Preprocessing: the propagation of what the input decides alone, before the search, and the
+//! problem it leaves.
+//!
+//! [`preprocess`] sets to false the values labelled $\bar 0$, propagates them and the unit
+//! clauses, and reduces the problem to what is left ([`reduce`]). An assignment of the input that
+//! the propagation does not falsify is the values it set to true, a value of each distribution it
+//! left in no clause, and an assignment of the reduced problem; so its weight is the `factor` of
+//! the propagation, the $\otimes$ of these labels and of the masses of these distributions, times
+//! that of the reduced assignment, and the count of the input is `factor` times that of the
+//! reduced problem (see the documentation of `compilation`). When no clause is left, every
+//! distribution is set or in no clause, and the count is `factor`.
+
+use crate::ac::circuit::Leaf;
+use crate::caching::CachingScheme;
+use crate::common::Caching;
 use crate::components::{ComponentExtractor, ComponentIndex};
 use crate::modelling::index::{ClauseIndex, DistributionIndex, VariableIndex};
+use crate::modelling::labels::Labels;
 use crate::modelling::problem::*;
 use crate::propagator::Propagator;
 use crate::search_state::SearchState;
 use crate::semiring::OrderedSemiring;
 use rustc_hash::FxHashMap;
+use search_trail::SaveAndRestore;
 use std::cmp::Ordering;
+use std::sync::Arc;
 
-pub(crate) struct Preprocessor<'b, S> {
-    /// Implication problem of the input CNF formula
-    problem: &'b Problem,
-    /// State manager that allows to retrieve previous values when backtracking in the search tree
-    state: &'b mut SearchState<S>,
-    /// The propagator
-    propagator: &'b mut Propagator<S>,
-    /// component extractor
-    component_extractor: &'b mut ComponentExtractor<S>,
+/// What preprocessing gives of a problem
+pub(crate) enum Preprocessing<S> {
+    /// The propagation found a conflict: the problem has no model
+    Unsatisfiable,
+    /// The problem left, and what the propagation decided
+    Reduced(Reduced<S>),
 }
 
-impl<'b, S: OrderedSemiring> Preprocessor<'b, S> {
-    pub(crate) fn new(
-        problem: &'b Problem,
-        state: &'b mut SearchState<S>,
-        propagator: &'b mut Propagator<S>,
-        component_extractor: &'b mut ComponentExtractor<S>,
-    ) -> Self {
-        Self {
-            problem,
-            state,
-            propagator,
-            component_extractor,
+/// The problem left by preprocessing, and what the propagation decided (see the module
+/// documentation)
+pub(crate) struct Reduced<S> {
+    /// The problem left: its distributions and variables know their index in the input
+    pub(crate) problem: Arc<Problem>,
+    /// The $\otimes$ of the labels of the values set to true and of the masses of the
+    /// distributions left in no clause, rounded down and up
+    pub(crate) factor: (S, S),
+    /// The leaves of the values set to true, for the circuits
+    pub(crate) forced: Vec<Leaf>,
+    /// The leaves of the remaining values of each distribution left in no clause, for the
+    /// circuits
+    pub(crate) free: Vec<Vec<Leaf>>,
+}
+
+/// Preprocesses `problem`, its values labelled by `labels` (see the module documentation)
+pub(crate) fn preprocess<S: OrderedSemiring>(
+    problem: &Problem,
+    labels: &Labels<S>,
+) -> Preprocessing<S> {
+    let mut state = SearchState::new(problem, labels);
+    let mut propagator = Propagator::new(&mut state);
+    // The keys of the components are not used: any caching will do
+    let mut extractor =
+        ComponentExtractor::new(problem, CachingScheme::new(Caching::Hybrid), &mut state);
+    propagator.init(problem.number_clauses());
+    state.save_state();
+    for variable in problem.variables_iter() {
+        if problem[variable].is_probabilitic() && state.label(variable).is_zero() {
+            propagator.add_to_propagation_stack(variable, false);
         }
     }
-
-    /// Propagates the values labelled $\bar 0$ (to false) and the unit clauses. Returns `None` if
-    /// the problem has no model, and otherwise the mass of the propagation, rounded down and up:
-    /// the labels of the values set to true and the remaining masses of the distributions left in
-    /// no clause.
-    pub(crate) fn preprocess(&mut self) -> Option<(S, S)> {
-        for variable in self.problem.variables_iter() {
-            if self.problem[variable].is_probabilitic() && self.state.label(variable).is_zero() {
-                self.propagator.add_to_propagation_stack(variable, false);
-            }
-        }
-
-        // Find unit clauses
-        for clause in self.problem.clauses_iter() {
-            if self.state.is_unit(self.problem, clause) {
-                let l = self.state.unit_literal(self.problem, clause);
-                self.propagator
-                    .add_to_propagation_stack(l.to_variable(), l.is_positive());
-            }
-        }
-
-        for l in self
-            .problem
-            .clauses_iter()
-            .filter(|c| self.state.is_unit(self.problem, *c))
-            .map(|c| self.state.unit_literal(self.problem, c))
-        {
-            self.propagator
-                .add_to_propagation_stack(l.to_variable(), l.is_positive());
-        }
-
-        match self.propagator.propagate(
-            self.problem,
-            self.state,
-            ComponentIndex(0),
-            self.component_extractor,
-        ) {
-            Err(_) => None,
-            Ok(_) => Some(self.propagator.get_propagation_prob()),
+    // The unit clauses
+    for clause in problem.clauses_iter() {
+        if state.is_unit(problem, clause) {
+            let l = state.unit_literal(problem, clause);
+            propagator.add_to_propagation_stack(l.to_variable(), l.is_positive());
         }
     }
+    for l in problem
+        .clauses_iter()
+        .filter(|c| state.is_unit(problem, *c))
+        .map(|c| state.unit_literal(problem, c))
+        .collect::<Vec<_>>()
+    {
+        propagator.add_to_propagation_stack(l.to_variable(), l.is_positive());
+    }
+    if propagator
+        .propagate(problem, &mut state, ComponentIndex(0), &mut extractor)
+        .is_err()
+    {
+        return Preprocessing::Unsatisfiable;
+    }
+    let (forced, free) = propagator.leaves(problem, &state);
+    Preprocessing::Reduced(Reduced {
+        problem: Arc::new(reduce(problem, &state).problem),
+        factor: propagator.get_propagation_prob(),
+        forced,
+        free,
+    })
 }
 
 /// The problem left after preprocessing. Each of its distributions knows its index in the input
@@ -163,7 +183,10 @@ fn decreasing<S: OrderedSemiring>(a: &S, b: &S) -> Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modelling::problem::examples::{lit, two_paths, two_paths_labels, weighted};
+    use crate::modelling::problem::examples::{
+        Weighted, lit, two_paths, two_paths_labels, two_paths_weighted, weighted,
+    };
+    use crate::semiring::LogProbability;
 
     fn c(i: usize) -> ClauseIndex {
         ClauseIndex(i)
@@ -308,28 +331,87 @@ mod tests {
         }
     }
 
+    /// The reduced problem of `preprocess`, which must not find a conflict
+    fn reduced(w: &Weighted) -> Reduced<LogProbability> {
+        match preprocess(&w.problem, &w.labels) {
+            Preprocessing::Reduced(reduced) => reduced,
+            Preprocessing::Unsatisfiable => panic!("a conflict"),
+        }
+    }
+
+    fn leaf(distribution: usize, value: usize) -> (usize, usize) {
+        (distribution, value)
+    }
+
+    /// The (distribution, value) of each leaf
+    fn named(leaves: &[Leaf]) -> Vec<(usize, usize)> {
+        leaves.iter().map(Leaf::name).collect()
+    }
+
+    /// Whether `factor`, rounded down and up, brackets `count` closely
+    fn brackets(factor: &(LogProbability, LogProbability), count: f64) -> bool {
+        let (down, up) = factor;
+        down.ln() <= count.ln() && count.ln() <= up.ln() && up.ln() - down.ln() < 1e-14
+    }
+
     #[test]
     fn preprocessing_sets_the_values_labelled_zero_to_false() {
-        // A = {1: 0.5, 2: 0, 3: 0.5}, 4 <- 1 and not 4: 2 is impossible, 1 is false, and A keeps
-        // the mass of 3 only
+        // A = {1: 0.5, 2: 0, 3: 0.5}, 4 <- 1 and not 4: 2 is impossible, 1 is false, so 3, the
+        // last value of A, is true; no clause is left, and the count is 0.5
         let w = weighted(&[vec![0.5, 0.0, 0.5]], &[vec![4, -1], vec![-4]]);
-        let mut state = SearchState::new(&w.problem, &w.labels);
-        let mut propagator = Propagator::new(&mut state);
-        let mut extractor = ComponentExtractor::new(
-            &w.problem,
-            crate::caching::CachingScheme::new(crate::common::Caching::Hybrid),
-            &mut state,
+        let reduced = reduced(&w);
+        assert_eq!(0, reduced.problem.number_clauses());
+        assert!(brackets(&reduced.factor, 0.5), "{:?}", reduced.factor);
+        assert_eq!(vec![leaf(0, 2)], named(&reduced.forced));
+        assert!(reduced.free.is_empty());
+    }
+
+    #[test]
+    fn a_conflict_makes_the_problem_unsatisfiable() {
+        let w = weighted(&[vec![0.5, 0.5]], &[vec![3], vec![-3]]);
+        assert!(matches!(
+            preprocess(&w.problem, &w.labels),
+            Preprocessing::Unsatisfiable
+        ));
+    }
+
+    #[test]
+    fn without_clause_left_the_factor_is_the_count() {
+        // two_paths with the fact 1: 5 holds, so 3 is false (C1 and not 6), and 4 is true. The
+        // formula holds iff 1 and 4: P = 0.6 * 0.3, the labels of the two values set to true.
+        let w = two_paths_weighted(&[vec![1]]);
+        let reduced = reduced(&w);
+        assert_eq!(0, reduced.problem.number_clauses());
+        assert!(brackets(&reduced.factor, 0.6 * 0.3), "{:?}", reduced.factor);
+        let mut forced = named(&reduced.forced);
+        forced.sort();
+        assert_eq!(vec![leaf(0, 0), leaf(1, 1)], forced);
+        assert!(reduced.free.is_empty());
+    }
+
+    #[test]
+    fn a_distribution_left_in_no_clause_is_in_the_factor_and_out_of_the_problem() {
+        // A = {1: 0.4, 2: 0.3, 3: 0.3}, B = {4, 5}, C = {6, 7}, not 1, 8 <- 4, 6 and not 8: 1 is
+        // false, A is left in no clause with 2 and 3 (a mass of 0.6), and the clause on B and C
+        // is left
+        let w = weighted(
+            &[vec![0.4, 0.3, 0.3], vec![0.5, 0.5], vec![0.3, 0.7]],
+            &[vec![-1], vec![8, -4, -6], vec![-8]],
         );
-        propagator.init(w.problem.number_clauses());
-        let (down, up) = Preprocessor::new(&w.problem, &mut state, &mut propagator, &mut extractor)
-            .preprocess()
-            .unwrap();
-        assert_eq!(Some(false), state.value(VariableIndex(1)));
-        assert_eq!(Some(false), state.value(VariableIndex(0)));
-        assert!(
-            down.ln() <= 0.5f64.ln() && 0.5f64.ln() <= up.ln(),
-            "{down:?} {up:?}"
+        let reduced = reduced(&w);
+        assert!(brackets(&reduced.factor, 0.6), "{:?}", reduced.factor);
+        assert!(reduced.forced.is_empty());
+        assert_eq!(
+            vec![vec![leaf(0, 1), leaf(0, 2)]],
+            reduced.free.iter().map(|f| named(f)).collect::<Vec<_>>()
         );
+        let problem = &reduced.problem;
+        assert_eq!(1, problem.number_clauses());
+        let old = problem
+            .distributions_iter()
+            .map(|d| problem[d].old_index())
+            .collect::<Vec<_>>();
+        assert_eq!(vec![1, 2], old);
     }
 
     #[test]

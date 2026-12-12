@@ -142,8 +142,9 @@ use crate::diagnostics;
 use crate::error::{Error, Result};
 use crate::modelling::labels::Labels;
 use crate::modelling::problem::Problem;
+use crate::preprocess::Preprocessing;
 use crate::semiring::{LogProbability, OrderedSemiring, Semiring};
-use crate::solver::{GenericSolver, SolverParameters, generic_solver};
+use crate::solver::{GenericSolver, SolverParameters, generic_solver, preprocessed};
 use std::sync::Arc;
 
 pub use crate::common::{Branching, Caching};
@@ -321,20 +322,24 @@ pub fn solve<S: OrderedSemiring>(
 ) -> Result<Solution<S>> {
     check_epsilon(config.epsilon)?;
     labels.check(problem)?;
-    let solver = generic_solver(
-        problem.clone(),
-        labels,
-        config.caching,
-        config.branching,
-        false,
-        diagnostics::is_enabled(),
-    );
     let parameters = SolverParameters::new(
         config.memory_limit,
         config.epsilon,
         config.time_limit,
         config.lds,
         config.approximate_subproblems,
+    );
+    let reduced = match preprocessed(problem, labels, &parameters) {
+        Preprocessing::Unsatisfiable => return Ok(Solution::new(S::zero(), S::zero())),
+        Preprocessing::Reduced(reduced) => reduced,
+    };
+    let solver = generic_solver(
+        reduced,
+        labels,
+        config.caching,
+        config.branching,
+        false,
+        diagnostics::is_enabled(),
     );
     let solution = match solver {
         GenericSolver::Search(mut solver) => solver.search(&parameters),

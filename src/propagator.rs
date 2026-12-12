@@ -31,6 +31,7 @@
 
 use search_trail::{ReversibleUsize, UsizeManager};
 
+use crate::ac::circuit::Leaf;
 use crate::components::{ComponentExtractor, ComponentIndex};
 use crate::modelling::index::{ClauseIndex, DistributionIndex, VariableIndex};
 use crate::modelling::problem::Problem;
@@ -121,15 +122,31 @@ impl<S: OrderedSemiring> Propagator<S> {
         self.assignments.iter().skip(start).copied()
     }
 
-    /// Returns true if there are any assignments in the assignments queue
-    pub(crate) fn has_assignments(&self, state: &SearchState<S>) -> bool {
-        let start = state.trail().get_usize(self.base_assignments);
-        start < self.assignments.len()
-    }
-
-    /// Returns true if there are any unconstrained distributions in the queue
-    pub(crate) fn has_unconstrained_distribution(&self) -> bool {
-        !self.unconstrained_distributions.is_empty()
+    /// The leaves of the circuit that the last propagation gives (see `crate::solver`): the values
+    /// it set to true, and the remaining values of each distribution it left in no clause. A value
+    /// of label $\bar 1$ is kept too, and so is the sum of the values of a distribution of mass
+    /// $\bar 1$: the circuit may be evaluated for other labels, and has a leaf of every
+    /// distribution in every model (see the documentation of `ac`).
+    pub(crate) fn leaves(
+        &self,
+        g: &Problem,
+        state: &SearchState<S>,
+    ) -> (Vec<Leaf>, Vec<Vec<Leaf>>) {
+        let forced = self
+            .assignments_iter(state)
+            .filter(|l| l.is_positive() && g[l.to_variable()].is_probabilitic())
+            .map(|l| Leaf::of(g, l.to_variable()))
+            .collect();
+        let free = self
+            .unconstrained_distributions_iter()
+            .map(|d| {
+                g[d].iter_variables()
+                    .filter(|v| !state.is_fixed(*v))
+                    .map(|v| Leaf::of(g, v))
+                    .collect()
+            })
+            .collect();
+        (forced, free)
     }
 
     /// Returns an iterator over the distribution made unconstrained during the last propagation
@@ -366,15 +383,6 @@ impl<S: OrderedSemiring> Propagator<S> {
                 }
             }
         }
-    }
-
-    /// Starts again on a new search state (after preprocessing reduced the problem), for a
-    /// problem with the given number of clauses.
-    pub(crate) fn reset(&mut self, state: &mut SearchState<S>, number_clauses: usize) {
-        self.base_assignments = state.trail_mut().manage_usize(0);
-        self.clause_flags = vec![ClauseFlags::new(); number_clauses];
-        self.assignments.clear();
-        self.clear();
     }
 }
 

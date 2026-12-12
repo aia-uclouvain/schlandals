@@ -25,6 +25,12 @@ pub(crate) struct Leaf {
 }
 
 impl Leaf {
+    /// The distribution and value of the leaf, numbered as in the input
+    #[cfg(test)]
+    pub(crate) fn name(&self) -> (usize, usize) {
+        (self.distribution, self.value)
+    }
+
     /// The leaf of the probabilistic `variable` of `problem`
     pub(crate) fn of(problem: &Problem, variable: VariableIndex) -> Self {
         let distribution = problem[variable].distribution().unwrap();
