@@ -8,8 +8,10 @@
 //! The randomised tests draw "query-style" instances, the shape of every encoding in the papers:
 //! binary distributions that all occur in the formula, definite clauses with a non-empty
 //! implicant, and one unit negative clause on the head of a clause (the query). Instances that are
-//! unsatisfiable or trivially true are skipped. Inputs outside that shape are covered by the
-//! reproducers at the end of the file, which are ignored while their bug is parked.
+//! unsatisfiable or trivially true are skipped. A second generator draws general Horn instances:
+//! distributions with two or three values, some of them in no clause, several negative clauses
+//! with up to three literals, and bodies that mix probabilistic and deterministic variables.
+//! Other inputs are covered by the reproducers at the end of the file.
 //!
 //! Semantics used by the oracle. A probabilistic variable is true exactly when it is the chosen
 //! value of its distribution. The formula is a set of Horn clauses: definite clauses (one
@@ -277,6 +279,67 @@ impl Instance {
     }
 }
 
+impl Instance {
+    /// A random general Horn instance (see the module documentation), with its exact probability:
+    /// five to eight distributions with two or three values, some of them in no clause; two to
+    /// four definite clauses with one or two literals in the body; and two negative clauses of up
+    /// to three literals. Half of the literals are on probabilistic variables. Instances that are
+    /// unsatisfiable or trivially true are skipped.
+    fn random_horn(seed: u64) -> (Self, f64) {
+        for attempt in 0.. {
+            let mut rng = Rng::new(seed * 1000 + attempt + 7);
+            let distributions: Vec<Vec<f64>> = (0..rng.range(5, 8))
+                .map(|_| {
+                    let weights: Vec<f64> = (0..rng.range(2, 3))
+                        .map(|_| rng.range(1, 8) as f64)
+                        .collect();
+                    let total: f64 = weights.iter().sum();
+                    weights.iter().map(|w| w / total).collect()
+                })
+                .collect();
+            let n_prob: usize = distributions.iter().map(|d| d.len()).sum();
+            let n_deterministic = rng.range(6, 9);
+            let n_vars = n_prob + n_deterministic;
+            let mut clauses: Vec<Vec<isize>> = vec![];
+            let body = |rng: &mut Rng, clause: &mut Vec<isize>, size: usize| {
+                for _ in 0..size {
+                    let v = if rng.range(0, 1) == 0 {
+                        rng.range(1, n_prob)
+                    } else {
+                        rng.range(n_prob + 1, n_vars)
+                    } as isize;
+                    if !clause.contains(&v) && !clause.contains(&-v) {
+                        clause.push(-v);
+                    }
+                }
+            };
+            for _ in 0..rng.range(2, 4) {
+                let mut clause = vec![(n_prob + rng.range(1, n_deterministic)) as isize];
+                let size = rng.range(1, 2);
+                body(&mut rng, &mut clause, size);
+                if clause.len() > 1 {
+                    clauses.push(clause);
+                }
+            }
+            for _ in 0..2 {
+                let mut clause = vec![];
+                body(&mut rng, &mut clause, 3);
+                clauses.push(clause);
+            }
+            let instance = Self {
+                distributions,
+                n_deterministic,
+                clauses,
+            };
+            let expected = instance.brute_force();
+            if expected > 1e-9 && expected < 1.0 - 1e-9 {
+                return (instance, expected);
+            }
+        }
+        unreachable!()
+    }
+}
+
 /// The value of `circuit` for its compiled labels, as a probability
 fn value(circuit: &ArithmeticCircuit) -> f64 {
     circuit.value().to_linear()
@@ -384,6 +447,36 @@ random_query_tests! {
     compile_min_out_degree: MinOutDegree, true;
     compile_min_domain: MinDomain, true;
     compile_min_max_occurrences: MinMaxOccurrences, true;
+}
+
+fn check_random_horn(branching: Branching, compile: bool) {
+    for seed in 0..300 {
+        let (instance, _) = Instance::random_horn(seed);
+        assert_exact(&instance, branching, compile, &format!("horn seed {seed}"));
+    }
+}
+
+#[test]
+fn general_horn_instances_are_counted_exactly() {
+    for branching in ALL_BRANCHINGS {
+        check_random_horn(branching, false);
+        check_random_horn(branching, true);
+    }
+}
+
+#[test]
+fn general_horn_instances_keep_their_bounds() {
+    // More seeds with LDS: the cache key defect of
+    // `sub_problems_whose_clauses_lost_an_unwatched_literal_are_not_confused_in_the_cache` showed
+    // first at seeds 1455 and 2095, under LDS, which explores the same sub-problems again
+    for seed in 0..2100 {
+        let (instance, _) = Instance::random_horn(seed);
+        for mode in MODES.iter().filter(|m| seed < 300 || m.lds) {
+            for branching in ALL_BRANCHINGS {
+                assert_bounds_with(&instance, branching, *mode, &format!("horn seed {seed}"));
+            }
+        }
+    }
 }
 
 #[test]
@@ -853,6 +946,48 @@ fn sub_problems_that_differ_by_a_value_in_no_clause_are_not_confused_in_the_cach
         assert_exact(&i, branching, false, "reproducer");
     }
     assert_exact(&i, Branching::MinInDegree, true, "reproducer");
+}
+
+#[test]
+fn sub_problems_whose_clauses_lost_an_unwatched_literal_are_not_confused_in_the_cache() {
+    // A clause was marked modified only when one of its two watched variables was fixed, and the
+    // cache keys hold only the modified clauses: a clause that lost an unwatched literal was left
+    // out of its key, and two different sub-problems got the same key. With LDS, which explores
+    // the same sub-problems several times, the answer 0.9905462184873959 became 1.
+    let i = instance(
+        vec![
+            vec![0.7142857142857143, 0.2857142857142857],
+            vec![0.5294117647058824, 0.47058823529411764],
+            vec![0.375, 0.5, 0.125],
+            vec![0.5, 0.07142857142857142, 0.42857142857142855],
+            vec![0.875, 0.125],
+            vec![0.2857142857142857, 0.7142857142857143],
+            vec![0.375, 0.625],
+            vec![0.5625, 0.125, 0.3125],
+        ],
+        9,
+        vec![
+            vec![25, -10],
+            vec![20, -13],
+            vec![23, -15, -4],
+            vec![-20, -25, -27],
+            vec![-25, -7, -23],
+        ],
+    );
+    assert!((i.brute_force() - 0.9905462184873959).abs() < 1e-12);
+    for branching in ALL_BRANCHINGS {
+        for epsilon in [0.0, 0.1] {
+            let mode = Mode {
+                epsilon,
+                lds: true,
+                approx_subproblems: false,
+                learning: false,
+            };
+            assert_bounds(&i, branching, mode, "reproducer");
+        }
+        assert_exact(&i, branching, false, "reproducer");
+        assert_exact(&i, branching, true, "reproducer");
+    }
 }
 
 #[test]

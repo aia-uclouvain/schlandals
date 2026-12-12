@@ -387,6 +387,9 @@ impl<S: OrderedSemiring> Propagator<S> {
                 learning.levels[variable.0] = level;
             }
 
+            // Every clause that loses a literal is modified, watched or not: a cache key holds
+            // the modified clauses, and two sub-problems must not share one
+            state.set_modified_occurrences(variable);
             if value {
                 state.deactivate_occurrences(variable, true, &mut self.unconstrained_clauses);
             } else {
@@ -397,7 +400,6 @@ impl<S: OrderedSemiring> Propagator<S> {
             for i in (0..state.number_watchers(variable)).rev() {
                 let clause = state.watched_clause(variable, i);
                 if state.is_active(clause) {
-                    state.set_modified(clause);
                     state.notify_variable_value(g, clause, variable, i);
                     if state.is_unit(g, clause) {
                         let l = state.unit_literal(g, clause);

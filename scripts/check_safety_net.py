@@ -68,6 +68,13 @@ MUTATIONS = {
         )];""",
         None,
     ),
+    "caching: a clause that loses an unwatched literal is not marked modified (not in the key)": (
+        "src/propagator.rs",
+        """            state.set_modified_occurrences(variable);
+""",
+        "",
+        None,
+    ),
 }
 
 

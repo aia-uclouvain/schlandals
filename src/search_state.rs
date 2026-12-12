@@ -56,6 +56,8 @@ struct ClauseState {
     /// Number of unfixed deterministic variables in the body of the clause
     number_deterministic_in_body: ReversibleUsize,
     is_head_f_reachable: ReversibleBool,
+    /// Has the clause lost a literal (i.e., one of its variables is fixed). Only the modified
+    /// clauses are in the cache keys: the others are as in the problem.
     modified: ReversibleBool,
     /// Positions, in the clause's literals, of the two watched literals. Both are 0 for a clause
     /// with a single literal.
@@ -311,8 +313,19 @@ impl<S: OrderedSemiring> SearchState<S> {
         self.trail.set_bool(self.clauses[clause.0].active, false);
     }
 
-    pub(crate) fn set_modified(&mut self, clause: ClauseIndex) {
-        self.trail.set_bool(self.clauses[clause.0].modified, true);
+    /// Marks as modified the active clauses in which `variable` occurs, whether it is watched in
+    /// them or not
+    pub(crate) fn set_modified_occurrences(&mut self, variable: VariableIndex) {
+        let state = &self.variables[variable.0];
+        for clause in state
+            .clauses_positive
+            .iter(&self.trail)
+            .chain(state.clauses_negative.iter(&self.trail))
+        {
+            if self.trail.get_bool(self.clauses[clause.0].active) {
+                self.trail.set_bool(self.clauses[clause.0].modified, true);
+            }
+        }
     }
 
     pub(crate) fn is_modified(&self, clause: ClauseIndex) -> bool {
@@ -802,25 +815,45 @@ mod tests {
         let mut state = SearchState::new(&problem, &labels);
         state.save_state();
         state.deactivate(c(0));
-        state.set_modified(c(0));
+        state.set_modified_occurrences(V5);
         // C1 is 6 <- 5, 3: setting 6 to false makes its head f-reachable
         state.set_head_f_reachable_of_positive_occurrences(V6);
         state.remove_parent(c(1), c(0));
         state.remove_child(c(0), c(1));
         state.decrement_deterministic_in_body_of_negative_occurrences(V5);
         assert!(!state.is_active(c(0)));
-        assert!(state.is_modified(c(0)));
+        assert!(state.is_modified(c(1)));
         assert!(state.is_head_f_reachable(c(1)));
         assert_eq!(vec![2], clauses(state.parents(c(1))));
         assert!(state.children(c(0)).next().is_none());
         assert!(!state.has_deterministic_in_body(c(1)));
         state.restore_state();
         assert!(state.is_active(c(0)));
-        assert!(!state.is_modified(c(0)));
+        assert!(!state.is_modified(c(1)));
         assert!(!state.is_head_f_reachable(c(1)));
         assert_eq!(2, state.number_constrained_parents(c(1)));
         assert_eq!(1, state.number_constrained_children(c(0)));
         assert!(state.has_deterministic_in_body(c(1)));
+    }
+
+    #[test]
+    fn fixing_a_variable_modifies_the_active_clauses_in_which_it_occurs_watched_or_not() {
+        let problem = two_paths();
+        let labels = two_paths_labels();
+        let mut state = SearchState::new(&problem, &labels);
+        // C1 = 6 <- 5, 3 watches 6 and 5, not 3: it is modified by 3 all the same
+        assert!(!watched(&state, V3).contains(&1));
+        state.save_state();
+        state.set_modified_occurrences(V3);
+        assert!(state.is_modified(c(1)));
+        assert!(!state.is_modified(c(0)) && !state.is_modified(c(2)) && !state.is_modified(c(3)));
+        state.restore_state();
+        assert!(!state.is_modified(c(1)));
+        // A clause already satisfied is not modified anymore: it leaves the cache keys anyway
+        state.deactivate(c(0));
+        state.set_modified_occurrences(V5);
+        assert!(!state.is_modified(c(0)));
+        assert!(state.is_modified(c(1)) && state.is_modified(c(2)));
     }
 
     fn watched(state: &SearchState<LogProbability>, variable: VariableIndex) -> Vec<usize> {
