@@ -1,0 +1,37 @@
+[build-system]
+requires = ["maturin>=1.9,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "schlandals"
+description = "Probabilistic inference by projected weighted model counting on Horn clauses"
+readme = "README.md"
+license = { text = "AGPL-3.0" }
+requires-python = ">=3.9"
+authors = [
+    { name = "Alexandre Dubray", email = "alexandre.dubray@uclouvain.be" },
+    { name = "Lucile Dierckx", email = "lucile.dierckx@uclouvain.be" },
+]
+classifiers = [
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "License :: OSI Approved :: GNU Affero General Public License v3",
+]
+dynamic = ["version"]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.urls]
+Homepage = "https://github.com/aia-uclouvain/schlandals"
+"Bug Tracker" = "https://github.com/aia-uclouvain/schlandals/issues"
+
+[tool.maturin]
+# The Rust crate with its Python bindings (`src/bindings`), as the module `schlandals._schlandals`
+# of the package in `python/`
+features = ["python", "pyo3/extension-module"]
+python-source = "python"
+module-name = "schlandals._schlandals"
+
+[tool.pytest.ini_options]
+testpaths = ["python/tests"]

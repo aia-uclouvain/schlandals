@@ -104,6 +104,13 @@ impl<S: Semiring> ArithmeticCircuit<S> {
         self.rounding = rounding;
     }
 
+    /// How the bounds of the circuit are rounded: down for a lower bound, up for an upper bound,
+    /// to nearest for an exact circuit
+    #[cfg(feature = "python")]
+    pub(crate) fn rounding(&self) -> Rounding {
+        self.rounding
+    }
+
     /// Records the labels the circuit was compiled with, once it is built, and its value for them
     pub(crate) fn set_labels(&mut self, labels: Labels<S>, value: S) {
         self.labels = labels;

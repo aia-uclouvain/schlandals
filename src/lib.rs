@@ -32,6 +32,8 @@
 #![cfg_attr(not(test), warn(unreachable_pub))]
 
 pub mod ac;
+#[cfg(feature = "python")]
+mod bindings;
 mod branching;
 mod caching;
 mod common;

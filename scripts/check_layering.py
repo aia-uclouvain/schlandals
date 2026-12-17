@@ -29,7 +29,7 @@ LAYERS = [
     ["search"],
     ["compilation"],
     ["learning"],
-    ["lib"],  # crate root: module declarations and re-exports
+    ["lib", "bindings"],  # the crate root (declarations, re-exports) and the Python bindings
 ]
 
 # (importer, imported) pairs that violate the order today. Remove entries as they are fixed.

@@ -44,6 +44,7 @@ pub const DEFAULT_SEED: u64 = 0x5c41_a4da_15ba_d5ee;
 
 /// Collects the distributions and clauses of a problem, checking each one, and builds the
 /// `Problem`.
+#[derive(Debug, Clone)]
 pub struct ProblemBuilder {
     /// The number of values of each distribution
     distributions: Vec<usize>,

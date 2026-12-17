@@ -8,3 +8,8 @@ pyschlandals/pipytoken
 ./*.cnf
 doc/book
 doc/figures/
+
+# The Python package built in place (maturin develop)
+python/schlandals/*.so
+__pycache__/
+.pytest_cache/

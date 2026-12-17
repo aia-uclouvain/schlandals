@@ -1,0 +1,102 @@
+import math
+
+import pytest
+
+import schlandals
+
+
+def test_the_probability_of_a_problem(two_paths):
+    problem, weights = two_paths
+    solution = schlandals.solve(problem, weights)
+    assert solution.lower <= 0.58 <= solution.upper
+    assert solution.estimate == pytest.approx(0.58, abs=1e-12)
+    assert solution.log_estimate == pytest.approx(math.log(0.58))
+    assert solution.log_lower <= math.log(0.58) <= solution.log_upper
+    assert solution.epsilon < 1e-12
+
+
+def test_log_weights_are_the_logarithms_of_the_weights(two_paths):
+    problem, weights = two_paths
+    log_weights = [[math.log(w) for w in d] for d in weights]
+    by_logs = schlandals.solve(problem, log_weights=log_weights)
+    assert by_logs.estimate == pytest.approx(0.58, abs=1e-12)
+
+
+def test_the_max_semiring_gives_the_most_probable_model(two_paths):
+    # Models: 1 false, and not (2, 4 and 3) -- the best is 2 (0.4) and 3 (0.7): 0.28
+    problem, weights = two_paths
+    solution = schlandals.solve(problem, weights, semiring="max")
+    assert solution.estimate == pytest.approx(0.28)
+
+
+def test_an_unsatisfiable_problem_has_probability_zero():
+    builder = schlandals.ProblemBuilder()
+    builder.add_distribution(2)
+    builder.add_clause([-1])
+    builder.add_clause([-2])
+    solution = schlandals.solve(builder.build(), [[0.5, 0.5]])
+    assert (solution.lower, solution.upper, solution.estimate) == (0.0, 0.0, 0.0)
+    assert solution.epsilon == math.inf
+
+
+@pytest.mark.parametrize("branching", [schlandals.Branching.MIN_IN_DEGREE, schlandals.Branching.MIN_OUT_DEGREE])
+@pytest.mark.parametrize("caching", [schlandals.Caching.HYBRID, schlandals.Caching.OMIT_BINARY, schlandals.Caching.OMIT_IMPLICIT])
+def test_every_setting_gives_the_probability(two_paths, branching, caching):
+    problem, weights = two_paths
+    config = schlandals.SearchConfig(branching=branching, caching=caching, clause_learning=True)
+    assert schlandals.solve(problem, weights, config=config).estimate == pytest.approx(0.58)
+
+
+def test_an_epsilon_gives_bounds_within_its_factor(two_paths):
+    problem, weights = two_paths
+    config = schlandals.SearchConfig(epsilon=0.5, lds=True)
+    solution = schlandals.solve(problem, weights, config=config)
+    assert solution.lower <= 0.58 <= solution.upper
+    assert solution.upper <= solution.lower * 1.5**2 * (1 + 1e-12)
+
+
+def test_the_settings_are_kept_and_shown():
+    config = schlandals.SearchConfig(epsilon=0.1, time_limit=10, lds=True)
+    assert (config.epsilon, config.time_limit, config.memory_limit, config.lds) == (0.1, 10, None, True)
+    assert config.branching == schlandals.Branching.MIN_IN_DEGREE
+    assert repr(config) == (
+        "SearchConfig(branching=Branching.MIN_IN_DEGREE, caching=Caching.HYBRID, epsilon=0.1, "
+        "time_limit=10, memory_limit=None, lds=True, approximate_subproblems=False, "
+        "clause_learning=False)"
+    )
+    with pytest.raises(TypeError):
+        schlandals.SearchConfig(0.1)  # keyword arguments only
+
+
+def test_invalid_arguments_are_refused_with_what_is_wrong(two_paths):
+    problem, weights = two_paths
+    with pytest.raises(schlandals.InvalidArgumentError, match="epsilon"):
+        schlandals.solve(problem, weights, config=schlandals.SearchConfig(epsilon=-1.0))
+    with pytest.raises(schlandals.InvalidArgumentError, match="exactly one"):
+        schlandals.solve(problem)
+    with pytest.raises(schlandals.InvalidArgumentError, match="exactly one"):
+        schlandals.solve(problem, weights, log_weights=weights)
+    with pytest.raises(schlandals.InvalidArgumentError, match="semiring"):
+        schlandals.solve(problem, weights, semiring="tropical")
+    with pytest.raises(schlandals.InvalidArgumentError):
+        schlandals.solve(problem, [[0.6, 0.4]])
+    with pytest.raises(schlandals.InvalidArgumentError, match="at least 0, got -0.4"):
+        schlandals.solve(problem, [[0.6, -0.4], [0.7, 0.3]])
+    with pytest.raises(schlandals.InvalidArgumentError, match="log_weights"):
+        schlandals.solve(problem, log_weights=[[math.nan, 0.0], [0.0, 0.0]])
+
+
+def test_the_data_log_records_the_runs(two_paths, tmp_path):
+    problem, weights = two_paths
+    log = tmp_path / "log.jsonl"
+    schlandals.set_data_log(str(log))
+    schlandals.solve(problem, weights)
+    schlandals.set_data_log(None)
+    assert '"event":"search"' in log.read_text()
+
+
+def test_the_number_of_threads_is_set():
+    n = schlandals.num_threads()
+    schlandals.set_num_threads(2)
+    assert schlandals.num_threads() == 2
+    schlandals.set_num_threads(n)
