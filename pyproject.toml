@@ -20,6 +20,7 @@ classifiers = [
 dynamic = ["version"]
 
 [project.optional-dependencies]
+torch = ["torch>=2"]
 test = ["pytest>=7"]
 
 [project.urls]

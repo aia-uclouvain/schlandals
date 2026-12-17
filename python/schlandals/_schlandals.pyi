@@ -133,6 +133,21 @@ class Compilation:
         self, weights: Optional[Weights] = None, *, log_weights: Optional[Weights] = None
     ) -> Optional[List[int]]: ...
 
+class Queries:
+    def __init__(
+        self,
+        problems: Sequence[Problem],
+        weights: Optional[Sequence[Weights]] = None,
+        *,
+        log_weights: Optional[Sequence[Weights]] = None,
+        config: Optional[CompilationConfig] = None,
+    ) -> None: ...
+    def __len__(self) -> int: ...
+    def compilation(self, query: int) -> Compilation: ...
+    def forward(
+        self, log_weights: Sequence[Weights], queries: Optional[Sequence[int]] = None
+    ) -> Tuple[List[Tuple[float, float]], List[List[List[float]]], List[List[List[float]]]]: ...
+
 def solve(
     problem: Problem,
     weights: Optional[Weights] = None,

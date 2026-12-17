@@ -17,6 +17,7 @@
 //!   run them in parallel.
 
 mod circuit;
+mod learning;
 mod problem;
 mod search;
 
@@ -188,5 +189,6 @@ fn _schlandals(m: &Bound<'_, PyModule>) -> PyResult<()> {
     problem::register(m)?;
     search::register(m)?;
     circuit::register(m)?;
+    learning::register(m)?;
     Ok(())
 }

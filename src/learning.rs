@@ -214,14 +214,45 @@ impl Queries {
                 self.len()
             )));
         }
-        for (q, (compilation, weights)) in self.compilations.iter().zip(log_weights).enumerate() {
-            check(q, compilation.lower(), weights)?;
+        let all = (0..self.len()).collect::<Vec<usize>>();
+        self.forward_queries(&all, log_weights)
+    }
+
+    /// As [`forward`](Self::forward), for the queries `queries` only, in their order and with
+    /// repetitions: `log_weights[i]` holds the log-weights of the query `queries[i]`. A batch of
+    /// examples, each the observation of one of a few queries, is evaluated this way.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidArgument`] if `log_weights` does not have one entry per index, if an index
+    /// is not that of a query, and as [`forward`](Self::forward).
+    pub fn forward_queries(
+        &self,
+        queries: &[usize],
+        log_weights: &[Vec<Vec<f64>>],
+    ) -> Result<Vec<Evaluation>> {
+        if log_weights.len() != queries.len() {
+            return Err(Error::invalid_argument(format!(
+                "log_weights: one entry per query index is needed, got {} for {} indexes",
+                log_weights.len(),
+                queries.len()
+            )));
+        }
+        if let Some(q) = queries.iter().find(|q| **q >= self.len()) {
+            return Err(Error::invalid_argument(format!(
+                "queries: index {q} is not that of one of the {} queries",
+                self.len()
+            )));
+        }
+        for (q, weights) in queries.iter().zip(log_weights) {
+            check(*q, self.compilations[*q].lower(), weights)?;
         }
         Ok(worker_pool().install(|| {
-            self.compilations
+            queries
                 .par_iter()
                 .zip(log_weights.par_iter())
-                .map(|(compilation, weights)| {
+                .map(|(q, weights)| {
+                    let compilation = &self.compilations[*q];
                     let leaves = weights
                         .iter()
                         .map(|d| d.iter().map(|w| LogProbability::from_ln(*w)).collect())
@@ -471,6 +502,32 @@ mod tests {
         let two = queries.forward(&log_weights(0.6, 0.3)).unwrap();
         crate::parallel::set_num_threads(before);
         assert_eq!(one, two);
+    }
+
+    #[test]
+    fn selected_queries_are_evaluated_in_their_order_with_repetitions() {
+        let queries = compile_two(&CompilationConfig::default()).unwrap();
+        let [w0, w1] = [log_weights(0.6, 0.3), log_weights(0.2, 0.9)];
+        let selected = queries
+            .forward_queries(&[1, 0, 1], &[w0[1].clone(), w1[0].clone(), w1[1].clone()])
+            .unwrap();
+        let all0 = queries.forward(&w0).unwrap();
+        let all1 = queries.forward(&w1).unwrap();
+        assert_eq!(
+            vec![all0[1].clone(), all1[0].clone(), all1[1].clone()],
+            selected
+        );
+        // An index out of range, or a count of weights that is not that of the indexes
+        for (indexes, weights) in [
+            (vec![2], vec![w0[0].clone()]),
+            (vec![0, 1], vec![w0[0].clone()]),
+        ] {
+            assert!(matches!(
+                queries.forward_queries(&indexes, &weights),
+                Err(Error::InvalidArgument(_))
+            ));
+        }
+        assert!(queries.forward_queries(&[], &[]).unwrap().is_empty());
     }
 
     #[test]

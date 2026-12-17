@@ -13,8 +13,9 @@ arithmetic circuits that compute it for any weights, with its derivatives.
 >>> schlandals.solve(problem, [[0.2, 0.8]]).estimate
 0.8
 
-Problems are also read from files (``read``). See the documentation of the Rust crate for the
-meaning of the settings.
+Problems are also read from files (``read``). ``Queries`` are compiled once and evaluated, with
+their derivatives, for the weights a neural network gives; ``schlandals.torch`` makes them a
+PyTorch layer. See the documentation of the Rust crate for the meaning of the settings.
 """
 
 from ._schlandals import (
@@ -28,6 +29,7 @@ from ._schlandals import (
     InvalidProblemError,
     Problem,
     ProblemBuilder,
+    Queries,
     SearchConfig,
     Solution,
     compile,
@@ -49,6 +51,7 @@ __all__ = [
     "InvalidProblemError",
     "Problem",
     "ProblemBuilder",
+    "Queries",
     "SearchConfig",
     "Solution",
     "compile",

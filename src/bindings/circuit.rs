@@ -19,7 +19,7 @@ enum Part {
 /// The circuits of a compiled problem: the exact one, or, when the compilation stopped before
 /// the end, the circuits of a lower and of an upper bound (see `schlandals::compilation`)
 #[pyclass(module = "schlandals", frozen)]
-pub(super) struct Compilation(Arc<compilation::Compilation>);
+pub(super) struct Compilation(pub(super) Arc<compilation::Compilation>);
 
 #[pymethods]
 impl Compilation {
