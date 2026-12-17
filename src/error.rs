@@ -14,9 +14,8 @@
 //!
 //! Taken from aicad, so that the two libraries fail alike.
 //!
-//! - **One enum for the crate.** The failures are few and of few kinds, and a function such as
-//!   the readers of the crate `schlandals-io` can fail in several of them, so one type serves
-//!   every function, as `std::io::Error` does for I/O.
+//! - **One enum for the crate.** The failures are few and of few kinds, and a function can fail
+//!   in several of them, so one type serves every function, as `std::io::Error` does for I/O.
 //! - **Non-exhaustive.** A new kind of failure is not a breaking change; a `match` on an
 //!   [`Error`] needs a wildcard arm.
 //! - **Plain data.** The variants hold a message, and the I/O error that caused the failure when

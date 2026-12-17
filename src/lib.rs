@@ -18,8 +18,8 @@
 //!
 //! - [`modelling`]: build a [`Problem`](modelling::Problem) with a
 //!   [`ProblemBuilder`](modelling::ProblemBuilder), and label its values with
-//!   [`Labels`](modelling::Labels). The crate knows no file format: the crate `schlandals-io`
-//!   reads problems and their weights from files.
+//!   [`Labels`](modelling::Labels). The crate knows no file format: the Python package
+//!   (`schlandals.read`) reads problems and their weights from files.
 //! - [`search`]: [`search::solve`] a problem with a [`search::SearchConfig`].
 //! - [`compilation`]: [`compilation::compile`] a problem into an arithmetic circuit with a
 //!   [`compilation::CompilationConfig`].

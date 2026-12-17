@@ -23,8 +23,8 @@
 //! # Events
 //!
 //! Each line has an `"event"` field naming its kind, plus the fields given at the call site.
-//! `scripts/baseline.py` and `scripts/perf.py` read the `search` event by name, so changing it is
-//! a change to that interface.
+//! Scripts read the events by name (the Python tests read the `search` event), so changing them
+//! is a change to that interface.
 //!
 //! - `build_info` (written by [`enable`], always the first line): `version`, `profile` (`debug`
 //!   or `release`) and `target` (architecture and operating system).

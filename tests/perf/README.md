@@ -1,7 +1,8 @@
 # Performance reference instances
 
-A handful of instances, timed by `scripts/perf.py` from commit to commit. They are not tests: the
-numbers depend on the machine, so only compare runs made on the same one.
+A handful of instances to time from commit to commit through the Python API (for instance
+`python/examples/solve.py`, which prints the time of the search). They are not tests: the numbers
+depend on the machine, so only compare runs made on the same one.
 
 | Instance | Why |
 | --- | --- |

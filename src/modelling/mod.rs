@@ -8,7 +8,8 @@
 //! The [`Labels`] of its values are given apart, in a semiring (see [`crate::semiring`]), to each
 //! search or compilation: [`Labels::from_weights`] makes them from numbers. The same problem can
 //! so be counted for several labellings, and in several semirings. Reading a problem from a file
-//! is left to the `schlandals-io` crate, which gives the problem and the weights of the file.
+//! is left to the Python package (`schlandals.read`), which gives the problem and the weights of
+//! the file.
 
 pub(crate) mod builder;
 mod clause;
