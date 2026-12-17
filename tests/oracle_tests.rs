@@ -1842,3 +1842,27 @@ fn a_boolean_compilation_decodes_a_model_when_one_exists() {
         }
     }
 }
+
+#[test]
+fn a_search_that_empties_its_cache_at_every_node_counts_exactly() {
+    // A memory limit of 0 empties the cache (and the undo log of clause learning) before each
+    // sub-problem: every count is found again, and the result does not change.
+    for seed in 0..100 {
+        let (instance, _) = Instance::random_query(seed);
+        let expected = instance.brute_force();
+        let (problem, labels) = instance.problem();
+        for learning in [false, true] {
+            let config = SearchConfig::default()
+                .with_memory_limit(0)
+                .with_clause_learning(learning);
+            let got = search::solve(&problem, &labels, &config)
+                .unwrap()
+                .estimate();
+            assert!(
+                (got - expected).abs() < 1e-9,
+                "seed {seed}, learning {learning}: got {got}, expected {expected}\n{}",
+                instance.to_dimacs()
+            );
+        }
+    }
+}

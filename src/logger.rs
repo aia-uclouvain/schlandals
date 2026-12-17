@@ -1,9 +1,4 @@
 use crate::diagnostics::data_log;
-use peak_alloc::PeakAlloc;
-
-/// The allocator of the crate, which records the peak memory reported in the statistics.
-#[global_allocator]
-pub(crate) static PEAK_ALLOC: PeakAlloc = PeakAlloc;
 
 /// Implements a bunch of statistics that are collected during the search
 #[derive(Default)]
@@ -14,7 +9,8 @@ pub(crate) struct Logger<const B: bool> {
     number_and_nodes: usize,
     total_and_decompositions: usize,
     number_unsat: usize,
-    peak_memory: f32,
+    /// The largest memory of the cache, in bytes
+    peak_cache_bytes: usize,
     lower_bound: Option<f64>,
     upper_bound: Option<f64>,
     learned_clauses: usize,
@@ -60,9 +56,10 @@ impl<const B: bool> Logger<B> {
         }
     }
 
-    pub(crate) fn peak_memory(&mut self, peak_memory: f32) {
+    /// Records the largest memory the cache took during the run, in bytes
+    pub(crate) fn peak_cache(&mut self, bytes: usize) {
         if B {
-            self.peak_memory = peak_memory;
+            self.peak_cache_bytes = bytes;
         }
     }
 
@@ -105,7 +102,7 @@ impl<const B: bool> Logger<B> {
                 mean_decomposition = mean_decomposition,
                 unsat = self.number_unsat,
                 learned_clauses = self.learned_clauses,
-                peak_memory_mb = self.peak_memory,
+                peak_cache_mb = self.peak_cache_bytes as f64 / (1u64 << 20) as f64,
                 elapsed_s = elapsed.as_secs_f64(),
             );
         }

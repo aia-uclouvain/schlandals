@@ -92,7 +92,9 @@ def test_the_data_log_records_the_runs(two_paths, tmp_path):
     schlandals.set_data_log(str(log))
     schlandals.solve(problem, weights)
     schlandals.set_data_log(None)
-    assert '"event":"search"' in log.read_text()
+    text = log.read_text()
+    assert '"event":"search"' in text
+    assert '"peak_cache_mb":' in text and "peak_memory_mb" not in text
 
 
 def test_the_number_of_threads_is_set():
@@ -100,3 +102,10 @@ def test_the_number_of_threads_is_set():
     schlandals.set_num_threads(2)
     assert schlandals.num_threads() == 2
     schlandals.set_num_threads(n)
+
+
+def test_a_search_that_empties_its_cache_at_every_node_gives_the_same_count(two_paths):
+    problem, weights = two_paths
+    for clause_learning in [False, True]:
+        config = schlandals.SearchConfig(memory_limit=0, clause_learning=clause_learning)
+        assert schlandals.solve(problem, weights, config=config).estimate == pytest.approx(0.58)

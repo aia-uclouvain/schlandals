@@ -254,7 +254,10 @@ impl SearchConfig {
         self
     }
 
-    /// Empties the cache when the memory used goes above `megabytes`. Not applied when compiling.
+    /// Empties the cache when it takes more than `megabytes` of memory. The cache is what grows
+    /// during the search; its memory is estimated from the size of its table and of its keys and
+    /// entries, without the overhead of the allocator (a few percent). Not applied when
+    /// compiling, whose circuits are read from the cache.
     pub fn with_memory_limit(mut self, megabytes: u64) -> Self {
         self.memory_limit = megabytes;
         self

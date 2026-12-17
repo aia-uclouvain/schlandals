@@ -73,7 +73,8 @@ an epsilon shared among the components so that the guarantee holds at the root.
 ## Limits
 
 `time_limit` stops the search after that many seconds, and `memory_limit` empties the cache when
-the memory used goes above that many megabytes. A search stopped by its time limit returns the
+it takes more than that many megabytes (its table and its keys and entries, as estimated by the
+solver, which is what grows during the search). A search stopped by its time limit returns the
 bounds it has, with no guarantee: here, at once.
 
 ```{code-cell} python

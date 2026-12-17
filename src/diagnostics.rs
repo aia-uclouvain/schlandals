@@ -38,8 +38,10 @@
 //! - `search` (end of a search or a compilation that went past preprocessing, or that found the
 //!   problem unsatisfiable during it): `lower_bound`, `upper_bound`, `or_nodes`, `and_nodes`,
 //!   `cache_hit_rate` (in percent), `mean_decomposition` (the mean number of components of an
-//!   AND node), `unsat` (the number of branches found unsatisfiable), `peak_memory_mb` and
-//!   `elapsed_s`.
+//!   AND node), `unsat` (the number of branches found unsatisfiable), `learned_clauses`,
+//!   `peak_cache_mb` (the largest memory of the cache during the run, as estimated for the
+//!   memory limit, see [`crate::search::SearchConfig::with_memory_limit`]; it was
+//!   `peak_memory_mb`, the memory of the process, before 0.2) and `elapsed_s`.
 //! - `compilation` (end of a compilation): `nodes` (of the exact or the lower-bound circuit),
 //!   `upper_nodes` (of the upper-bound circuit, null for an exact compilation), `complete` (false
 //!   when the compilation gave bounds) and `elapsed_s`.

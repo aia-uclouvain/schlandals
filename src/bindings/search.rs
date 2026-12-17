@@ -58,7 +58,7 @@ impl From<Caching> for common::Caching {
 
 /// The settings of a search (see `schlandals::search::SearchConfig`): the heuristic, the
 /// caching, the epsilon of the approximation (0 for the exact count), a time limit in seconds
-/// and a memory limit in megabytes (`None` for none), limited discrepancy search, the
+/// and a memory limit of the cache in megabytes (`None` for none), limited discrepancy search, the
 /// approximation of the sub-problems and clause learning
 #[pyclass(module = "schlandals", frozen, get_all, from_py_object)]
 #[derive(Clone)]

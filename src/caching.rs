@@ -74,7 +74,18 @@ pub(crate) struct CacheKey {
     repr: Vec<u32>,
 }
 
-impl CacheKey {}
+impl CacheKey {
+    /// The bytes of the heap memory behind the key: its representation
+    pub(crate) fn heap_bytes(&self) -> usize {
+        self.repr.capacity() * std::mem::size_of::<u32>()
+    }
+
+    /// A key of the given representation, for the tests
+    #[cfg(test)]
+    pub(crate) fn of(repr: Vec<u32>) -> Self {
+        Self { hash: 0, repr }
+    }
+}
 
 impl Hash for CacheKey {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
