@@ -20,19 +20,17 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MUTATIONS = {
     "unit propagation: never count the deterministic variables of a body that became true": (
         "src/search_state.rs",
-        """        for clause in state.clauses_negative.iter(&self.trail) {
+        """        for clause in problem[variable].clauses_negative() {
             self.trail
                 .decrement_usize(self.clauses[clause.0].number_deterministic_in_body);
         }""",
-        """        for _clause in state.clauses_negative.iter(&self.trail) {}""",
+        """        for _clause in problem[variable].clauses_negative() {}""",
         None,
     ),
-    "reachability: no clause is ever false-reachable (everything looks unconstrained)": (
+    "reachability: the reachability stops at the clauses it starts from": (
         "src/propagator.rs",
-        """        if !self.clause_flags[clause.0].is_set(ClauseFlag::FalseReachable) {
-            self.clause_flags[clause.0].set(ClauseFlag::FalseReachable);""",
-        """        if false {
-            self.clause_flags[clause.0].set(ClauseFlag::FalseReachable);""",
+        """                if !flags[n.0].is_set(flag) {""",
+        """                if false {""",
         None,
     ),
     "components: clauses that share a distribution are not put in the same component": (
@@ -67,6 +65,20 @@ MUTATIONS = {
             uip.is_positive(),
         )];""",
         None,
+    ),
+    "implication graph: a deactivated clause stays in the active occurrences of its variables": (
+        "src/search_state.rs",
+        """        self.occurrences.remove(&mut self.trail, problem, clause);""",
+        "",
+        # A stale clause only makes the reachability keep more clauses, which the counts survive
+        ["--lib", "search_state::tests"],
+    ),
+    "occurrences: the entry moved by a removal keeps its old position": (
+        "src/occurrences.rs",
+        """                self.positions[self.entries[position].1 as usize] = position as u32;
+""",
+        "",
+        ["--lib", "occurrences::tests"],
     ),
     "caching: a clause that loses an unwatched literal is not marked modified (not in the key)": (
         "src/propagator.rs",

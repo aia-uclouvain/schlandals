@@ -32,7 +32,7 @@ impl<S: OrderedSemiring> BranchingDecision<S> for MinInDegree {
         let mut best_score = usize::MAX;
         for clause in component_extractor.component_iter(component) {
             if state.is_active(clause) {
-                let score = state.number_constrained_parents(clause);
+                let score = state.number_constrained_parents(g, clause);
                 if score < best_score
                     && let Some(d) = state.constrained_distribution(g, clause)
                 {
@@ -62,7 +62,7 @@ impl<S: OrderedSemiring> BranchingDecision<S> for MinOutDegree {
         let mut best_score = usize::MAX;
         for clause in component_extractor.component_iter(component) {
             if state.is_active(clause) {
-                let score = state.number_constrained_children(clause);
+                let score = state.number_constrained_children(g, clause);
                 if score < best_score
                     && let Some(d) = state.constrained_distribution(g, clause)
                 {
@@ -123,7 +123,7 @@ impl<S: OrderedSemiring> BranchingDecision<S> for MinMaxOccurrences {
             let score = g[d]
                 .iter_variables()
                 .filter(|v| !state.is_fixed(*v))
-                .map(|v| state.number_clauses(v))
+                .map(|v| state.number_clauses(g, v))
                 .max()
                 .unwrap();
             if score < best_score {

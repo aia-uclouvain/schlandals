@@ -20,7 +20,7 @@ import sys
 LAYERS = [
     ["common", "semiring", "sparse_set", "error", "diagnostics", "parallel"],
     ["modelling"],
-    ["search_state"],
+    ["occurrences", "search_state"],
     ["caching"],
     ["components"],
     ["propagator", "ac", "logger"],

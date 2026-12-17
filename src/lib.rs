@@ -42,6 +42,7 @@ pub mod error;
 pub mod learning;
 mod logger;
 pub mod modelling;
+mod occurrences;
 pub mod parallel;
 mod preprocess;
 mod propagator;

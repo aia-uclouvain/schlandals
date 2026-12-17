@@ -260,10 +260,10 @@ impl<S: OrderedSemiring> ComponentExtractor<S> {
                         }
                     }
                 }
-                for c in state.parents(clause) {
+                for c in state.parents(g, clause) {
                     self.exploration_stack.push(c);
                 }
-                for c in state.children(clause) {
+                for c in state.children(g, clause) {
                     self.exploration_stack.push(c);
                 }
             }

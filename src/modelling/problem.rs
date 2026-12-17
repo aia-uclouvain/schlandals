@@ -24,10 +24,6 @@ pub struct Problem {
     clauses: Vec<Clause>,
     /// Vector containing the distributions of the problem
     distributions: Vec<Distribution>,
-    /// Used by `add_clause` to link each existing clause at most once as a child (first) and as a
-    /// parent (second) of the new clause: holds the index of the last new clause it was linked to,
-    /// plus one.
-    link_marks: Vec<(usize, usize)>,
     /// The seed of the hash values of the variables and clauses (see `ProblemBuilder::with_seed`)
     seed: u64,
 }
@@ -42,7 +38,6 @@ impl Problem {
             variables,
             clauses: vec![],
             distributions: vec![],
-            link_marks: vec![],
             seed,
         }
     }
@@ -85,7 +80,7 @@ impl Problem {
         let has_probabilistic_head = literals
             .iter()
             .any(|l| l.is_positive() && self[l.to_variable()].is_probabilitic());
-        let mut clause = Clause::new(
+        let clause = Clause::new(
             cid.0,
             literals,
             number_deterministic_in_body,
@@ -103,41 +98,6 @@ impl Problem {
                 self.distributions[distribution.0].add_clause(cid);
             }
         }
-        // Link the clause to the others for the {f,t}-reachability propagation.
-        self.link_marks.resize(cid.0, (0, 0));
-        let mark = cid.0 + 1;
-        for literal in clause.iter().collect::<Vec<Literal>>() {
-            let variable = literal.to_variable();
-            if literal.is_positive() {
-                for child in self[variable]
-                    .clauses_negative()
-                    .iter()
-                    .copied()
-                    .filter(|c| c.0 != self.clauses.len())
-                    .collect::<Vec<ClauseIndex>>()
-                {
-                    if self.link_marks[child.0].0 != mark {
-                        self.link_marks[child.0].0 = mark;
-                        clause.add_child(child);
-                    }
-                    self.clauses[child.0].link_new_parent(cid);
-                }
-            } else {
-                for parent in self[variable]
-                    .clauses_positive()
-                    .iter()
-                    .copied()
-                    .filter(|c| c.0 != self.clauses.len())
-                    .collect::<Vec<ClauseIndex>>()
-                {
-                    if self.link_marks[parent.0].1 != mark {
-                        self.link_marks[parent.0].1 = mark;
-                        clause.add_parent(parent);
-                    }
-                    self.clauses[parent.0].link_new_child(cid);
-                }
-            }
-        }
         self.clauses.push(clause);
         cid
     }
@@ -148,13 +108,9 @@ impl Problem {
         for variable in self.variables.iter_mut() {
             variable.shrink_to_fit();
         }
-        for clause in self.clauses.iter_mut() {
-            clause.shrink_to_fit();
-        }
         for distribution in self.distributions.iter_mut() {
             distribution.shrink_to_fit();
         }
-        self.link_marks = vec![];
     }
 
     // --- REDUCTION AFTER PREPROCESSING --- //
@@ -201,17 +157,12 @@ impl Problem {
         }
         let clauses: Vec<Clause> = kept(self.clauses_iter(), clauses_map)
             .into_iter()
-            .map(|c| {
-                self[c].reduced(variables_map, clauses_map, |v| {
-                    variables[v.0].is_probabilitic()
-                })
-            })
+            .map(|c| self[c].reduced(variables_map, |v| variables[v.0].is_probabilitic()))
             .collect();
         Problem {
             variables,
             clauses,
             distributions,
-            link_marks: vec![],
             seed: self.seed,
         }
     }
@@ -418,27 +369,6 @@ mod tests {
             &clauses(&[1, 2])[..],
             problem[DistributionIndex(1)].clauses()
         );
-    }
-
-    #[test]
-    fn a_clause_is_linked_to_the_clauses_that_produce_and_use_its_head() {
-        let problem = two_paths();
-        // C1 uses 5, produced by C0 and C2; C3 uses 6, produced by C1.
-        assert_eq!(&clauses(&[0, 2])[..], problem[ClauseIndex(1)].parents());
-        assert_eq!(&clauses(&[3])[..], problem[ClauseIndex(1)].children());
-        assert_eq!(&clauses(&[1])[..], problem[ClauseIndex(0)].children());
-        assert_eq!(&clauses(&[1])[..], problem[ClauseIndex(2)].children());
-        assert_eq!(&clauses(&[1])[..], problem[ClauseIndex(3)].parents());
-        assert!(problem[ClauseIndex(0)].parents().is_empty());
-    }
-
-    #[test]
-    fn a_repeated_literal_does_not_repeat_the_links() {
-        let problem = two_paths_with(&[vec![6, -5, -5]]);
-        let c = ClauseIndex(4);
-        assert_eq!(&clauses(&[0, 2])[..], problem[c].parents());
-        assert_eq!(&[c][..], &problem[ClauseIndex(0)].children()[1..]);
-        assert_eq!(2, problem[ClauseIndex(0)].children().len());
     }
 
     #[test]

@@ -155,6 +155,9 @@ pub(crate) struct Propagator<S> {
     propagation_prob: (S, S),
     /// The state of clause learning, if it is enabled
     learning: Option<Learning>,
+    /// The clauses whose neighbours the reachability has still to visit, reused from one
+    /// propagation to the next
+    reachability_stack: Vec<ClauseIndex>,
 }
 
 impl<S: OrderedSemiring> Propagator<S> {
@@ -168,6 +171,7 @@ impl<S: OrderedSemiring> Propagator<S> {
             unconstrained_distributions: vec![],
             propagation_prob: (S::zero(), S::zero()),
             learning: None,
+            reachability_stack: vec![],
         }
     }
 
@@ -226,11 +230,12 @@ impl<S: OrderedSemiring> Propagator<S> {
     /// Adds a clause to be processed as unconstrained
     pub(crate) fn add_unconstrained_clause(
         &mut self,
+        g: &Problem,
         clause: ClauseIndex,
         state: &mut SearchState<S>,
     ) {
         if state.is_active(clause) {
-            state.deactivate(clause);
+            state.deactivate(g, clause);
             debug_assert!(!self.unconstrained_clauses.contains(&clause));
             self.unconstrained_clauses.push(clause);
         }
@@ -307,29 +312,19 @@ impl<S: OrderedSemiring> Propagator<S> {
         }
     }
 
-    /// Propagates all the unconstrained clauses in the unconstrained clauses stack. It actually updates the sparse-sets of
-    /// parents/children in the problem and, if necessary, computes the unconstrained probability of the distributions.
-    /// It returns the overall unconstrained probability of the component after the whole propagation.
+    /// Removes the clauses of the unconstrained clauses stack, deactivated by the propagation,
+    /// from the constraining clauses of their distributions.
     pub(crate) fn propagate_unconstrained_clauses(
         &mut self,
         g: &Problem,
         state: &mut SearchState<S>,
     ) {
         while let Some(clause) = self.unconstrained_clauses.pop() {
-            for parent in state.parents(clause).collect::<Vec<ClauseIndex>>() {
-                state.remove_child(parent, clause);
-            }
-            for child in state.children(clause).collect::<Vec<ClauseIndex>>() {
-                state.remove_parent(child, clause);
-            }
             debug_assert!(!self.unconstrained_clauses.contains(&clause));
-            for distribution in g[clause]
-                .iter_variables()
-                .filter(|v| g[*v].is_probabilitic())
-                .map(|v| g[v].distribution().unwrap())
-                .collect::<Vec<DistributionIndex>>()
-            {
-                state.remove_clause(distribution, clause);
+            for variable in g[clause].iter_variables() {
+                if let Some(distribution) = g[variable].distribution() {
+                    state.remove_clause(distribution, clause);
+                }
             }
         }
     }
@@ -391,10 +386,10 @@ impl<S: OrderedSemiring> Propagator<S> {
             // the modified clauses, and two sub-problems must not share one
             state.set_modified_occurrences(variable);
             if value {
-                state.deactivate_occurrences(variable, true, &mut self.unconstrained_clauses);
+                state.deactivate_occurrences(g, variable, true, &mut self.unconstrained_clauses);
             } else {
-                state.deactivate_occurrences(variable, false, &mut self.unconstrained_clauses);
-                state.set_head_f_reachable_of_positive_occurrences(variable);
+                state.deactivate_occurrences(g, variable, false, &mut self.unconstrained_clauses);
+                state.set_head_f_reachable_of_positive_occurrences(g, variable);
             }
 
             for i in (0..state.number_watchers(variable)).rev() {
@@ -431,11 +426,8 @@ impl<S: OrderedSemiring> Propagator<S> {
             if g[variable].is_probabilitic() {
                 let distribution = g[variable].distribution().unwrap();
                 if !value {
-                    for clause in state
-                        .positive_occurrences(variable)
-                        .collect::<Vec<ClauseIndex>>()
-                    {
-                        state.remove_clause(distribution, clause);
+                    for clause in g[variable].clauses_positive() {
+                        state.remove_clause(distribution, *clause);
                     }
                 }
                 if value {
@@ -460,13 +452,13 @@ impl<S: OrderedSemiring> Propagator<S> {
                     self.propagation_stack.push((v, true, Reason::LastValue));
                 }
             } else if value {
-                state.decrement_deterministic_in_body_of_negative_occurrences(variable);
+                state.decrement_deterministic_in_body_of_negative_occurrences(g, variable);
             }
         }
-        self.set_reachability(state, component, extractor);
+        self.set_reachability(g, state, component, extractor);
         for clause in extractor.component_iter(component) {
             if !self.clause_flags[clause.0].is_reachable() {
-                self.add_unconstrained_clause(clause, state);
+                self.add_unconstrained_clause(g, clause, state);
             }
         }
         self.propagate_unconstrained_clauses(g, state);
@@ -566,70 +558,70 @@ impl<S: OrderedSemiring> Propagator<S> {
         }
     }
 
-    /// Sets the clause to be t-reachable and recursively sets its children to be t-reachable. Notice
-    /// that we will never sets a clause that is not in the current components. Since the current components
-    /// contains all the constrained clauses reachable from the current clause, it contains all the children of the
-    /// clause. Since we juste unit-propagated the components, we only have to check for unconstrained clause to avoid unncessary
-    /// computations.
-    fn set_t_reachability(&mut self, state: &SearchState<S>, clause: ClauseIndex) {
-        if !self.clause_flags[clause.0].is_set(ClauseFlag::TrueReachable) {
-            self.clause_flags[clause.0].set(ClauseFlag::TrueReachable);
-            for child in state.children(clause) {
-                if state.is_active(child) {
-                    self.set_t_reachability(state, child);
-                }
+    /// Sets the clause to be t-reachable, and the active clauses below it in the implication
+    /// graph: its children, theirs, and so on. They are all in the current component, which holds
+    /// every active clause connected to its clauses.
+    fn set_t_reachability(&mut self, g: &Problem, state: &SearchState<S>, clause: ClauseIndex) {
+        self.reach(clause, ClauseFlag::TrueReachable, |c, visit| {
+            for child in state.children(g, c) {
+                visit(child);
             }
-        }
+        });
     }
 
-    /// Sets the clause to be f-reachable and recursively sets its parents to be f-reachable. Notice
-    /// that we will never sets a clause that is not in the current components. Since the current components
-    /// contains all the constrained clauses reachable from the current clause, it contains all the parents of the
-    /// clause. Since we juste unit-propagated the components, we only have to check for unconstrained clause to avoid unncessary
-    /// computations.
-    fn set_f_reachability(&mut self, state: &SearchState<S>, clause: ClauseIndex) {
-        if !self.clause_flags[clause.0].is_set(ClauseFlag::FalseReachable) {
-            self.clause_flags[clause.0].set(ClauseFlag::FalseReachable);
-            for parent in state.parents(clause) {
-                if state.is_active(parent) {
-                    self.set_f_reachability(state, parent);
-                }
+    /// Sets the clause to be f-reachable, and the active clauses above it in the implication
+    /// graph: its parents, theirs, and so on (see `set_t_reachability`).
+    fn set_f_reachability(&mut self, g: &Problem, state: &SearchState<S>, clause: ClauseIndex) {
+        self.reach(clause, ClauseFlag::FalseReachable, |c, visit| {
+            for parent in state.parents(g, c) {
+                visit(parent);
             }
+        });
+    }
+
+    /// Sets `flag` on `clause` and on the clauses that `neighbours` reaches from it, transitively:
+    /// `neighbours(c, visit)` calls `visit` on each neighbour of `c`. A depth-first search with
+    /// the stack of the propagator, which stops at the clauses that already have the flag.
+    fn reach(
+        &mut self,
+        clause: ClauseIndex,
+        flag: ClauseFlag,
+        neighbours: impl Fn(ClauseIndex, &mut dyn FnMut(ClauseIndex)),
+    ) {
+        if self.clause_flags[clause.0].is_set(flag) {
+            return;
+        }
+        self.clause_flags[clause.0].set(flag);
+        self.reachability_stack.push(clause);
+        while let Some(c) = self.reachability_stack.pop() {
+            let (flags, stack) = (&mut self.clause_flags, &mut self.reachability_stack);
+            neighbours(c, &mut |n| {
+                if !flags[n.0].is_set(flag) {
+                    flags[n.0].set(flag);
+                    stack.push(n);
+                }
+            });
         }
     }
 
     /// Sets the t-reachability and f-reachability for all clauses in the component
     fn set_reachability(
         &mut self,
-        state: &mut SearchState<S>,
+        g: &Problem,
+        state: &SearchState<S>,
         component: ComponentIndex,
         extractor: &ComponentExtractor<S>,
     ) {
-        // First we update the parents/child in the problem and clear the flags
         for clause in extractor.component_iter(component) {
             self.clause_flags[clause.0].clear();
-            for parent in state.parents(clause).collect::<Vec<ClauseIndex>>() {
-                if !state.is_active(parent) {
-                    state.remove_parent(clause, parent);
-                    state.remove_child(parent, clause);
-                }
-            }
-
-            for child in state.children(clause).collect::<Vec<ClauseIndex>>() {
-                if !state.is_active(child) {
-                    state.remove_child(clause, child);
-                    state.remove_parent(child, clause);
-                }
-            }
         }
-
         for clause in extractor.component_iter(component) {
             if state.is_active(clause) {
                 if state.is_head_f_reachable(clause) {
-                    self.set_f_reachability(state, clause);
+                    self.set_f_reachability(g, state, clause);
                 }
                 if !state.has_deterministic_in_body(clause) {
-                    self.set_t_reachability(state, clause);
+                    self.set_t_reachability(g, state, clause);
                 }
             }
         }
@@ -641,6 +633,7 @@ impl<S: OrderedSemiring> Propagator<S> {
 //  Inspired from @xgillard rsolve (https://www.github.com/xgillard/rsolve)
 
 /// Flags that a clause can take
+#[derive(Clone, Copy)]
 enum ClauseFlag {
     /// No flags
     Clear = 0,

@@ -205,7 +205,7 @@ mod tests {
         let problem = two_paths();
         let labels = two_paths_labels();
         let mut state = SearchState::new(&problem, &labels);
-        state.deactivate(c(0));
+        state.deactivate(&problem, c(0));
         let reduction = reduce(&problem, &state);
         let reduced = &reduction.problem;
         // C1, C2 and C3 become 0, 1 and 2; no variable or distribution is removed.
@@ -216,7 +216,12 @@ mod tests {
             vec![lit(6), lit(-5), lit(-3)],
             reduced[c(0)].literals().to_vec()
         );
-        assert_eq!(&[c(1)][..], reduced[c(0)].parents());
+        // The reduced graph: C2 = 5 <- 2, 4 (now 1) is the parent of C1 = 6 <- 5, 3 (now 0)
+        let reduced_state = SearchState::new(reduced, &labels);
+        assert_eq!(
+            vec![c(1)],
+            reduced_state.parents(reduced, c(0)).collect::<Vec<_>>()
+        );
         assert_eq!(&[c(1)][..], reduced[VariableIndex(4)].clauses_positive());
         // Variable 1 now appears in no clause, but its distribution is still constrained by C2.
         assert!(reduced[VariableIndex(0)].clauses_negative().is_empty());
@@ -229,7 +234,7 @@ mod tests {
         let labels = two_paths_labels();
         let mut state = SearchState::new(&problem, &labels);
         // 6 is false: the query C3 is satisfied, C1 = 6 <- 5, 3 loses its head.
-        state.deactivate(c(3));
+        state.deactivate(&problem, c(3));
         state.set_variable(&problem, VariableIndex(5), false);
         let reduction = reduce(&problem, &state);
         let reduced = &reduction.problem;
@@ -237,7 +242,9 @@ mod tests {
         assert_eq!(5, reduced.number_variables());
         assert_eq!(vec![lit(-5), lit(-3)], reduced[c(1)].literals().to_vec());
         assert_eq!(1, reduced[c(1)].initial_number_deterministic_in_body());
-        assert!(reduced[c(1)].children().is_empty());
+        let reduced_state = SearchState::new(reduced, &labels);
+        assert!(reduced_state.children(reduced, c(1)).next().is_none());
+        assert_eq!(0, reduced_state.number_constrained_children(reduced, c(1)));
     }
 
     #[test]
@@ -247,7 +254,7 @@ mod tests {
         let mut state = SearchState::new(&problem, &labels);
         // Value 1 of the first distribution is false, so C0 = 5 <- 1 is satisfied.
         state.set_variable(&problem, VariableIndex(0), false);
-        state.deactivate(c(0));
+        state.deactivate(&problem, c(0));
         let reduction = reduce(&problem, &state);
         let reduced = &reduction.problem;
         assert_eq!(5, reduced.number_variables());
@@ -267,8 +274,8 @@ mod tests {
         state.set_unconstrained(DistributionIndex(0));
         state.set_variable(&problem, VariableIndex(0), true);
         state.set_variable(&problem, VariableIndex(1), false);
-        state.deactivate(c(0));
-        state.deactivate(c(2));
+        state.deactivate(&problem, c(0));
+        state.deactivate(&problem, c(2));
         let reduction = reduce(&problem, &state);
         assert_eq!(vec![1], old_indices(&reduction.problem));
         assert_eq!(1, reduction.problem.number_distributions());
@@ -284,7 +291,7 @@ mod tests {
         let labels = two_paths_labels();
         let mut state = SearchState::new(&problem, &labels);
         for clause in problem.clauses_iter() {
-            state.deactivate(clause);
+            state.deactivate(&problem, clause);
         }
         state.set_variable(&problem, VariableIndex(0), true);
         let reduction = reduce(&problem, &state);

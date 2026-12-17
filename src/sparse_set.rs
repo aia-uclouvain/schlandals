@@ -92,6 +92,7 @@ where
     }
 
     /// Iterates over the current elements of the sparse-set
+    #[cfg(test)]
     pub(crate) fn iter(&self, state: &StateManager) -> impl Iterator<Item = T> + '_ {
         self.plain[0..self.len(state)].iter().copied()
     }

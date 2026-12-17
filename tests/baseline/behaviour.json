@@ -166,14 +166,14 @@
  "bayesian_networks/alarm_18.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.04322733342340491,
-  "or_nodes": 157,
+  "or_nodes": 154,
   "status": "ok",
   "ub": 0.043227333423421894
  },
  "bayesian_networks/alarm_19.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.8647675205969383,
-  "or_nodes": 157,
+  "or_nodes": 152,
   "status": "ok",
   "ub": 0.8647675205972333
  },
@@ -208,42 +208,42 @@
  "bayesian_networks/alarm_20.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.057306826910804166,
-  "or_nodes": 157,
+  "or_nodes": 155,
   "status": "ok",
   "ub": 0.057306826910825594
  },
  "bayesian_networks/alarm_21.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.03469811906868843,
-  "or_nodes": 157,
+  "or_nodes": 154,
   "status": "ok",
   "ub": 0.034698119068701835
  },
  "bayesian_networks/alarm_22.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.7151849139683146,
-  "or_nodes": 128,
+  "or_nodes": 129,
   "status": "ok",
   "ub": 0.7151849139685557
  },
  "bayesian_networks/alarm_23.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.062398044734457724,
-  "or_nodes": 128,
+  "or_nodes": 127,
   "status": "ok",
   "ub": 0.06239804473448059
  },
  "bayesian_networks/alarm_24.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.03136436856231945,
-  "or_nodes": 128,
+  "or_nodes": 129,
   "status": "ok",
   "ub": 0.03136436856233119
  },
  "bayesian_networks/alarm_25.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.1910524727347459,
-  "or_nodes": 128,
+  "or_nodes": 129,
   "status": "ok",
   "ub": 0.19105247273481324
  },
@@ -333,10 +333,10 @@
  },
  "bayesian_networks/alarm_29.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.027214448125104266,
-  "or_nodes": 15643,
+  "lb": 0.02721444812510431,
+  "or_nodes": 16402,
   "status": "ok",
-  "ub": 0.027214448125114817
+  "ub": 0.027214448125114792
  },
  "bayesian_networks/alarm_29.cnf|min-in-degree": {
   "and_nodes": 0,
@@ -362,7 +362,7 @@
  "bayesian_networks/alarm_3.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.11434097713178082,
-  "or_nodes": 392,
+  "or_nodes": 383,
   "status": "ok",
   "ub": 0.11434097713182123
  },
@@ -375,8 +375,8 @@
  },
  "bayesian_networks/alarm_30.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.25382315179531567,
-  "or_nodes": 15892,
+  "lb": 0.2538231517953158,
+  "or_nodes": 15452,
   "status": "ok",
   "ub": 0.2538231517954078
  },
@@ -390,7 +390,7 @@
  "bayesian_networks/alarm_31.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.21101820157231574,
-  "or_nodes": 16231,
+  "or_nodes": 16727,
   "status": "ok",
   "ub": 0.21101820157239076
  },
@@ -404,7 +404,7 @@
  "bayesian_networks/alarm_32.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.5079439985070976,
-  "or_nodes": 19630,
+  "or_nodes": 18069,
   "status": "ok",
   "ub": 0.5079439985072717
  },
@@ -432,9 +432,9 @@
  "bayesian_networks/alarm_4.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.7311038537790858,
-  "or_nodes": 392,
+  "or_nodes": 383,
   "status": "ok",
-  "ub": 0.7311038537793276
+  "ub": 0.7311038537793277
  },
  "bayesian_networks/alarm_4.cnf|min-out-degree": {
   "and_nodes": 0,
@@ -459,14 +459,14 @@
  },
  "bayesian_networks/alarm_5.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.15455496908897456,
-  "or_nodes": 394,
+  "lb": 0.1545549690889745,
+  "or_nodes": 389,
   "status": "ok",
   "ub": 0.15455496908902835
  },
  "bayesian_networks/alarm_5.cnf|min-out-degree": {
   "and_nodes": 0,
-  "lb": 0.15455496908897562,
+  "lb": 0.15455496908897567,
   "or_nodes": 269,
   "status": "ok",
   "ub": 0.15455496908902724
@@ -544,7 +544,7 @@
  "bayesian_networks/alarm_8.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.20692995861396735,
-  "or_nodes": 208,
+  "or_nodes": 205,
   "status": "ok",
   "ub": 0.2069299586140365
  },
@@ -818,16 +818,16 @@
  "bayesian_networks/andes_7.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.7034773655229648,
-  "or_nodes": 143,
+  "or_nodes": 182,
   "status": "ok",
-  "ub": 0.7034773655235846
+  "ub": 0.7034773655235844
  },
  "bayesian_networks/andes_7.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.703477365522965,
-  "or_nodes": 27,
+  "or_nodes": 39,
   "status": "ok",
-  "ub": 0.7034773655235845
+  "ub": 0.7034773655235843
  },
  "bayesian_networks/andes_7.cnf|min-max-occurrences": {
   "and_nodes": 0,
@@ -838,24 +838,24 @@
  },
  "bayesian_networks/andes_7.cnf|min-out-degree": {
   "and_nodes": 0,
-  "lb": 0.7034773655229646,
-  "or_nodes": 302,
+  "lb": 0.7034773655229644,
+  "or_nodes": 245,
   "status": "ok",
-  "ub": 0.7034773655235848
+  "ub": 0.703477365523585
  },
  "bayesian_networks/andes_8.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.29652263447659954,
-  "or_nodes": 157,
+  "lb": 0.2965226344766,
+  "or_nodes": 130,
   "status": "ok",
-  "ub": 0.2965226344768629
+  "ub": 0.29652263447686245
  },
  "bayesian_networks/andes_8.cnf|min-in-degree": {
   "and_nodes": 0,
-  "lb": 0.29652263447659954,
-  "or_nodes": 27,
+  "lb": 0.29652263447659966,
+  "or_nodes": 39,
   "status": "ok",
-  "ub": 0.2965226344768629
+  "ub": 0.29652263447686283
  },
  "bayesian_networks/andes_8.cnf|min-max-occurrences": {
   "and_nodes": 0,
@@ -867,7 +867,7 @@
  "bayesian_networks/andes_8.cnf|min-out-degree": {
   "and_nodes": 0,
   "lb": 0.29652263447660065,
-  "or_nodes": 308,
+  "or_nodes": 247,
   "status": "ok",
   "ub": 0.2965226344768618
  },
@@ -907,7 +907,7 @@
  "bayesian_networks/asia_1.cnf|min-out-degree": {
   "and_nodes": 0,
   "lb": 0.1102900399999972,
-  "or_nodes": 32,
+  "or_nodes": 24,
   "status": "ok",
   "ub": 0.11029004000000274
  },
@@ -935,14 +935,14 @@
  "bayesian_networks/asia_2.cnf|min-out-degree": {
   "and_nodes": 0,
   "lb": 0.889709959999986,
-  "or_nodes": 27,
+  "or_nodes": 24,
   "status": "ok",
   "ub": 0.8897099600000137
  },
  "bayesian_networks/asia_3.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.43597059999999055,
-  "or_nodes": 210,
+  "lb": 0.4359705999999905,
+  "or_nodes": 135,
   "status": "ok",
   "ub": 0.4359706000000092
  },
@@ -955,22 +955,22 @@
  },
  "bayesian_networks/asia_3.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.43597059999999055,
-  "or_nodes": 210,
+  "lb": 0.4359705999999905,
+  "or_nodes": 135,
   "status": "ok",
   "ub": 0.4359706000000092
  },
  "bayesian_networks/asia_3.cnf|min-out-degree": {
   "and_nodes": 0,
-  "lb": 0.43597059999999044,
-  "or_nodes": 593,
+  "lb": 0.43597059999999055,
+  "or_nodes": 497,
   "status": "ok",
   "ub": 0.4359706000000095
  },
  "bayesian_networks/asia_4.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.5640293999999884,
-  "or_nodes": 227,
+  "or_nodes": 132,
   "status": "ok",
   "ub": 0.5640294000000114
  },
@@ -984,21 +984,21 @@
  "bayesian_networks/asia_4.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.5640293999999884,
-  "or_nodes": 227,
+  "or_nodes": 132,
   "status": "ok",
   "ub": 0.5640294000000114
  },
  "bayesian_networks/asia_4.cnf|min-out-degree": {
   "and_nodes": 0,
-  "lb": 0.5640293999999892,
-  "or_nodes": 557,
+  "lb": 0.5640293999999894,
+  "or_nodes": 486,
   "status": "ok",
   "ub": 0.5640294000000105
  },
  "bayesian_networks/asia_dyspnea_false.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.5640293999999875,
-  "or_nodes": 359,
+  "lb": 0.5640293999999874,
+  "or_nodes": 205,
   "status": "ok",
   "ub": 0.5640294000000124
  },
@@ -1011,22 +1011,22 @@
  },
  "bayesian_networks/asia_dyspnea_false.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.5640293999999875,
-  "or_nodes": 359,
+  "lb": 0.5640293999999874,
+  "or_nodes": 205,
   "status": "ok",
   "ub": 0.5640294000000124
  },
  "bayesian_networks/asia_dyspnea_false.cnf|min-out-degree": {
   "and_nodes": 0,
   "lb": 0.5640293999999884,
-  "or_nodes": 1020,
+  "or_nodes": 962,
   "status": "ok",
   "ub": 0.5640294000000116
  },
  "bayesian_networks/asia_dyspnea_true.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.43597059999998994,
-  "or_nodes": 346,
+  "lb": 0.4359705999999899,
+  "or_nodes": 211,
   "status": "ok",
   "ub": 0.43597060000001003
  },
@@ -1039,17 +1039,17 @@
  },
  "bayesian_networks/asia_dyspnea_true.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.43597059999998994,
-  "or_nodes": 346,
+  "lb": 0.4359705999999899,
+  "or_nodes": 211,
   "status": "ok",
   "ub": 0.43597060000001003
  },
  "bayesian_networks/asia_dyspnea_true.cnf|min-out-degree": {
   "and_nodes": 0,
-  "lb": 0.4359705999999897,
-  "or_nodes": 1034,
+  "lb": 0.4359705999999898,
+  "or_nodes": 1005,
   "status": "ok",
-  "ub": 0.43597060000001014
+  "ub": 0.4359706000000102
  },
  "bayesian_networks/asia_xray_false.cnf|min-domain": {
   "and_nodes": 0,
@@ -1075,7 +1075,7 @@
  "bayesian_networks/asia_xray_false.cnf|min-out-degree": {
   "and_nodes": 0,
   "lb": 0.8897099599999848,
-  "or_nodes": 27,
+  "or_nodes": 24,
   "status": "ok",
   "ub": 0.889709960000015
  },
@@ -1103,7 +1103,7 @@
  "bayesian_networks/asia_xray_true.cnf|min-out-degree": {
   "and_nodes": 0,
   "lb": 0.11029003999999706,
-  "or_nodes": 32,
+  "or_nodes": 24,
   "status": "ok",
   "ub": 0.11029004000000289
  },
@@ -1217,12 +1217,12 @@
   "lb": 0.6959294999999905,
   "or_nodes": 100,
   "status": "ok",
-  "ub": 0.6959295000000093
+  "ub": 0.6959295000000094
  },
  "bayesian_networks/child_1.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.28666862387745506,
-  "or_nodes": 23,
+  "lb": 0.286668623877455,
+  "or_nodes": 22,
   "status": "ok",
   "ub": 0.2866686238775456
  },
@@ -1243,14 +1243,14 @@
  "bayesian_networks/child_1.cnf|min-out-degree": {
   "and_nodes": 0,
   "lb": 0.2866686238774537,
-  "or_nodes": 29,
+  "or_nodes": 38,
   "status": "ok",
   "ub": 0.28666862387754705
  },
  "bayesian_networks/child_10.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.2565046533935574,
-  "or_nodes": 363,
+  "or_nodes": 373,
   "status": "ok",
   "ub": 0.25650465339364314
  },
@@ -1263,21 +1263,21 @@
  },
  "bayesian_networks/child_10.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.2565046533935567,
-  "or_nodes": 309,
+  "lb": 0.2565046533935566,
+  "or_nodes": 363,
   "status": "ok",
-  "ub": 0.2565046533936438
+  "ub": 0.2565046533936439
  },
  "bayesian_networks/child_10.cnf|min-out-degree": {
   "and_nodes": 0,
-  "lb": 0.25650465339355627,
-  "or_nodes": 389,
+  "lb": 0.2565046533935561,
+  "or_nodes": 445,
   "status": "ok",
-  "ub": 0.25650465339364426
+  "ub": 0.2565046533936443
  },
  "bayesian_networks/child_11.cnf|min-in-degree": {
   "and_nodes": 0,
-  "lb": 0.24757780881294122,
+  "lb": 0.2475778088129414,
   "or_nodes": 36,
   "status": "ok",
   "ub": 0.2475778088130267
@@ -1291,10 +1291,10 @@
  },
  "bayesian_networks/child_13.cnf|min-in-degree": {
   "and_nodes": 0,
-  "lb": 0.21606916843518476,
+  "lb": 0.21606916843518487,
   "or_nodes": 36,
   "status": "ok",
-  "ub": 0.2160691684352587
+  "ub": 0.21606916843525859
  },
  "bayesian_networks/child_14.cnf|min-in-degree": {
   "and_nodes": 0,
@@ -1305,10 +1305,10 @@
  },
  "bayesian_networks/child_15.cnf|min-in-degree": {
   "and_nodes": 0,
-  "lb": 0.1546524267497379,
+  "lb": 0.15465242674973786,
   "or_nodes": 36,
   "status": "ok",
-  "ub": 0.1546524267497916
+  "ub": 0.15465242674979163
  },
  "bayesian_networks/child_16.cnf|min-domain": {
   "and_nodes": 0,
@@ -1320,51 +1320,51 @@
  "bayesian_networks/child_16.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.25651907542984254,
-  "or_nodes": 30,
+  "or_nodes": 27,
   "status": "ok",
   "ub": 0.256519075429928
  },
  "bayesian_networks/child_16.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.25651907542984265,
-  "or_nodes": 395,
+  "lb": 0.2565190754298426,
+  "or_nodes": 360,
   "status": "ok",
-  "ub": 0.25651907542992786
+  "ub": 0.2565190754299279
  },
  "bayesian_networks/child_16.cnf|min-out-degree": {
   "and_nodes": 0,
-  "lb": 0.2565190754298417,
-  "or_nodes": 21442,
+  "lb": 0.2565190754298416,
+  "or_nodes": 19438,
   "status": "ok",
   "ub": 0.2565190754299289
  },
  "bayesian_networks/child_17.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.7434809245699969,
-  "or_nodes": 14955,
+  "or_nodes": 14962,
   "status": "ok",
   "ub": 0.743480924570235
  },
  "bayesian_networks/child_17.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.7434809245699961,
-  "or_nodes": 30,
+  "or_nodes": 27,
   "status": "ok",
   "ub": 0.7434809245702353
  },
  "bayesian_networks/child_17.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.7434809245699975,
-  "or_nodes": 301,
+  "lb": 0.7434809245699976,
+  "or_nodes": 335,
   "status": "ok",
   "ub": 0.7434809245702341
  },
  "bayesian_networks/child_17.cnf|min-out-degree": {
   "and_nodes": 0,
-  "lb": 0.7434809245699954,
-  "or_nodes": 21079,
+  "lb": 0.7434809245699953,
+  "or_nodes": 18955,
   "status": "ok",
-  "ub": 0.7434809245702363
+  "ub": 0.7434809245702362
  },
  "bayesian_networks/child_18.cnf|min-domain": {
   "and_nodes": 0,
@@ -1383,23 +1383,23 @@
  "bayesian_networks/child_18.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.648991835549894,
-  "or_nodes": 2685,
+  "or_nodes": 2703,
   "status": "ok",
   "ub": 0.6489918355501076
  },
  "bayesian_networks/child_18.cnf|min-out-degree": {
   "and_nodes": 0,
-  "lb": 0.6489918355498905,
-  "or_nodes": 45364,
+  "lb": 0.6489918355498904,
+  "or_nodes": 45474,
   "status": "ok",
   "ub": 0.6489918355501111
  },
  "bayesian_networks/child_19.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.17952306158096923,
+  "lb": 0.17952306158096917,
   "or_nodes": 52479,
   "status": "ok",
-  "ub": 0.17952306158103132
+  "ub": 0.17952306158103137
  },
  "bayesian_networks/child_19.cnf|min-in-degree": {
   "and_nodes": 0,
@@ -1411,16 +1411,16 @@
  "bayesian_networks/child_19.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.17952306158096926,
-  "or_nodes": 2749,
+  "or_nodes": 2703,
   "status": "ok",
   "ub": 0.1795230615810311
  },
  "bayesian_networks/child_19.cnf|min-out-degree": {
   "and_nodes": 0,
-  "lb": 0.17952306158096853,
-  "or_nodes": 44616,
+  "lb": 0.17952306158096862,
+  "or_nodes": 46028,
   "status": "ok",
-  "ub": 0.17952306158103187
+  "ub": 0.1795230615810318
  },
  "bayesian_networks/child_2.cnf|min-domain": {
   "and_nodes": 0,
@@ -1446,16 +1446,16 @@
  "bayesian_networks/child_2.cnf|min-out-degree": {
   "and_nodes": 0,
   "lb": 0.7133313761223863,
-  "or_nodes": 27,
+  "or_nodes": 30,
   "status": "ok",
   "ub": 0.7133313761226152
  },
  "bayesian_networks/child_20.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.17148510286897076,
+  "lb": 0.17148510286897073,
   "or_nodes": 52479,
   "status": "ok",
-  "ub": 0.1714851028690297
+  "ub": 0.17148510286902974
  },
  "bayesian_networks/child_20.cnf|min-in-degree": {
   "and_nodes": 0,
@@ -1467,63 +1467,63 @@
  "bayesian_networks/child_20.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.17148510286897142,
-  "or_nodes": 2685,
+  "or_nodes": 2703,
   "status": "ok",
-  "ub": 0.17148510286902896
+  "ub": 0.171485102869029
  },
  "bayesian_networks/child_20.cnf|min-out-degree": {
   "and_nodes": 0,
-  "lb": 0.17148510286896992,
-  "or_nodes": 45158,
+  "lb": 0.17148510286897,
+  "or_nodes": 44609,
   "status": "ok",
-  "ub": 0.1714851028690304
+  "ub": 0.17148510286903035
  },
  "bayesian_networks/child_3.cnf|min-in-degree": {
   "and_nodes": 0,
-  "lb": 0.3714316465154834,
-  "or_nodes": 215,
+  "lb": 0.3714316465154835,
+  "or_nodes": 201,
   "status": "ok",
   "ub": 0.37143164651561106
  },
  "bayesian_networks/child_4.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.4886932367510854,
-  "or_nodes": 215,
+  "or_nodes": 201,
   "status": "ok",
-  "ub": 0.48869323675125087
+  "ub": 0.4886932367512506
  },
  "bayesian_networks/child_5.cnf|min-in-degree": {
   "and_nodes": 0,
-  "lb": 0.139875116733261,
-  "or_nodes": 210,
+  "lb": 0.13987511673326095,
+  "or_nodes": 201,
   "status": "ok",
-  "ub": 0.13987511673331104
+  "ub": 0.1398751167333111
  },
  "bayesian_networks/child_6.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.3527601320819976,
-  "or_nodes": 43,
+  "or_nodes": 39,
   "status": "ok",
-  "ub": 0.35276013208211704
+  "ub": 0.352760132082117
  },
  "bayesian_networks/child_7.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.4922585022134916,
-  "or_nodes": 43,
+  "or_nodes": 39,
   "status": "ok",
-  "ub": 0.4922585022136557
+  "ub": 0.49225850221365564
  },
  "bayesian_networks/child_8.cnf|min-in-degree": {
   "and_nodes": 0,
-  "lb": 0.15498136570434332,
-  "or_nodes": 43,
+  "lb": 0.1549813657043433,
+  "or_nodes": 39,
   "status": "ok",
-  "ub": 0.1549813657043971
+  "ub": 0.15498136570439716
  },
  "bayesian_networks/child_9.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.7434953466062806,
-  "or_nodes": 370,
+  "lb": 0.7434953466062805,
+  "or_nodes": 359,
   "status": "ok",
   "ub": 0.743495346606521
  },
@@ -1536,22 +1536,22 @@
  },
  "bayesian_networks/child_9.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.7434953466062794,
-  "or_nodes": 309,
+  "lb": 0.7434953466062793,
+  "or_nodes": 363,
   "status": "ok",
-  "ub": 0.743495346606522
+  "ub": 0.7434953466065222
  },
  "bayesian_networks/child_9.cnf|min-out-degree": {
   "and_nodes": 0,
   "lb": 0.7434953466062788,
-  "or_nodes": 433,
+  "or_nodes": 435,
   "status": "ok",
   "ub": 0.7434953466065227
  },
  "bayesian_networks/earthquake_1.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.06369706999999876,
-  "or_nodes": 10,
+  "or_nodes": 9,
   "status": "ok",
   "ub": 0.06369707000000124
  },
@@ -1565,7 +1565,7 @@
  "bayesian_networks/earthquake_1.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.06369706999999876,
-  "or_nodes": 10,
+  "or_nodes": 9,
   "status": "ok",
   "ub": 0.06369707000000124
  },
@@ -1579,7 +1579,7 @@
  "bayesian_networks/earthquake_2.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.9363029299999874,
-  "or_nodes": 10,
+  "or_nodes": 9,
   "status": "ok",
   "ub": 0.9363029300000122
  },
@@ -1593,7 +1593,7 @@
  "bayesian_networks/earthquake_2.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.9363029299999874,
-  "or_nodes": 10,
+  "or_nodes": 9,
   "status": "ok",
   "ub": 0.9363029300000122
  },
@@ -1606,10 +1606,10 @@
  },
  "bayesian_networks/earthquake_3.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.02111879799999955,
-  "or_nodes": 10,
+  "lb": 0.021118797999999533,
+  "or_nodes": 9,
   "status": "ok",
-  "ub": 0.02111879800000047
+  "ub": 0.021118798000000487
  },
  "bayesian_networks/earthquake_3.cnf|min-in-degree": {
   "and_nodes": 0,
@@ -1620,22 +1620,22 @@
  },
  "bayesian_networks/earthquake_3.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.02111879799999955,
-  "or_nodes": 10,
+  "lb": 0.021118797999999533,
+  "or_nodes": 9,
   "status": "ok",
-  "ub": 0.02111879800000047
+  "ub": 0.021118798000000487
  },
  "bayesian_networks/earthquake_3.cnf|min-out-degree": {
   "and_nodes": 0,
   "lb": 0.02111879799999938,
   "or_nodes": 100,
   "status": "ok",
-  "ub": 0.0211187980000006
+  "ub": 0.021118798000000612
  },
  "bayesian_networks/earthquake_4.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.9788812019999868,
-  "or_nodes": 10,
+  "or_nodes": 9,
   "status": "ok",
   "ub": 0.9788812020000127
  },
@@ -1649,7 +1649,7 @@
  "bayesian_networks/earthquake_4.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.9788812019999868,
-  "or_nodes": 10,
+  "or_nodes": 9,
   "status": "ok",
   "ub": 0.9788812020000127
  },
@@ -1915,7 +1915,7 @@
  "bayesian_networks/hailfinder_22.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.2249745870997063,
-  "or_nodes": 2049,
+  "or_nodes": 2050,
   "status": "ok",
   "ub": 0.22497458710029566
  },
@@ -2500,6 +2500,13 @@
   "status": "ok",
   "ub": 0.5276147509006796
  },
+ "bayesian_networks/hailfinder_48.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.5276147508993069,
+  "or_nodes": 67785,
+  "status": "ok",
+  "ub": 0.5276147509006979
+ },
  "bayesian_networks/hailfinder_49.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.4723852490993986,
@@ -2523,8 +2530,8 @@
  },
  "bayesian_networks/hailfinder_49.cnf|min-out-degree": {
   "and_nodes": 0,
-  "lb": 0.47238524909937807,
-  "or_nodes": 25775,
+  "lb": 0.4723852490993781,
+  "or_nodes": 26161,
   "status": "ok",
   "ub": 0.4723852491006262
  },
@@ -2551,7 +2558,7 @@
  },
  "bayesian_networks/hailfinder_50.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.22296311549970807,
+  "lb": 0.222963115499708,
   "or_nodes": 7537,
   "status": "ok",
   "ub": 0.22296311550029405
@@ -2635,10 +2642,10 @@
  },
  "bayesian_networks/hailfinder_54.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.13899508469981733,
+  "lb": 0.1389950846998172,
   "or_nodes": 3018,
   "status": "ok",
-  "ub": 0.13899508470018407
+  "ub": 0.1389950847001842
  },
  "bayesian_networks/hailfinder_54.cnf|min-in-degree": {
   "and_nodes": 0,
@@ -2656,7 +2663,7 @@
  },
  "bayesian_networks/hailfinder_55.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.16141803939978897,
+  "lb": 0.16141803939978905,
   "or_nodes": 93,
   "status": "ok",
   "ub": 0.16141803940021246
@@ -2776,14 +2783,14 @@
  "bayesian_networks/hepar2_1.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.03862675289910942,
-  "or_nodes": 24,
+  "or_nodes": 26,
   "status": "ok",
   "ub": 0.03862675289921392
  },
  "bayesian_networks/hepar2_1.cnf|min-out-degree": {
   "and_nodes": 0,
   "lb": 0.03862675289910937,
-  "or_nodes": 192,
+  "or_nodes": 195,
   "status": "ok",
   "ub": 0.038626752899213954
  },
@@ -2851,11 +2858,11 @@
   "ub": 0.4177140676370858
  },
  "bayesian_networks/hepar2_12.cnf|min-max-occurrences": {
-  "and_nodes": 18,
-  "lb": 0.4177140676359567,
-  "or_nodes": 100101,
+  "and_nodes": 28,
+  "lb": 0.4177140676359568,
+  "or_nodes": 20621,
   "status": "ok",
-  "ub": 0.4177140676370861
+  "ub": 0.417714067637086
  },
  "bayesian_networks/hepar2_13.cnf|min-in-degree": {
   "and_nodes": 0,
@@ -2865,25 +2872,25 @@
   "ub": 0.5822855623642765
  },
  "bayesian_networks/hepar2_13.cnf|min-max-occurrences": {
-  "and_nodes": 26,
-  "lb": 0.5822855623627039,
-  "or_nodes": 31315,
+  "and_nodes": 41,
+  "lb": 0.5822855623627038,
+  "or_nodes": 15235,
   "status": "ok",
   "ub": 0.5822855623642771
  },
  "bayesian_networks/hepar2_14.cnf|min-in-degree": {
   "and_nodes": 0,
-  "lb": 0.38140315274826964,
+  "lb": 0.38140315274826997,
   "or_nodes": 221,
   "status": "ok",
-  "ub": 0.3814031527493059
+  "ub": 0.3814031527493057
  },
  "bayesian_networks/hepar2_15.cnf|min-in-degree": {
   "and_nodes": 0,
-  "lb": 0.6185964772503862,
+  "lb": 0.6185964772503867,
   "or_nodes": 221,
   "status": "ok",
-  "ub": 0.618596477252062
+  "ub": 0.6185964772520618
  },
  "bayesian_networks/hepar2_2.cnf|min-domain": {
   "and_nodes": 0,
@@ -2902,23 +2909,23 @@
  "bayesian_networks/hepar2_2.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.04434918418932572,
-  "or_nodes": 25,
+  "or_nodes": 27,
   "status": "ok",
   "ub": 0.04434918418944584
  },
  "bayesian_networks/hepar2_2.cnf|min-out-degree": {
   "and_nodes": 0,
   "lb": 0.044349184189325805,
-  "or_nodes": 194,
+  "or_nodes": 195,
   "status": "ok",
   "ub": 0.044349184189445764
  },
  "bayesian_networks/hepar2_21.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.2258800571964649,
-  "or_nodes": 592,
+  "lb": 0.22588005719646495,
+  "or_nodes": 596,
   "status": "ok",
-  "ub": 0.22588005719707457
+  "ub": 0.2258800571970745
  },
  "bayesian_networks/hepar2_21.cnf|min-in-degree": {
   "and_nodes": 0,
@@ -2937,16 +2944,16 @@
  "bayesian_networks/hepar2_21.cnf|min-out-degree": {
   "and_nodes": 0,
   "lb": 0.2258800571964646,
-  "or_nodes": 1855,
+  "or_nodes": 1858,
   "status": "ok",
   "ub": 0.22588005719707477
  },
  "bayesian_networks/hepar2_22.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.7741195728021997,
-  "or_nodes": 616,
+  "lb": 0.7741195728021998,
+  "or_nodes": 591,
   "status": "ok",
-  "ub": 0.7741195728042845
+  "ub": 0.7741195728042843
  },
  "bayesian_networks/hepar2_22.cnf|min-in-degree": {
   "and_nodes": 0,
@@ -2965,16 +2972,16 @@
  "bayesian_networks/hepar2_22.cnf|min-out-degree": {
   "and_nodes": 0,
   "lb": 0.7741195728022002,
-  "or_nodes": 1858,
+  "or_nodes": 1856,
   "status": "ok",
   "ub": 0.7741195728042841
  },
  "bayesian_networks/hepar2_23.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.0716900705112523,
-  "or_nodes": 594,
+  "lb": 0.07169007051125235,
+  "or_nodes": 587,
   "status": "ok",
-  "ub": 0.07169007051144649
+  "ub": 0.07169007051144644
  },
  "bayesian_networks/hepar2_23.cnf|min-in-degree": {
   "and_nodes": 0,
@@ -2993,16 +3000,16 @@
  "bayesian_networks/hepar2_23.cnf|min-out-degree": {
   "and_nodes": 0,
   "lb": 0.07169007051125245,
-  "or_nodes": 1855,
+  "or_nodes": 1857,
   "status": "ok",
   "ub": 0.07169007051144634
  },
  "bayesian_networks/hepar2_24.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.9283095594874138,
-  "or_nodes": 616,
+  "lb": 0.9283095594874137,
+  "or_nodes": 586,
   "status": "ok",
-  "ub": 0.9283095594899112
+  "ub": 0.9283095594899111
  },
  "bayesian_networks/hepar2_24.cnf|min-in-degree": {
   "and_nodes": 0,
@@ -3021,16 +3028,16 @@
  "bayesian_networks/hepar2_24.cnf|min-out-degree": {
   "and_nodes": 0,
   "lb": 0.9283095594874143,
-  "or_nodes": 1858,
+  "or_nodes": 1861,
   "status": "ok",
   "ub": 0.9283095594899108
  },
  "bayesian_networks/hepar2_25.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.21994146545163912,
-  "or_nodes": 61176,
+  "lb": 0.21994146545163942,
+  "or_nodes": 61192,
   "status": "ok",
-  "ub": 0.21994146545223522
+  "ub": 0.2199414654522351
  },
  "bayesian_networks/hepar2_25.cnf|min-in-degree": {
   "and_nodes": 0,
@@ -3042,21 +3049,21 @@
  "bayesian_networks/hepar2_25.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.2199414654516397,
-  "or_nodes": 109,
+  "or_nodes": 116,
   "status": "ok",
   "ub": 0.21994146545223467
  },
  "bayesian_networks/hepar2_25.cnf|min-out-degree": {
   "and_nodes": 0,
-  "lb": 0.21994146545163945,
-  "or_nodes": 95744,
+  "lb": 0.2199414654516395,
+  "or_nodes": 96970,
   "status": "ok",
   "ub": 0.21994146545223492
  },
  "bayesian_networks/hepar2_26.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.780058164547023,
-  "or_nodes": 61184,
+  "lb": 0.7800581645470229,
+  "or_nodes": 61190,
   "status": "ok",
   "ub": 0.7800581645491265
  },
@@ -3069,29 +3076,29 @@
  },
  "bayesian_networks/hepar2_26.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.7800581645470228,
-  "or_nodes": 104,
+  "lb": 0.780058164547023,
+  "or_nodes": 178,
   "status": "ok",
-  "ub": 0.7800581645491265
+  "ub": 0.7800581645491262
  },
  "bayesian_networks/hepar2_26.cnf|min-out-degree": {
   "and_nodes": 0,
   "lb": 0.7800581645470229,
-  "or_nodes": 95660,
+  "or_nodes": 97427,
   "status": "ok",
   "ub": 0.7800581645491265
  },
  "bayesian_networks/hepar2_27.cnf|min-in-degree": {
   "and_nodes": 0,
-  "lb": 0.14109548252332693,
-  "or_nodes": 336,
+  "lb": 0.141095482523327,
+  "or_nodes": 205,
   "status": "ok",
-  "ub": 0.14109548252371248
+  "ub": 0.14109548252371235
  },
  "bayesian_networks/hepar2_28.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.8589041474753338,
-  "or_nodes": 336,
+  "or_nodes": 205,
   "status": "ok",
   "ub": 0.8589041474776509
  },
@@ -3111,15 +3118,15 @@
  },
  "bayesian_networks/hepar2_3.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.9170236929102309,
+  "lb": 0.9170236929102308,
   "or_nodes": 26,
   "status": "ok",
-  "ub": 0.9170236929126983
+  "ub": 0.9170236929126984
  },
  "bayesian_networks/hepar2_3.cnf|min-out-degree": {
   "and_nodes": 0,
   "lb": 0.9170236929102308,
-  "or_nodes": 193,
+  "or_nodes": 192,
   "status": "ok",
   "ub": 0.9170236929126983
  },
@@ -3182,56 +3189,56 @@
  "bayesian_networks/hepar2_33.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.11931840135705842,
-  "or_nodes": 336,
+  "or_nodes": 205,
   "status": "ok",
   "ub": 0.11931840135738582
  },
  "bayesian_networks/hepar2_34.cnf|min-in-degree": {
   "and_nodes": 0,
-  "lb": 0.8806812286416024,
-  "or_nodes": 336,
+  "lb": 0.8806812286416023,
+  "or_nodes": 205,
   "status": "ok",
   "ub": 0.8806812286439776
  },
  "bayesian_networks/hepar2_38.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.1364312797121716,
-  "or_nodes": 290,
+  "or_nodes": 254,
   "status": "ok",
-  "ub": 0.13643127971254426
+  "ub": 0.1364312797125442
  },
  "bayesian_networks/hepar2_39.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.8635683502864894,
-  "or_nodes": 290,
+  "or_nodes": 254,
   "status": "ok",
-  "ub": 0.8635683502888191
+  "ub": 0.863568350288819
  },
  "bayesian_networks/hepar2_4.cnf|min-in-degree": {
   "and_nodes": 0,
-  "lb": 0.5521796002568301,
-  "or_nodes": 347,
+  "lb": 0.55217960025683,
+  "or_nodes": 375,
   "status": "ok",
   "ub": 0.5521796002583239
  },
  "bayesian_networks/hepar2_40.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.22288832758927718,
-  "or_nodes": 305,
+  "or_nodes": 159,
   "status": "ok",
-  "ub": 0.2228883275898825
+  "ub": 0.22288832758988256
  },
  "bayesian_networks/hepar2_41.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.7771113024093832,
-  "or_nodes": 305,
+  "or_nodes": 159,
   "status": "ok",
   "ub": 0.7771113024114813
  },
  "bayesian_networks/hepar2_5.cnf|min-in-degree": {
   "and_nodes": 0,
-  "lb": 0.44782002974182916,
-  "or_nodes": 347,
+  "lb": 0.44782002974182905,
+  "or_nodes": 375,
   "status": "ok",
   "ub": 0.4478200297430409
  },
@@ -3322,21 +3329,21 @@
  "bayesian_networks/hepar2_62.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.051542856971093565,
-  "or_nodes": 2149,
+  "or_nodes": 419,
   "status": "ok",
-  "ub": 0.051542856971235916
+  "ub": 0.05154285697123594
  },
  "bayesian_networks/hepar2_63.cnf|min-in-degree": {
   "and_nodes": 0,
-  "lb": 0.1987035240580878,
-  "or_nodes": 2149,
+  "lb": 0.1987035240580879,
+  "or_nodes": 419,
   "status": "ok",
-  "ub": 0.19870352405863115
+  "ub": 0.19870352405863104
  },
  "bayesian_networks/hepar2_64.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.7497532489694733,
-  "or_nodes": 2149,
+  "or_nodes": 419,
   "status": "ok",
   "ub": 0.7497532489715021
  },
@@ -3345,7 +3352,7 @@
   "lb": 0.01826570277231629,
   "or_nodes": 93,
   "status": "ok",
-  "ub": 0.018265702772366547
+  "ub": 0.018265702772366565
  },
  "bayesian_networks/hepar2_66.cnf|min-in-degree": {
   "and_nodes": 0,
@@ -3356,29 +3363,29 @@
  },
  "bayesian_networks/hepar2_67.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.27475518349831063,
+  "lb": 0.27475518349831046,
   "or_nodes": 33,
   "status": "ok",
-  "ub": 0.2747551834990508
+  "ub": 0.27475518349905087
  },
  "bayesian_networks/hepar2_67.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.27475518349831035,
-  "or_nodes": 15,
+  "or_nodes": 13,
   "status": "ok",
   "ub": 0.2747551834990509
  },
  "bayesian_networks/hepar2_67.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.27475518349831063,
+  "lb": 0.27475518349831046,
   "or_nodes": 33,
   "status": "ok",
-  "ub": 0.2747551834990508
+  "ub": 0.27475518349905087
  },
  "bayesian_networks/hepar2_67.cnf|min-out-degree": {
   "and_nodes": 0,
   "lb": 0.2747551834983104,
-  "or_nodes": 3408,
+  "or_nodes": 3315,
   "status": "ok",
   "ub": 0.274755183499051
  },
@@ -3387,12 +3394,12 @@
   "lb": 0.7252444465003556,
   "or_nodes": 33,
   "status": "ok",
-  "ub": 0.7252444465023068
+  "ub": 0.7252444465023069
  },
  "bayesian_networks/hepar2_68.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.7252444465003562,
-  "or_nodes": 15,
+  "or_nodes": 13,
   "status": "ok",
   "ub": 0.7252444465023062
  },
@@ -3401,12 +3408,12 @@
   "lb": 0.7252444465003556,
   "or_nodes": 33,
   "status": "ok",
-  "ub": 0.7252444465023068
+  "ub": 0.7252444465023069
  },
  "bayesian_networks/hepar2_68.cnf|min-out-degree": {
   "and_nodes": 0,
-  "lb": 0.7252444465003554,
-  "or_nodes": 3406,
+  "lb": 0.7252444465003552,
+  "or_nodes": 3306,
   "status": "ok",
   "ub": 0.7252444465023072
  },
@@ -3415,12 +3422,12 @@
   "lb": 0.2904027850078623,
   "or_nodes": 33,
   "status": "ok",
-  "ub": 0.2904027850086449
+  "ub": 0.29040278500864497
  },
  "bayesian_networks/hepar2_69.cnf|min-in-degree": {
   "and_nodes": 0,
-  "lb": 0.2904027850078623,
-  "or_nodes": 15,
+  "lb": 0.2904027850078622,
+  "or_nodes": 13,
   "status": "ok",
   "ub": 0.29040278500864497
  },
@@ -3429,12 +3436,12 @@
   "lb": 0.2904027850078623,
   "or_nodes": 33,
   "status": "ok",
-  "ub": 0.2904027850086449
+  "ub": 0.29040278500864497
  },
  "bayesian_networks/hepar2_69.cnf|min-out-degree": {
   "and_nodes": 0,
   "lb": 0.2904027850078621,
-  "or_nodes": 3408,
+  "or_nodes": 3315,
   "status": "ok",
   "ub": 0.2904027850086452
  },
@@ -3443,12 +3450,12 @@
   "lb": 0.7095968449908038,
   "or_nodes": 33,
   "status": "ok",
-  "ub": 0.7095968449927127
+  "ub": 0.7095968449927128
  },
  "bayesian_networks/hepar2_70.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.7095968449908043,
-  "or_nodes": 15,
+  "or_nodes": 13,
   "status": "ok",
   "ub": 0.7095968449927123
  },
@@ -3457,33 +3464,33 @@
   "lb": 0.7095968449908038,
   "or_nodes": 33,
   "status": "ok",
-  "ub": 0.7095968449927127
+  "ub": 0.7095968449927128
  },
  "bayesian_networks/hepar2_70.cnf|min-out-degree": {
   "and_nodes": 0,
   "lb": 0.7095968449908033,
-  "or_nodes": 3406,
+  "or_nodes": 3306,
   "status": "ok",
-  "ub": 0.7095968449927132
+  "ub": 0.7095968449927131
  },
  "bayesian_networks/hepar2_75.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.2133291070907263,
-  "or_nodes": 336,
+  "or_nodes": 205,
   "status": "ok",
-  "ub": 0.21332910709130698
+  "ub": 0.21332910709130695
  },
  "bayesian_networks/hepar2_76.cnf|min-in-degree": {
   "and_nodes": 0,
-  "lb": 0.7866705229079338,
-  "or_nodes": 336,
+  "lb": 0.7866705229079337,
+  "or_nodes": 205,
   "status": "ok",
   "ub": 0.786670522910057
  },
  "bayesian_networks/hepar2_79.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.7539817679586952,
-  "or_nodes": 346,
+  "or_nodes": 205,
   "status": "ok",
   "ub": 0.753981767960731
  },
@@ -3517,45 +3524,45 @@
  },
  "bayesian_networks/hepar2_80.cnf|min-in-degree": {
   "and_nodes": 0,
-  "lb": 0.13628294073556463,
-  "or_nodes": 346,
+  "lb": 0.13628294073556466,
+  "or_nodes": 205,
   "status": "ok",
   "ub": 0.13628294073593636
  },
  "bayesian_networks/hepar2_81.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.10973492130439785,
-  "or_nodes": 346,
+  "or_nodes": 205,
   "status": "ok",
   "ub": 0.10973492130469892
  },
  "bayesian_networks/hepar2_82.cnf|min-in-degree": {
   "and_nodes": 0,
-  "lb": 0.2678141465495719,
-  "or_nodes": 336,
+  "lb": 0.26781414654957186,
+  "or_nodes": 205,
   "status": "ok",
   "ub": 0.26781414655030067
  },
  "bayesian_networks/hepar2_83.cnf|min-in-degree": {
   "and_nodes": 0,
-  "lb": 0.7321854834490868,
-  "or_nodes": 336,
+  "lb": 0.732185483449087,
+  "or_nodes": 205,
   "status": "ok",
   "ub": 0.7321854834510645
  },
  "bayesian_networks/hepar2_84.cnf|min-in-degree": {
   "and_nodes": 0,
-  "lb": 0.13920718987346586,
-  "or_nodes": 336,
+  "lb": 0.13920718987346595,
+  "or_nodes": 205,
   "status": "ok",
-  "ub": 0.13920718987384706
+  "ub": 0.13920718987384703
  },
  "bayesian_networks/hepar2_85.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.8607924401251946,
-  "or_nodes": 336,
+  "or_nodes": 205,
   "status": "ok",
-  "ub": 0.8607924401275165
+  "ub": 0.8607924401275164
  },
  "bayesian_networks/hepar2_86.cnf|min-in-degree": {
   "and_nodes": 0,
@@ -3616,14 +3623,14 @@
  "bayesian_networks/hepar2_90.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.16386464753257995,
-  "or_nodes": 336,
+  "or_nodes": 205,
   "status": "ok",
   "ub": 0.1638646475330264
  },
  "bayesian_networks/hepar2_91.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.8361349824660809,
-  "or_nodes": 336,
+  "or_nodes": 205,
   "status": "ok",
   "ub": 0.8361349824683367
  },
@@ -3636,7 +3643,7 @@
  },
  "bayesian_networks/hepar2_93.cnf|min-in-degree": {
   "and_nodes": 0,
-  "lb": 0.9966054457314678,
+  "lb": 0.9966054457314679,
   "or_nodes": 87,
   "status": "ok",
   "ub": 0.9966054457341518
@@ -3657,10 +3664,10 @@
  },
  "bayesian_networks/insurance_1.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.04379999996713338,
-  "or_nodes": 45,
+  "lb": 0.043799999967133595,
+  "or_nodes": 27,
   "status": "ok",
-  "ub": 0.0437999999671666
+  "ub": 0.04379999996716637
  },
  "bayesian_networks/insurance_1.cnf|min-out-degree": {
   "and_nodes": 0,
@@ -3671,31 +3678,31 @@
  },
  "bayesian_networks/insurance_13.cnf|min-in-degree": {
   "and_nodes": 0,
-  "lb": 0.9688255435328494,
-  "or_nodes": 2529,
+  "lb": 0.9688255435328486,
+  "or_nodes": 1446,
   "status": "ok",
-  "ub": 0.9688255435335991
+  "ub": 0.9688255435335997
  },
  "bayesian_networks/insurance_14.cnf|min-in-degree": {
   "and_nodes": 0,
-  "lb": 0.015631305686269543,
-  "or_nodes": 2590,
+  "lb": 0.0156313056862695,
+  "or_nodes": 1418,
   "status": "ok",
-  "ub": 0.015631305686282605
+  "ub": 0.01563130568628262
  },
  "bayesian_networks/insurance_15.cnf|min-in-degree": {
   "and_nodes": 0,
-  "lb": 0.00932587231635668,
-  "or_nodes": 2590,
+  "lb": 0.00932587231635667,
+  "or_nodes": 1418,
   "status": "ok",
-  "ub": 0.009325872316364656
+  "ub": 0.009325872316364671
  },
  "bayesian_networks/insurance_16.cnf|min-in-degree": {
   "and_nodes": 0,
-  "lb": 0.006217277714135951,
-  "or_nodes": 2590,
+  "lb": 0.00621727771413594,
+  "or_nodes": 1418,
   "status": "ok",
-  "ub": 0.006217277714141318
+  "ub": 0.006217277714141335
  },
  "bayesian_networks/insurance_17.cnf|min-in-degree": {
   "and_nodes": 0,
@@ -3720,10 +3727,10 @@
  },
  "bayesian_networks/insurance_2.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.956199999282493,
+  "lb": 0.9561999992824929,
   "or_nodes": 60,
   "status": "ok",
-  "ub": 0.9561999992832061
+  "ub": 0.956199999283206
  },
  "bayesian_networks/insurance_2.cnf|min-in-degree": {
   "and_nodes": 0,
@@ -3734,17 +3741,17 @@
  },
  "bayesian_networks/insurance_2.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.9561999992824926,
-  "or_nodes": 51,
+  "lb": 0.9561999992824928,
+  "or_nodes": 50,
   "status": "ok",
-  "ub": 0.9561999992832065
+  "ub": 0.9561999992832062
  },
  "bayesian_networks/insurance_2.cnf|min-out-degree": {
   "and_nodes": 0,
-  "lb": 0.9561999992824923,
-  "or_nodes": 174,
+  "lb": 0.9561999992824922,
+  "or_nodes": 190,
   "status": "ok",
-  "ub": 0.9561999992832066
+  "ub": 0.9561999992832068
  },
  "bayesian_networks/insurance_7.cnf|min-domain": {
   "and_nodes": 0,
@@ -3770,7 +3777,7 @@
  "bayesian_networks/insurance_7.cnf|min-out-degree": {
   "and_nodes": 0,
   "lb": 0.6964999994773647,
-  "or_nodes": 44,
+  "or_nodes": 51,
   "status": "ok",
   "ub": 0.6964999994778844
  },
@@ -3798,9 +3805,1229 @@
  "bayesian_networks/insurance_8.cnf|min-out-degree": {
   "and_nodes": 0,
   "lb": 0.3034999997722605,
-  "or_nodes": 50,
+  "or_nodes": 48,
   "status": "ok",
   "ub": 0.30349999977248926
+ },
+ "bayesian_networks/pathfinder_1.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.9925290322561429,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.9925290322601922
+ },
+ "bayesian_networks/pathfinder_1.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.9925290322560945,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.9925290322602422
+ },
+ "bayesian_networks/pathfinder_1.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.9925290322560945,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.9925290322602422
+ },
+ "bayesian_networks/pathfinder_1.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.9925290322561429,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.9925290322601922
+ },
+ "bayesian_networks/pathfinder_105.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.031202346419267456,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.0312023464194022
+ },
+ "bayesian_networks/pathfinder_105.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.031202346419267456,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.0312023464194022
+ },
+ "bayesian_networks/pathfinder_115.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.0029570443144778962,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.002957044314489899
+ },
+ "bayesian_networks/pathfinder_115.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.002957044314477904,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.0029570443144898936
+ },
+ "bayesian_networks/pathfinder_115.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.002957044314477904,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.0029570443144898936
+ },
+ "bayesian_networks/pathfinder_115.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.0029570443144778962,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.002957044314489899
+ },
+ "bayesian_networks/pathfinder_117.cnf|min-domain": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_117.cnf|min-in-degree": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_117.cnf|min-max-occurrences": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_117.cnf|min-out-degree": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_120.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.13761356354055213,
+  "or_nodes": 24437,
+  "status": "ok",
+  "ub": 0.13761356354112364
+ },
+ "bayesian_networks/pathfinder_120.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.1376135635405433,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.13761356354113247
+ },
+ "bayesian_networks/pathfinder_120.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.1376135635405433,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.13761356354113247
+ },
+ "bayesian_networks/pathfinder_120.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.13761356354055201,
+  "or_nodes": 24542,
+  "status": "ok",
+  "ub": 0.1376135635411237
+ },
+ "bayesian_networks/pathfinder_122.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.40243805380934855,
+  "or_nodes": 59,
+  "status": "ok",
+  "ub": 0.4024380538110402
+ },
+ "bayesian_networks/pathfinder_123.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.01000038245410958,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.010000382454152171
+ },
+ "bayesian_networks/pathfinder_123.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.01000038245410958,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.010000382454152171
+ },
+ "bayesian_networks/pathfinder_125.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.012649635813673723,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.01264963581372763
+ },
+ "bayesian_networks/pathfinder_125.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.012649635813673723,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.01264963581372763
+ },
+ "bayesian_networks/pathfinder_132.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.5890713421499436,
+  "or_nodes": 59,
+  "status": "ok",
+  "ub": 0.5890713421524237
+ },
+ "bayesian_networks/pathfinder_133.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.08619346352731937,
+  "or_nodes": 59,
+  "status": "ok",
+  "ub": 0.08619346352768889
+ },
+ "bayesian_networks/pathfinder_143.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.33041113566334473,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.3304111356647497
+ },
+ "bayesian_networks/pathfinder_143.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.33041113566334473,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.3304111356647497
+ },
+ "bayesian_networks/pathfinder_145.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.030452362202082767,
+  "or_nodes": 31,
+  "status": "ok",
+  "ub": 0.030452362202206915
+ },
+ "bayesian_networks/pathfinder_145.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.030452362202079995,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.030452362202209714
+ },
+ "bayesian_networks/pathfinder_145.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.030452362202079995,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.030452362202209714
+ },
+ "bayesian_networks/pathfinder_145.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.0304523622020827,
+  "or_nodes": 31,
+  "status": "ok",
+  "ub": 0.030452362202206994
+ },
+ "bayesian_networks/pathfinder_153.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.006783508085384626,
+  "or_nodes": 15,
+  "status": "ok",
+  "ub": 0.006783508085412286
+ },
+ "bayesian_networks/pathfinder_153.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.006783508085384487,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.006783508085412407
+ },
+ "bayesian_networks/pathfinder_153.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.006783508085384487,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.006783508085412407
+ },
+ "bayesian_networks/pathfinder_153.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.006783508085384626,
+  "or_nodes": 15,
+  "status": "ok",
+  "ub": 0.006783508085412286
+ },
+ "bayesian_networks/pathfinder_158.cnf|min-domain": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_158.cnf|min-in-degree": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_158.cnf|min-max-occurrences": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_158.cnf|min-out-degree": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_168.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.9682617039716248,
+  "or_nodes": 35,
+  "status": "ok",
+  "ub": 0.968261703975588
+ },
+ "bayesian_networks/pathfinder_168.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.9682617039715817,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.968261703975632
+ },
+ "bayesian_networks/pathfinder_168.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.9682617039715817,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.968261703975632
+ },
+ "bayesian_networks/pathfinder_168.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.9682617039716248,
+  "or_nodes": 39,
+  "status": "ok",
+  "ub": 0.9682617039755881
+ },
+ "bayesian_networks/pathfinder_169.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.022272226427081408,
+  "or_nodes": 33,
+  "status": "ok",
+  "ub": 0.02227222642717273
+ },
+ "bayesian_networks/pathfinder_169.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.02227222642708144,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.022272226427172713
+ },
+ "bayesian_networks/pathfinder_169.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.02227222642708144,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.022272226427172713
+ },
+ "bayesian_networks/pathfinder_169.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.02227222642708133,
+  "or_nodes": 38,
+  "status": "ok",
+  "ub": 0.02227222642717281
+ },
+ "bayesian_networks/pathfinder_17.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.009320361617901883,
+  "or_nodes": 48,
+  "status": "ok",
+  "ub": 0.009320361617940542
+ },
+ "bayesian_networks/pathfinder_17.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.009320361617902147,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.009320361617940294
+ },
+ "bayesian_networks/pathfinder_17.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.009320361617902147,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.009320361617940294
+ },
+ "bayesian_networks/pathfinder_17.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.009320361617901816,
+  "or_nodes": 63,
+  "status": "ok",
+  "ub": 0.009320361617940625
+ },
+ "bayesian_networks/pathfinder_170.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.004180118874370447,
+  "or_nodes": 61,
+  "status": "ok",
+  "ub": 0.004180118874387655
+ },
+ "bayesian_networks/pathfinder_170.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.004180118874370484,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.004180118874387614
+ },
+ "bayesian_networks/pathfinder_170.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.004180118874370484,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.004180118874387614
+ },
+ "bayesian_networks/pathfinder_170.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.0041801188743704025,
+  "or_nodes": 62,
+  "status": "ok",
+  "ub": 0.0041801188743876925
+ },
+ "bayesian_networks/pathfinder_171.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.0011870510609729027,
+  "or_nodes": 9,
+  "status": "ok",
+  "ub": 0.0011870510609778096
+ },
+ "bayesian_networks/pathfinder_171.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.0011870510609729365,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.001187051060977778
+ },
+ "bayesian_networks/pathfinder_171.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.0011870510609729365,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.001187051060977778
+ },
+ "bayesian_networks/pathfinder_171.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.0011870510609729016,
+  "or_nodes": 18,
+  "status": "ok",
+  "ub": 0.0011870510609778126
+ },
+ "bayesian_networks/pathfinder_172.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.004098359663925399,
+  "or_nodes": 8,
+  "status": "ok",
+  "ub": 0.0040983596639422495
+ },
+ "bayesian_networks/pathfinder_172.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.004098359663925502,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.004098359663942144
+ },
+ "bayesian_networks/pathfinder_172.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.004098359663925502,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.004098359663942144
+ },
+ "bayesian_networks/pathfinder_172.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.00409835966392537,
+  "or_nodes": 7,
+  "status": "ok",
+  "ub": 0.004098359663942278
+ },
+ "bayesian_networks/pathfinder_174.cnf|min-domain": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_174.cnf|min-in-degree": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_174.cnf|min-max-occurrences": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_174.cnf|min-out-degree": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_175.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.9947171425489146,
+  "or_nodes": 29,
+  "status": "ok",
+  "ub": 0.9947171425529734
+ },
+ "bayesian_networks/pathfinder_175.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.9947171425488657,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.9947171425530243
+ },
+ "bayesian_networks/pathfinder_175.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.9947171425488657,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.9947171425530243
+ },
+ "bayesian_networks/pathfinder_175.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.9947171425489146,
+  "or_nodes": 30,
+  "status": "ok",
+  "ub": 0.9947171425529734
+ },
+ "bayesian_networks/pathfinder_180.cnf|min-domain": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_180.cnf|min-in-degree": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_180.cnf|min-max-occurrences": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_180.cnf|min-out-degree": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_181.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.9991694124711105,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.9991694124751874
+ },
+ "bayesian_networks/pathfinder_181.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.9991694124710621,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.999169412475237
+ },
+ "bayesian_networks/pathfinder_181.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.9991694124710621,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.999169412475237
+ },
+ "bayesian_networks/pathfinder_181.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.9991694124711105,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.9991694124751874
+ },
+ "bayesian_networks/pathfinder_182.cnf|min-domain": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_182.cnf|min-in-degree": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_182.cnf|min-max-occurrences": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_182.cnf|min-out-degree": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_183.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.9988498447032649,
+  "or_nodes": 3,
+  "status": "ok",
+  "ub": 0.9988498447073403
+ },
+ "bayesian_networks/pathfinder_183.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.998849844703216,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.9988498447073905
+ },
+ "bayesian_networks/pathfinder_183.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.998849844703216,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.9988498447073905
+ },
+ "bayesian_networks/pathfinder_183.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.9988498447032649,
+  "or_nodes": 3,
+  "status": "ok",
+  "ub": 0.9988498447073403
+ },
+ "bayesian_networks/pathfinder_184.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.0011496152947166223,
+  "or_nodes": 2,
+  "status": "ok",
+  "ub": 0.0011496152947212855
+ },
+ "bayesian_networks/pathfinder_184.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.0011496152947166151,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.0011496152947212915
+ },
+ "bayesian_networks/pathfinder_184.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.0011496152947166151,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.0011496152947212915
+ },
+ "bayesian_networks/pathfinder_184.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.0011496152947166223,
+  "or_nodes": 2,
+  "status": "ok",
+  "ub": 0.0011496152947212855
+ },
+ "bayesian_networks/pathfinder_19.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.7852133740889515,
+  "or_nodes": 459,
+  "status": "ok",
+  "ub": 0.7852133740921898
+ },
+ "bayesian_networks/pathfinder_19.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.7852133740889249,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.7852133740922173
+ },
+ "bayesian_networks/pathfinder_19.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.7852133740889249,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.7852133740922173
+ },
+ "bayesian_networks/pathfinder_19.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.7852133740889515,
+  "or_nodes": 510,
+  "status": "ok",
+  "ub": 0.7852133740921898
+ },
+ "bayesian_networks/pathfinder_191.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.1443630384477688,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.14436303844838508
+ },
+ "bayesian_networks/pathfinder_191.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.1443630384477688,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.14436303844838508
+ },
+ "bayesian_networks/pathfinder_192.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.12865296689098007,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.12865296689153433
+ },
+ "bayesian_networks/pathfinder_192.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.12865296689098007,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.12865296689153433
+ },
+ "bayesian_networks/pathfinder_194.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.0024944464930590905,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.0024944464930693458
+ },
+ "bayesian_networks/pathfinder_194.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.0024944464930590905,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.0024944464930693458
+ },
+ "bayesian_networks/pathfinder_197.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.8256826223363827,
+  "or_nodes": 274,
+  "status": "ok",
+  "ub": 0.8256826223397712
+ },
+ "bayesian_networks/pathfinder_197.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.8256826223363476,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.8256826223398074
+ },
+ "bayesian_networks/pathfinder_197.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.8256826223363476,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.8256826223398074
+ },
+ "bayesian_networks/pathfinder_197.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.8256826223363828,
+  "or_nodes": 318,
+  "status": "ok",
+  "ub": 0.825682622339771
+ },
+ "bayesian_networks/pathfinder_199.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.03652160372153406,
+  "or_nodes": 107,
+  "status": "ok",
+  "ub": 0.036521603721684365
+ },
+ "bayesian_networks/pathfinder_199.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.036521603721533805,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.03652160372168462
+ },
+ "bayesian_networks/pathfinder_199.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.036521603721533805,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.03652160372168462
+ },
+ "bayesian_networks/pathfinder_199.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.03652160372153384,
+  "or_nodes": 143,
+  "status": "ok",
+  "ub": 0.036521603721684594
+ },
+ "bayesian_networks/pathfinder_2.cnf|min-domain": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_2.cnf|min-in-degree": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_2.cnf|min-max-occurrences": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_2.cnf|min-out-degree": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_201.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.001058105139451843,
+  "or_nodes": 6,
+  "status": "ok",
+  "ub": 0.0010581051394562085
+ },
+ "bayesian_networks/pathfinder_201.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.0010581051394518723,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.0010581051394561811
+ },
+ "bayesian_networks/pathfinder_201.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.0010581051394518723,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.0010581051394561811
+ },
+ "bayesian_networks/pathfinder_201.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.001058105139451814,
+  "or_nodes": 18,
+  "status": "ok",
+  "ub": 0.0010581051394562338
+ },
+ "bayesian_networks/pathfinder_207.cnf|min-domain": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_207.cnf|min-in-degree": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_207.cnf|min-max-occurrences": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_207.cnf|min-out-degree": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_208.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.09017343937040347,
+  "or_nodes": 35,
+  "status": "ok",
+  "ub": 0.09017343937077453
+ },
+ "bayesian_networks/pathfinder_208.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.09017343937039599,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.0901734393707821
+ },
+ "bayesian_networks/pathfinder_208.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.09017343937039599,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.0901734393707821
+ },
+ "bayesian_networks/pathfinder_208.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.09017343937040347,
+  "or_nodes": 72,
+  "status": "ok",
+  "ub": 0.09017343937077453
+ },
+ "bayesian_networks/pathfinder_212.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.002830460986630546,
+  "or_nodes": 17,
+  "status": "ok",
+  "ub": 0.0028304609866423164
+ },
+ "bayesian_networks/pathfinder_212.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.002830460986630644,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.002830460986642213
+ },
+ "bayesian_networks/pathfinder_212.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.002830460986630644,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.002830460986642213
+ },
+ "bayesian_networks/pathfinder_212.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.0028304609866304934,
+  "or_nodes": 41,
+  "status": "ok",
+  "ub": 0.0028304609866423767
+ },
+ "bayesian_networks/pathfinder_214.cnf|min-domain": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_214.cnf|min-in-degree": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_214.cnf|min-max-occurrences": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_214.cnf|min-out-degree": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_216.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.06915021199749227,
+  "or_nodes": 1011,
+  "status": "ok",
+  "ub": 0.06915021199777652
+ },
+ "bayesian_networks/pathfinder_216.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.0691502119974865,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.06915021199778229
+ },
+ "bayesian_networks/pathfinder_216.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.0691502119974865,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.06915021199778229
+ },
+ "bayesian_networks/pathfinder_216.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.06915021199749224,
+  "or_nodes": 1022,
+  "status": "ok",
+  "ub": 0.06915021199777652
+ },
+ "bayesian_networks/pathfinder_218.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.9320912232058354,
+  "or_nodes": 3,
+  "status": "ok",
+  "ub": 0.9320912232096368
+ },
+ "bayesian_networks/pathfinder_218.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.9320912232057873,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.932091223209686
+ },
+ "bayesian_networks/pathfinder_218.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.9320912232057873,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.932091223209686
+ },
+ "bayesian_networks/pathfinder_218.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.9320912232058354,
+  "or_nodes": 3,
+  "status": "ok",
+  "ub": 0.9320912232096368
+ },
+ "bayesian_networks/pathfinder_219.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.06790823679214783,
+  "or_nodes": 3,
+  "status": "ok",
+  "ub": 0.06790823679242343
+ },
+ "bayesian_networks/pathfinder_219.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.0679082367921465,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.06790823679242476
+ },
+ "bayesian_networks/pathfinder_219.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.0679082367921465,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.06790823679242476
+ },
+ "bayesian_networks/pathfinder_219.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.06790823679214783,
+  "or_nodes": 3,
+  "status": "ok",
+  "ub": 0.06790823679242343
+ },
+ "bayesian_networks/pathfinder_22.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.024714438284884357,
+  "or_nodes": 204,
+  "status": "ok",
+  "ub": 0.02471443828498667
+ },
+ "bayesian_networks/pathfinder_22.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.02471443828488447,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.02471443828498656
+ },
+ "bayesian_networks/pathfinder_22.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.02471443828488447,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.02471443828498656
+ },
+ "bayesian_networks/pathfinder_22.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.024714438284883854,
+  "or_nodes": 255,
+  "status": "ok",
+  "ub": 0.0247144382849872
+ },
+ "bayesian_networks/pathfinder_228.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.499585735244974,
+  "or_nodes": 15,
+  "status": "ok",
+  "ub": 0.49958573524700256
+ },
+ "bayesian_networks/pathfinder_228.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.4995857352449625,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.49958573524701394
+ },
+ "bayesian_networks/pathfinder_228.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.4995857352449625,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.49958573524701394
+ },
+ "bayesian_networks/pathfinder_228.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.499585735244974,
+  "or_nodes": 15,
+  "status": "ok",
+  "ub": 0.49958573524700256
+ },
+ "bayesian_networks/pathfinder_238.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.9860364402517762,
+  "or_nodes": 127,
+  "status": "ok",
+  "ub": 0.986036440255895
+ },
+ "bayesian_networks/pathfinder_238.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.9860364402517736,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.9860364402558975
+ },
+ "bayesian_networks/pathfinder_238.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.9860364402517736,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.9860364402558975
+ },
+ "bayesian_networks/pathfinder_238.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.9860364402517757,
+  "or_nodes": 69,
+  "status": "ok",
+  "ub": 0.9860364402558953
+ },
+ "bayesian_networks/pathfinder_241.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.0136673153147099,
+  "or_nodes": 127,
+  "status": "ok",
+  "ub": 0.013667315314766674
+ },
+ "bayesian_networks/pathfinder_241.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.013667315314708661,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.013667315314767874
+ },
+ "bayesian_networks/pathfinder_241.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.013667315314708661,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.013667315314767874
+ },
+ "bayesian_networks/pathfinder_241.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.013667315314709924,
+  "or_nodes": 63,
+  "status": "ok",
+  "ub": 0.013667315314766637
+ },
+ "bayesian_networks/pathfinder_25.cnf|min-domain": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_25.cnf|min-in-degree": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_25.cnf|min-max-occurrences": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_25.cnf|min-out-degree": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_255.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.006702842493124349,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.006702842493153579
+ },
+ "bayesian_networks/pathfinder_255.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.006702842493124349,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.006702842493153579
+ },
+ "bayesian_networks/pathfinder_268.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.1936137540846927,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.19361375408551718
+ },
+ "bayesian_networks/pathfinder_268.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.1936137540846927,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.19361375408551718
+ },
+ "bayesian_networks/pathfinder_269.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.1403195786275007,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.14031957862809946
+ },
+ "bayesian_networks/pathfinder_269.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.1403195786275007,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.14031957862809946
+ },
+ "bayesian_networks/pathfinder_272.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.1021995707460077,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.10219957074642325
+ },
+ "bayesian_networks/pathfinder_272.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.1021995707460077,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.10219957074642325
+ },
+ "bayesian_networks/pathfinder_272.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.10219957074600683,
+  "or_nodes": 81,
+  "status": "ok",
+  "ub": 0.10219957074642406
+ },
+ "bayesian_networks/pathfinder_276.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.7757321925307953,
+  "or_nodes": 108,
+  "status": "ok",
+  "ub": 0.7757321925340619
+ },
+ "bayesian_networks/pathfinder_276.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.7757321925307953,
+  "or_nodes": 258,
+  "status": "ok",
+  "ub": 0.7757321925340619
+ },
+ "bayesian_networks/pathfinder_32.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.0002386371639762615,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.0002386371639772348
+ },
+ "bayesian_networks/pathfinder_32.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.0002386371639762615,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.0002386371639772348
+ },
+ "bayesian_networks/pathfinder_32.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.0002386371639762615,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.0002386371639772348
+ },
+ "bayesian_networks/pathfinder_32.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.00023863716397626064,
+  "or_nodes": 2,
+  "status": "ok",
+  "ub": 0.00023863716397723564
+ },
+ "bayesian_networks/pathfinder_37.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.0031473633349955927,
+  "or_nodes": 7,
+  "status": "ok",
+  "ub": 0.0031473633350084153
+ },
+ "bayesian_networks/pathfinder_37.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.00314736333499554,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.00314736333500846
+ },
+ "bayesian_networks/pathfinder_37.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.00314736333499554,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.00314736333500846
+ },
+ "bayesian_networks/pathfinder_37.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.0031473633349955927,
+  "or_nodes": 7,
+  "status": "ok",
+  "ub": 0.0031473633350084153
+ },
+ "bayesian_networks/pathfinder_54.cnf|min-domain": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_54.cnf|min-in-degree": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_54.cnf|min-max-occurrences": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_54.cnf|min-out-degree": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_59.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.08347162192098208,
+  "or_nodes": 3,
+  "status": "ok",
+  "ub": 0.08347162192132127
+ },
+ "bayesian_networks/pathfinder_59.cnf|min-in-degree": {
+  "and_nodes": 0,
+  "lb": 0.08347162192098037,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.08347162192132296
+ },
+ "bayesian_networks/pathfinder_59.cnf|min-max-occurrences": {
+  "and_nodes": 0,
+  "lb": 0.08347162192098037,
+  "or_nodes": 1,
+  "status": "ok",
+  "ub": 0.08347162192132296
+ },
+ "bayesian_networks/pathfinder_59.cnf|min-out-degree": {
+  "and_nodes": 0,
+  "lb": 0.08347162192098208,
+  "or_nodes": 3,
+  "status": "ok",
+  "ub": 0.08347162192132127
+ },
+ "bayesian_networks/pathfinder_61.cnf|min-domain": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_61.cnf|min-in-degree": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_61.cnf|min-max-occurrences": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_61.cnf|min-out-degree": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_75.cnf|min-domain": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_75.cnf|min-in-degree": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_75.cnf|min-max-occurrences": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_75.cnf|min-out-degree": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_86.cnf|min-domain": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_86.cnf|min-in-degree": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_86.cnf|min-max-occurrences": {
+  "status": "no-search"
+ },
+ "bayesian_networks/pathfinder_86.cnf|min-out-degree": {
+  "status": "no-search"
  },
  "bayesian_networks/sachs_1.cnf|min-in-degree": {
   "and_nodes": 0,
@@ -3812,7 +5039,7 @@
  "bayesian_networks/sachs_10.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.840091147946263,
-  "or_nodes": 170,
+  "or_nodes": 34,
   "status": "ok",
   "ub": 0.8400911479465409
  },
@@ -3825,15 +5052,15 @@
  },
  "bayesian_networks/sachs_10.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.8400911479462629,
-  "or_nodes": 175,
+  "lb": 0.840091147946263,
+  "or_nodes": 35,
   "status": "ok",
   "ub": 0.8400911479465409
  },
  "bayesian_networks/sachs_11.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.10670860752075852,
-  "or_nodes": 339,
+  "or_nodes": 52,
   "status": "ok",
   "ub": 0.10670860752079486
  },
@@ -3847,14 +5074,14 @@
  "bayesian_networks/sachs_11.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.10670860752075852,
-  "or_nodes": 345,
+  "or_nodes": 53,
   "status": "ok",
   "ub": 0.10670860752079486
  },
  "bayesian_networks/sachs_12.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.053200010688808586,
-  "or_nodes": 332,
+  "lb": 0.053200010688808606,
+  "or_nodes": 177,
   "status": "ok",
   "ub": 0.05320001068882692
  },
@@ -3867,8 +5094,8 @@
  },
  "bayesian_networks/sachs_12.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.053200010688808586,
-  "or_nodes": 338,
+  "lb": 0.053200010688808606,
+  "or_nodes": 180,
   "status": "ok",
   "ub": 0.05320001068882692
  },
@@ -3888,10 +5115,10 @@
  },
  "bayesian_networks/sachs_4.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.5394061629029451,
-  "or_nodes": 232,
+  "lb": 0.5394061629029456,
+  "or_nodes": 51,
   "status": "ok",
-  "ub": 0.5394061629031238
+  "ub": 0.5394061629031235
  },
  "bayesian_networks/sachs_4.cnf|min-in-degree": {
   "and_nodes": 0,
@@ -3902,17 +5129,17 @@
  },
  "bayesian_networks/sachs_4.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.539406162902945,
-  "or_nodes": 241,
+  "lb": 0.5394061629029454,
+  "or_nodes": 54,
   "status": "ok",
-  "ub": 0.539406162903124
+  "ub": 0.5394061629031236
  },
  "bayesian_networks/sachs_5.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.38276851955311164,
-  "or_nodes": 111,
+  "lb": 0.38276851955311175,
+  "or_nodes": 78,
   "status": "ok",
-  "ub": 0.3827685195532393
+  "ub": 0.38276851955323915
  },
  "bayesian_networks/sachs_5.cnf|min-in-degree": {
   "and_nodes": 0,
@@ -3923,15 +5150,15 @@
  },
  "bayesian_networks/sachs_5.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.3827685195531116,
-  "or_nodes": 121,
+  "lb": 0.3827685195531117,
+  "or_nodes": 84,
   "status": "ok",
-  "ub": 0.3827685195532395
+  "ub": 0.3827685195532393
  },
  "bayesian_networks/sachs_6.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.07782508369977337,
-  "or_nodes": 511,
+  "lb": 0.0778250836997734,
+  "or_nodes": 208,
   "status": "ok",
   "ub": 0.07782508369979994
  },
@@ -3944,17 +5171,17 @@
  },
  "bayesian_networks/sachs_6.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.07782508369977323,
-  "or_nodes": 532,
+  "lb": 0.0778250836997733,
+  "or_nodes": 217,
   "status": "ok",
-  "ub": 0.07782508369980004
+  "ub": 0.07782508369979997
  },
  "bayesian_networks/sachs_7.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.738628457759141,
-  "or_nodes": 246,
+  "lb": 0.7386284577591412,
+  "or_nodes": 45,
   "status": "ok",
-  "ub": 0.7386284577593834
+  "ub": 0.7386284577593831
  },
  "bayesian_networks/sachs_7.cnf|min-in-degree": {
   "and_nodes": 0,
@@ -3965,17 +5192,17 @@
  },
  "bayesian_networks/sachs_7.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.7386284577591408,
-  "or_nodes": 258,
+  "lb": 0.738628457759141,
+  "or_nodes": 48,
   "status": "ok",
-  "ub": 0.7386284577593836
+  "ub": 0.7386284577593834
  },
  "bayesian_networks/sachs_8.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.14410909414431342,
-  "or_nodes": 112,
+  "lb": 0.14410909414431344,
+  "or_nodes": 82,
   "status": "ok",
-  "ub": 0.14410909414436254
+  "ub": 0.14410909414436246
  },
  "bayesian_networks/sachs_8.cnf|min-in-degree": {
   "and_nodes": 0,
@@ -3986,15 +5213,15 @@
  },
  "bayesian_networks/sachs_8.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.14410909414431336,
-  "or_nodes": 122,
+  "lb": 0.14410909414431344,
+  "or_nodes": 91,
   "status": "ok",
-  "ub": 0.14410909414436254
+  "ub": 0.14410909414436246
  },
  "bayesian_networks/sachs_9.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.11726221425237661,
-  "or_nodes": 468,
+  "or_nodes": 202,
   "status": "ok",
   "ub": 0.1172622142524164
  },
@@ -4008,23 +5235,23 @@
  "bayesian_networks/sachs_9.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.1172622142523764,
-  "or_nodes": 478,
+  "or_nodes": 211,
   "status": "ok",
-  "ub": 0.11726221425241655
+  "ub": 0.11726221425241651
  },
  "bayesian_networks/sachs_akt_avg.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 1044641303092863.8,
   "or_nodes": 49,
   "status": "ok",
-  "ub": 1044641303093546.6
+  "ub": 1044641303093539.2
  },
  "bayesian_networks/sachs_akt_high.cnf|min-in-degree": {
   "and_nodes": 0,
-  "lb": 214717657048076.72,
+  "lb": 214717657048078.25,
   "or_nodes": 49,
   "status": "ok",
-  "ub": 214717657048220.12
+  "ub": 214717657048217.1
  },
  "bayesian_networks/sachs_akt_low.cnf|min-in-degree": {
   "and_nodes": 0,
@@ -4049,14 +5276,14 @@
  },
  "bayesian_networks/survey_1.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.5618339759999813,
-  "or_nodes": 4364,
+  "lb": 0.5618339759999812,
+  "or_nodes": 4778,
   "status": "ok",
-  "ub": 0.5618339760000187
+  "ub": 0.5618339760000188
  },
  "bayesian_networks/survey_2.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.2808572519999894,
+  "lb": 0.28085725199998934,
   "or_nodes": 4047,
   "status": "ok",
   "ub": 0.28085725200001066
@@ -4070,17 +5297,17 @@
  },
  "bayesian_networks/survey_2.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.28085725199998984,
-  "or_nodes": 4762,
+  "lb": 0.2808572519999899,
+  "or_nodes": 5044,
   "status": "ok",
-  "ub": 0.28085725200001016
+  "ub": 0.2808572520000101
  },
  "bayesian_networks/survey_3.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.15730877199999355,
+  "lb": 0.15730877199999357,
   "or_nodes": 4047,
   "status": "ok",
-  "ub": 0.1573087720000064
+  "ub": 0.15730877200000637
  },
  "bayesian_networks/survey_3.cnf|min-in-degree": {
   "and_nodes": 0,
@@ -4091,10 +5318,10 @@
  },
  "bayesian_networks/survey_3.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.15730877199999435,
-  "or_nodes": 4461,
+  "lb": 0.1573087719999944,
+  "or_nodes": 4125,
   "status": "ok",
-  "ub": 0.1573087720000057
+  "ub": 0.15730877200000562
  },
  "bayesian_networks/two_parents_child_false.cnf|min-domain": {
   "and_nodes": 0,
@@ -4175,10 +5402,10 @@
  },
  "bayesian_networks/two_parents_great_children_d_false.cnf|min-out-degree": {
   "and_nodes": 0,
-  "lb": 0.32079999999999453,
+  "lb": 0.3207999999999946,
   "or_nodes": 100,
   "status": "ok",
-  "ub": 0.32080000000000547
+  "ub": 0.3208000000000054
  },
  "bayesian_networks/two_parents_great_children_d_true.cnf|min-domain": {
   "and_nodes": 0,
@@ -4204,7 +5431,7 @@
  "bayesian_networks/two_parents_great_children_d_true.cnf|min-out-degree": {
   "and_nodes": 0,
   "lb": 0.6791999999999889,
-  "or_nodes": 100,
+  "or_nodes": 99,
   "status": "ok",
   "ub": 0.6792000000000111
  },
@@ -4260,7 +5487,7 @@
  "bayesian_networks/two_parents_great_children_e_true.cnf|min-out-degree": {
   "and_nodes": 0,
   "lb": 0.5187999999999913,
-  "or_nodes": 100,
+  "or_nodes": 99,
   "status": "ok",
   "ub": 0.5188000000000088
  },
@@ -4452,33 +5679,47 @@
   "status": "ok",
   "ub": 0.008383996160001381
  },
+ "bayesian_networks/win95pts_15.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.7052474034333975,
+  "or_nodes": 145538,
+  "status": "ok",
+  "ub": 0.7052474034336185
+ },
  "bayesian_networks/win95pts_15.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.7052474034333955,
-  "or_nodes": 398,
+  "or_nodes": 530,
   "status": "ok",
   "ub": 0.7052474034336205
  },
  "bayesian_networks/win95pts_15.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.7052474034333958,
-  "or_nodes": 23493,
+  "lb": 0.7052474034333961,
+  "or_nodes": 31030,
   "status": "ok",
-  "ub": 0.7052474034336202
+  "ub": 0.7052474034336199
+ },
+ "bayesian_networks/win95pts_16.cnf|min-domain": {
+  "and_nodes": 0,
+  "lb": 0.2947525965664442,
+  "or_nodes": 142307,
+  "status": "ok",
+  "ub": 0.29475259656654157
  },
  "bayesian_networks/win95pts_16.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.29475259656644365,
-  "or_nodes": 398,
+  "or_nodes": 530,
   "status": "ok",
   "ub": 0.29475259656654235
  },
  "bayesian_networks/win95pts_16.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.29475259656644426,
-  "or_nodes": 25583,
+  "lb": 0.29475259656644387,
+  "or_nodes": 29733,
   "status": "ok",
-  "ub": 0.29475259656654157
+  "ub": 0.29475259656654185
  },
  "bayesian_networks/win95pts_17.cnf|min-domain": {
   "and_nodes": 0,
@@ -4538,108 +5779,108 @@
  },
  "bayesian_networks/win95pts_19.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.8842265312207115,
-  "or_nodes": 42942,
+  "lb": 0.8842265312207113,
+  "or_nodes": 22242,
   "status": "ok",
-  "ub": 0.8842265312209943
+  "ub": 0.8842265312209946
  },
  "bayesian_networks/win95pts_19.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.884226531220712,
-  "or_nodes": 101,
+  "or_nodes": 320,
   "status": "ok",
   "ub": 0.8842265312209938
  },
  "bayesian_networks/win95pts_19.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.8842265312207118,
-  "or_nodes": 3223,
+  "lb": 0.8842265312207117,
+  "or_nodes": 4275,
   "status": "ok",
-  "ub": 0.8842265312209938
+  "ub": 0.8842265312209939
  },
  "bayesian_networks/win95pts_20.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.11577346877912754,
-  "or_nodes": 36056,
+  "lb": 0.11577346877912745,
+  "or_nodes": 20780,
   "status": "ok",
-  "ub": 0.11577346877916841
+  "ub": 0.11577346877916853
  },
  "bayesian_networks/win95pts_20.cnf|min-in-degree": {
   "and_nodes": 0,
-  "lb": 0.11577346877912847,
-  "or_nodes": 302,
+  "lb": 0.11577346877912842,
+  "or_nodes": 328,
   "status": "ok",
-  "ub": 0.11577346877916754
+  "ub": 0.1157734687791676
  },
  "bayesian_networks/win95pts_20.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.1157734687791279,
-  "or_nodes": 2996,
+  "lb": 0.11577346877912785,
+  "or_nodes": 4178,
   "status": "ok",
-  "ub": 0.11577346877916805
+  "ub": 0.11577346877916816
  },
  "bayesian_networks/win95pts_21.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.11054179406101287,
-  "or_nodes": 2342,
+  "lb": 0.11054179406101299,
+  "or_nodes": 1703,
   "status": "ok",
-  "ub": 0.11054179406104975
+  "ub": 0.11054179406104969
  },
  "bayesian_networks/win95pts_21.cnf|min-in-degree": {
   "and_nodes": 0,
-  "lb": 0.11054179406101318,
-  "or_nodes": 28,
+  "lb": 0.11054179406101322,
+  "or_nodes": 30,
   "status": "ok",
-  "ub": 0.1105417940610495
+  "ub": 0.1105417940610494
  },
  "bayesian_networks/win95pts_21.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.11054179406101293,
-  "or_nodes": 907,
+  "lb": 0.11054179406101299,
+  "or_nodes": 837,
   "status": "ok",
-  "ub": 0.11054179406104965
+  "ub": 0.11054179406104969
  },
  "bayesian_networks/win95pts_21.cnf|min-out-degree": {
   "and_nodes": 0,
   "lb": 0.110541794061012,
-  "or_nodes": 3049,
+  "or_nodes": 3020,
   "status": "ok",
   "ub": 0.11054179406105064
  },
  "bayesian_networks/win95pts_22.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.8894582059388291,
-  "or_nodes": 2480,
+  "lb": 0.8894582059388287,
+  "or_nodes": 1787,
   "status": "ok",
-  "ub": 0.8894582059391102
+  "ub": 0.8894582059391106
  },
  "bayesian_networks/win95pts_22.cnf|min-in-degree": {
   "and_nodes": 0,
-  "lb": 0.889458205938829,
-  "or_nodes": 28,
+  "lb": 0.8894582059388283,
+  "or_nodes": 46,
   "status": "ok",
-  "ub": 0.8894582059391102
+  "ub": 0.8894582059391108
  },
  "bayesian_networks/win95pts_22.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.889458205938829,
-  "or_nodes": 931,
+  "lb": 0.8894582059388284,
+  "or_nodes": 934,
   "status": "ok",
-  "ub": 0.8894582059391102
+  "ub": 0.889458205939111
  },
  "bayesian_networks/win95pts_22.cnf|min-out-degree": {
   "and_nodes": 0,
-  "lb": 0.8894582059388292,
-  "or_nodes": 3053,
+  "lb": 0.8894582059388291,
+  "or_nodes": 3013,
   "status": "ok",
   "ub": 0.8894582059391101
  },
  "bayesian_networks/win95pts_23.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.9479049332872318,
-  "or_nodes": 3754,
+  "lb": 0.9479049332872317,
+  "or_nodes": 3386,
   "status": "ok",
-  "ub": 0.947904933287531
+  "ub": 0.9479049332875311
  },
  "bayesian_networks/win95pts_23.cnf|min-in-degree": {
   "and_nodes": 0,
@@ -4650,24 +5891,24 @@
  },
  "bayesian_networks/win95pts_23.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.9479049332872319,
-  "or_nodes": 553,
+  "lb": 0.9479049332872321,
+  "or_nodes": 564,
   "status": "ok",
-  "ub": 0.9479049332875307
+  "ub": 0.9479049332875304
  },
  "bayesian_networks/win95pts_23.cnf|min-out-degree": {
   "and_nodes": 0,
-  "lb": 0.9479049332872315,
-  "or_nodes": 2436,
+  "lb": 0.9479049332872316,
+  "or_nodes": 2122,
   "status": "ok",
-  "ub": 0.9479049332875314
+  "ub": 0.9479049332875313
  },
  "bayesian_networks/win95pts_24.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.052095066712610404,
-  "or_nodes": 3854,
+  "lb": 0.052095066712610424,
+  "or_nodes": 3456,
   "status": "ok",
-  "ub": 0.0520950667126287
+  "ub": 0.05209506671262868
  },
  "bayesian_networks/win95pts_24.cnf|min-in-degree": {
   "and_nodes": 0,
@@ -4678,17 +5919,17 @@
  },
  "bayesian_networks/win95pts_24.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.05209506671261063,
-  "or_nodes": 509,
+  "lb": 0.0520950667126107,
+  "or_nodes": 536,
   "status": "ok",
-  "ub": 0.05209506671262849
+  "ub": 0.05209506671262845
  },
  "bayesian_networks/win95pts_24.cnf|min-out-degree": {
   "and_nodes": 0,
-  "lb": 0.05209506671261047,
-  "or_nodes": 3005,
+  "lb": 0.05209506671261045,
+  "or_nodes": 2275,
   "status": "ok",
-  "ub": 0.05209506671262861
+  "ub": 0.05209506671262866
  },
  "bayesian_networks/win95pts_25.cnf|min-domain": {
   "and_nodes": 0,
@@ -4833,30 +6074,30 @@
  "bayesian_networks/win95pts_3.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.08562472499998601,
-  "or_nodes": 198,
+  "or_nodes": 223,
   "status": "ok",
-  "ub": 0.08562472500001418
+  "ub": 0.08562472500001414
  },
  "bayesian_networks/win95pts_3.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.08562472499998608,
-  "or_nodes": 36,
+  "or_nodes": 35,
   "status": "ok",
-  "ub": 0.08562472500001407
+  "ub": 0.0856247250000141
  },
  "bayesian_networks/win95pts_3.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.08562472499998608,
-  "or_nodes": 98,
+  "or_nodes": 51,
   "status": "ok",
   "ub": 0.0856247250000141
  },
  "bayesian_networks/win95pts_3.cnf|min-out-degree": {
   "and_nodes": 0,
-  "lb": 0.08562472499998505,
+  "lb": 0.0856247249999851,
   "or_nodes": 4095,
   "status": "ok",
-  "ub": 0.08562472500001501
+  "ub": 0.08562472500001506
  },
  "bayesian_networks/win95pts_30.cnf|min-domain": {
   "and_nodes": 0,
@@ -4944,52 +6185,52 @@
  },
  "bayesian_networks/win95pts_4.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.9143752749998562,
-  "or_nodes": 405,
+  "lb": 0.9143752749998563,
+  "or_nodes": 297,
   "status": "ok",
-  "ub": 0.9143752750001456
+  "ub": 0.9143752750001455
  },
  "bayesian_networks/win95pts_4.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.9143752749998564,
-  "or_nodes": 36,
+  "or_nodes": 35,
   "status": "ok",
   "ub": 0.9143752750001453
  },
  "bayesian_networks/win95pts_4.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.9143752749998564,
-  "or_nodes": 48,
+  "or_nodes": 58,
   "status": "ok",
   "ub": 0.9143752750001453
  },
  "bayesian_networks/win95pts_4.cnf|min-out-degree": {
   "and_nodes": 0,
-  "lb": 0.9143752749998562,
+  "lb": 0.9143752749998563,
   "or_nodes": 4095,
   "status": "ok",
-  "ub": 0.9143752750001455
+  "ub": 0.9143752750001454
  },
  "bayesian_networks/win95pts_5.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.1377830415744269,
-  "or_nodes": 214,
+  "or_nodes": 260,
   "status": "ok",
-  "ub": 0.13778304157447338
+  "ub": 0.13778304157447335
  },
  "bayesian_networks/win95pts_5.cnf|min-in-degree": {
   "and_nodes": 0,
-  "lb": 0.1377830415744273,
-  "or_nodes": 45,
+  "lb": 0.13778304157442728,
+  "or_nodes": 38,
   "status": "ok",
   "ub": 0.137783041574473
  },
  "bayesian_networks/win95pts_5.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.13778304157442736,
-  "or_nodes": 120,
+  "lb": 0.13778304157442722,
+  "or_nodes": 104,
   "status": "ok",
-  "ub": 0.137783041574473
+  "ub": 0.13778304157447308
  },
  "bayesian_networks/win95pts_5.cnf|min-out-degree": {
   "and_nodes": 0,
@@ -5000,24 +6241,24 @@
  },
  "bayesian_networks/win95pts_6.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.8622169584254145,
-  "or_nodes": 419,
+  "lb": 0.8622169584254137,
+  "or_nodes": 213,
   "status": "ok",
-  "ub": 0.862216958425687
+  "ub": 0.8622169584256878
  },
  "bayesian_networks/win95pts_6.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.862216958425414,
-  "or_nodes": 43,
+  "or_nodes": 38,
   "status": "ok",
   "ub": 0.8622169584256875
  },
  "bayesian_networks/win95pts_6.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.862216958425414,
-  "or_nodes": 101,
+  "lb": 0.8622169584254138,
+  "or_nodes": 86,
   "status": "ok",
-  "ub": 0.8622169584256875
+  "ub": 0.8622169584256876
  },
  "bayesian_networks/win95pts_6.cnf|min-out-degree": {
   "and_nodes": 0,
@@ -5196,10 +6437,10 @@
  },
  "water_supply_network/Net1_9_32.cnf|min-domain": {
   "and_nodes": 0,
-  "lb": 0.2896161153912473,
-  "or_nodes": 12,
+  "lb": 0.2896161153912474,
+  "or_nodes": 9,
   "status": "ok",
-  "ub": 0.2896161153912617
+  "ub": 0.2896161153912616
  },
  "water_supply_network/Net1_9_32.cnf|min-in-degree": {
   "and_nodes": 1,
@@ -5210,10 +6451,10 @@
  },
  "water_supply_network/Net1_9_32.cnf|min-max-occurrences": {
   "and_nodes": 0,
-  "lb": 0.2896161153912473,
-  "or_nodes": 12,
+  "lb": 0.2896161153912474,
+  "or_nodes": 9,
   "status": "ok",
-  "ub": 0.2896161153912617
+  "ub": 0.2896161153912616
  },
  "water_supply_network/Net1_9_32.cnf|min-out-degree": {
   "and_nodes": 0,
@@ -5337,7 +6578,7 @@
  "water_supply_network/Net3_167_219.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.7525865656402323,
-  "or_nodes": 95,
+  "or_nodes": 94,
   "status": "ok",
   "ub": 0.7525865656405079
  },
@@ -5351,7 +6592,7 @@
  "water_supply_network/Net3_167_219.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.7525865656402323,
-  "or_nodes": 95,
+  "or_nodes": 94,
   "status": "ok",
   "ub": 0.7525865656405079
  },
@@ -5365,7 +6606,7 @@
  "water_supply_network/Net3_167_225.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.7525865656402323,
-  "or_nodes": 95,
+  "or_nodes": 94,
   "status": "ok",
   "ub": 0.7525865656405079
  },
@@ -5379,7 +6620,7 @@
  "water_supply_network/Net3_167_225.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.7525865656402323,
-  "or_nodes": 95,
+  "or_nodes": 94,
   "status": "ok",
   "ub": 0.7525865656405079
  },
@@ -5393,7 +6634,7 @@
  "water_supply_network/Net3_167_231.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.6509703336711151,
-  "or_nodes": 103,
+  "or_nodes": 102,
   "status": "ok",
   "ub": 0.6509703336713555
  },
@@ -5407,7 +6648,7 @@
  "water_supply_network/Net3_167_231.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.6509703336711151,
-  "or_nodes": 103,
+  "or_nodes": 102,
   "status": "ok",
   "ub": 0.6509703336713555
  },
@@ -5421,7 +6662,7 @@
  "water_supply_network/Net3_167_243.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.7525865656402323,
-  "or_nodes": 95,
+  "or_nodes": 94,
   "status": "ok",
   "ub": 0.7525865656405079
  },
@@ -5435,7 +6676,7 @@
  "water_supply_network/Net3_167_243.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.7525865656402323,
-  "or_nodes": 95,
+  "or_nodes": 94,
   "status": "ok",
   "ub": 0.7525865656405079
  },
@@ -5449,7 +6690,7 @@
  "water_supply_network/Net3_167_251.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.7026402805972416,
-  "or_nodes": 126,
+  "or_nodes": 122,
   "status": "ok",
   "ub": 0.7026402805975018
  },
@@ -5463,7 +6704,7 @@
  "water_supply_network/Net3_167_251.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.7026402805972416,
-  "or_nodes": 126,
+  "or_nodes": 122,
   "status": "ok",
   "ub": 0.7026402805975018
  },
@@ -5477,7 +6718,7 @@
  "water_supply_network/Net3_167_253.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.8105740893182606,
-  "or_nodes": 103,
+  "or_nodes": 102,
   "status": "ok",
   "ub": 0.8105740893185573
  },
@@ -5491,7 +6732,7 @@
  "water_supply_network/Net3_167_253.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.8105740893182606,
-  "or_nodes": 103,
+  "or_nodes": 102,
   "status": "ok",
   "ub": 0.8105740893185573
  },
@@ -5757,21 +6998,21 @@
  "water_supply_network/Net3_35_219.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.7836218048739472,
-  "or_nodes": 90,
+  "or_nodes": 79,
   "status": "ok",
   "ub": 0.783621804874231
  },
  "water_supply_network/Net3_35_219.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.7836218048739482,
-  "or_nodes": 34,
+  "or_nodes": 31,
   "status": "ok",
   "ub": 0.7836218048742304
  },
  "water_supply_network/Net3_35_219.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.7836218048739472,
-  "or_nodes": 90,
+  "or_nodes": 79,
   "status": "ok",
   "ub": 0.783621804874231
  },
@@ -5785,21 +7026,21 @@
  "water_supply_network/Net3_35_225.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.7836218048739472,
-  "or_nodes": 90,
+  "or_nodes": 79,
   "status": "ok",
   "ub": 0.783621804874231
  },
  "water_supply_network/Net3_35_225.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.7836218048739482,
-  "or_nodes": 34,
+  "or_nodes": 31,
   "status": "ok",
   "ub": 0.7836218048742304
  },
  "water_supply_network/Net3_35_225.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.7836218048739472,
-  "or_nodes": 90,
+  "or_nodes": 79,
   "status": "ok",
   "ub": 0.783621804874231
  },
@@ -5813,21 +7054,21 @@
  "water_supply_network/Net3_35_231.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.6947521890186766,
-  "or_nodes": 112,
+  "or_nodes": 91,
   "status": "ok",
   "ub": 0.6947521890189299
  },
  "water_supply_network/Net3_35_231.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.6947521890186771,
-  "or_nodes": 35,
+  "or_nodes": 32,
   "status": "ok",
   "ub": 0.6947521890189294
  },
  "water_supply_network/Net3_35_231.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.6947521890186766,
-  "or_nodes": 112,
+  "or_nodes": 91,
   "status": "ok",
   "ub": 0.6947521890189299
  },
@@ -5841,21 +7082,21 @@
  "water_supply_network/Net3_35_243.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.7836218048739472,
-  "or_nodes": 90,
+  "or_nodes": 79,
   "status": "ok",
   "ub": 0.783621804874231
  },
  "water_supply_network/Net3_35_243.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.7836218048739482,
-  "or_nodes": 34,
+  "or_nodes": 31,
   "status": "ok",
   "ub": 0.7836218048742304
  },
  "water_supply_network/Net3_35_243.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.7836218048739472,
-  "or_nodes": 90,
+  "or_nodes": 79,
   "status": "ok",
   "ub": 0.783621804874231
  },
@@ -5869,21 +7110,21 @@
  "water_supply_network/Net3_35_251.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.7399407208664488,
-  "or_nodes": 184,
+  "or_nodes": 121,
   "status": "ok",
   "ub": 0.7399407208667198
  },
  "water_supply_network/Net3_35_251.cnf|min-in-degree": {
   "and_nodes": 1,
   "lb": 0.7399407208664494,
-  "or_nodes": 40,
+  "or_nodes": 37,
   "status": "ok",
   "ub": 0.7399407208667194
  },
  "water_supply_network/Net3_35_251.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.7399407208664488,
-  "or_nodes": 184,
+  "or_nodes": 121,
   "status": "ok",
   "ub": 0.7399407208667198
  },
@@ -5897,21 +7138,21 @@
  "water_supply_network/Net3_35_253.cnf|min-domain": {
   "and_nodes": 0,
   "lb": 0.8343354443565739,
-  "or_nodes": 104,
+  "or_nodes": 91,
   "status": "ok",
   "ub": 0.8343354443568765
  },
  "water_supply_network/Net3_35_253.cnf|min-in-degree": {
   "and_nodes": 0,
   "lb": 0.8343354443565749,
-  "or_nodes": 36,
+  "or_nodes": 33,
   "status": "ok",
   "ub": 0.8343354443568756
  },
  "water_supply_network/Net3_35_253.cnf|min-max-occurrences": {
   "and_nodes": 0,
   "lb": 0.8343354443565739,
-  "or_nodes": 104,
+  "or_nodes": 91,
   "status": "ok",
   "ub": 0.8343354443568765
  },

@@ -3,10 +3,22 @@
 //!
 //! `SearchState` owns the trail (`StateManager`) and, for each variable, clause and distribution
 //! of the problem, the reversible values the search reads and updates: the value of a variable
-//! and the clauses in which it is still constrained; whether a clause is active, its constrained
-//! parents and children, and the counters of the {f,t}-reachability; the number of unfixed values,
-//! the remaining mass (in the semiring of the labels) and the constraining clauses of a distribution. They are indexed
-//! by the same `VariableIndex`, `ClauseIndex` and `DistributionIndex` as the problem.
+//! and the active clauses in which it appears (`crate::occurrences`); whether a clause is
+//! active, and the counters of the {f,t}-reachability; the number of unfixed values, the
+//! remaining mass (in the semiring of the labels) and the constraining clauses of a distribution.
+//! They are indexed by the same `VariableIndex`, `ClauseIndex` and `DistributionIndex` as the
+//! problem.
+//!
+//! The implication graph of the clauses is not stored: a clause $p$ is a parent of a clause $c$
+//! when the head of $p$ is in the body of $c$, and these edges are read from the active
+//! occurrences of the variables. The graph of the search keeps the edges between active clauses
+//! (`parents`, `children`): an edge leaves it exactly when one of its clauses is deactivated, since
+//! fixing the variable of the edge satisfies one of them (true, the parent, whose head it is;
+//! false, the child, which has it negated in its body). A Horn clause has one head, so two
+//! variables of a body never give the same parent, and the number of active parents of $c$ is
+//! the sum, over the variables of its body, of the number of active clauses with that variable as
+//! head (`number_constrained_parents`). A deactivated clause leaves the active occurrences of its
+//! variables at once.
 //!
 //! It also holds the label of each probabilistic variable, rounded to nearest, down and up, taken
 //! from the `Labels` of the search by the index in the input of the variable's distribution and
@@ -17,8 +29,8 @@
 //! watched-literal schemes, they are not restored on backtrack: any pair of literals is a valid
 //! watch, since `is_unit` only reports a clause whose first watch is unfixed and second is fixed.
 //!
-//! The reversible sets are built from the lists of the problem, in their order, so the iteration
-//! order of the search does not depend on whether the state lives here or in the problem.
+//! The reversible sets start as the lists of the problem, in their order. Removals permute them,
+//! so the order in which the search visits the clauses depends on its history.
 //!
 //! Other search structures (the propagator, the component extractor) keep their own reversible
 //! values in the same trail, through `trail` and `trail_mut`.
@@ -32,6 +44,7 @@ use crate::modelling::index::{ClauseIndex, DistributionIndex, VariableIndex};
 use crate::modelling::labels::Labels;
 use crate::modelling::literal::Literal;
 use crate::modelling::problem::Problem;
+use crate::occurrences::Occurrences;
 use crate::semiring::{OrderedSemiring, Rounding};
 use crate::sparse_set::SparseSet;
 use search_trail::{
@@ -43,10 +56,6 @@ use search_trail::{
 struct VariableState {
     /// The value assigned to the variable
     value: ReversibleOptionBool,
-    /// The constrained clauses in which the variable appears with positive polarity
-    clauses_positive: SparseSet<ClauseIndex>,
-    /// The constrained clauses in which the variable appears with negative polarity
-    clauses_negative: SparseSet<ClauseIndex>,
 }
 
 /// The search state of a clause
@@ -62,10 +71,6 @@ struct ClauseState {
     /// Positions, in the clause's literals, of the two watched literals. Both are 0 for a clause
     /// with a single literal.
     watched: [usize; 2],
-    /// The constrained children of the clause in the implication problem
-    children: SparseSet<ClauseIndex>,
-    /// The constrained parents of the clause in the implication problem
-    parents: SparseSet<ClauseIndex>,
 }
 
 /// A reversible value of any type: the values it took along the current branch of the search,
@@ -119,6 +124,8 @@ struct LearnedClause {
 pub(crate) struct SearchState<S> {
     trail: StateManager,
     variables: Vec<VariableState>,
+    /// The active clauses in which each variable appears, with each polarity
+    occurrences: Occurrences,
     clauses: Vec<ClauseState>,
     distributions: Vec<DistributionState<S>>,
     /// For each variable, the clauses in which one of its literals is watched
@@ -180,10 +187,8 @@ impl<S: OrderedSemiring> SearchState<S> {
         };
         let variables = problem
             .variables_iter()
-            .map(|v| VariableState {
+            .map(|_| VariableState {
                 value: trail.manage_option_bool(None),
-                clauses_positive: sparse_set_of(problem[v].clauses_positive(), &mut trail),
-                clauses_negative: sparse_set_of(problem[v].clauses_negative(), &mut trail),
             })
             .collect();
         let clauses = problem
@@ -198,8 +203,6 @@ impl<S: OrderedSemiring> SearchState<S> {
                 ),
                 modified: trail.manage_bool(false),
                 watched: [0, 0],
-                children: sparse_set_of(problem[c].children(), &mut trail),
-                parents: sparse_set_of(problem[c].parents(), &mut trail),
             })
             .collect();
         let distributions = problem
@@ -210,9 +213,11 @@ impl<S: OrderedSemiring> SearchState<S> {
                 remaining: ReversibleStack::new(mass(d), &mut trail),
             })
             .collect();
+        let occurrences = Occurrences::new(problem, &mut trail);
         let mut state = Self {
             trail,
             variables,
+            occurrences,
             clauses,
             distributions,
             watchers: vec![],
@@ -273,32 +278,27 @@ impl<S: OrderedSemiring> SearchState<S> {
         }
     }
 
-    /// Returns an iterator on the constrained clauses in which the variable appears with a positive
+    /// Returns an iterator on the active clauses in which the variable appears with a positive
     /// polarity
     pub(crate) fn positive_occurrences(
         &self,
         variable: VariableIndex,
     ) -> impl Iterator<Item = ClauseIndex> + '_ {
-        self.variables[variable.0]
-            .clauses_positive
-            .iter(&self.trail)
+        self.occurrences.iter(&self.trail, variable, true)
     }
 
-    /// Returns an iterator on the constrained clauses in which the variable appears with a negative
+    /// Returns an iterator on the active clauses in which the variable appears with a negative
     /// polarity
     pub(crate) fn negative_occurrences(
         &self,
         variable: VariableIndex,
     ) -> impl Iterator<Item = ClauseIndex> + '_ {
-        self.variables[variable.0]
-            .clauses_negative
-            .iter(&self.trail)
+        self.occurrences.iter(&self.trail, variable, false)
     }
 
-    /// Returns the number of constrained clauses in which the variable appears
-    pub(crate) fn number_clauses(&self, variable: VariableIndex) -> usize {
-        let state = &self.variables[variable.0];
-        state.clauses_positive.len(&self.trail) + state.clauses_negative.len(&self.trail)
+    /// Returns the number of clauses in which the variable appears, active or not
+    pub(crate) fn number_clauses(&self, problem: &Problem, variable: VariableIndex) -> usize {
+        problem[variable].clauses_positive().len() + problem[variable].clauses_negative().len()
     }
 
     // --- CLAUSES --- //
@@ -308,21 +308,20 @@ impl<S: OrderedSemiring> SearchState<S> {
         self.trail.get_bool(self.clauses[clause.0].active)
     }
 
-    /// Set the clause as unconstrained. This operation is reverted when the trail is restored.
-    pub(crate) fn deactivate(&mut self, clause: ClauseIndex) {
+    /// Set the clause as unconstrained, and removes it from the active occurrences of its
+    /// variables. This operation is reverted when the trail is restored.
+    pub(crate) fn deactivate(&mut self, problem: &Problem, clause: ClauseIndex) {
+        debug_assert!(self.is_active(clause));
         self.trail.set_bool(self.clauses[clause.0].active, false);
+        self.occurrences.remove(&mut self.trail, problem, clause);
     }
 
     /// Marks as modified the active clauses in which `variable` occurs, whether it is watched in
     /// them or not
     pub(crate) fn set_modified_occurrences(&mut self, variable: VariableIndex) {
-        let state = &self.variables[variable.0];
-        for clause in state
-            .clauses_positive
-            .iter(&self.trail)
-            .chain(state.clauses_negative.iter(&self.trail))
-        {
-            if self.trail.get_bool(self.clauses[clause.0].active) {
+        for positive in [false, true] {
+            for i in 0..self.occurrences.len(&self.trail, variable, positive) {
+                let clause = self.occurrences.get(&self.trail, variable, positive, i);
                 self.trail.set_bool(self.clauses[clause.0].modified, true);
             }
         }
@@ -344,38 +343,80 @@ impl<S: OrderedSemiring> SearchState<S> {
             .get_bool(self.clauses[clause.0].is_head_f_reachable)
     }
 
-    /// Returns an iterator on the (constrained) parents of the clause
-    pub(crate) fn parents(&self, clause: ClauseIndex) -> impl Iterator<Item = ClauseIndex> + '_ {
-        self.clauses[clause.0].parents.iter(&self.trail)
+    /// Returns an iterator on the active parents of the clause: the active clauses whose head is
+    /// in its body, other than itself (see the module documentation), each once.
+    pub(crate) fn parents<'a>(
+        &'a self,
+        problem: &'a Problem,
+        clause: ClauseIndex,
+    ) -> impl Iterator<Item = ClauseIndex> + 'a {
+        let literals = problem[clause].literals();
+        literals
+            .iter()
+            .enumerate()
+            // A literal written twice is one occurrence
+            .filter(|(i, l)| !l.is_positive() && !literals[..*i].contains(l))
+            .flat_map(move |(_, l)| self.positive_occurrences(l.to_variable()))
+            .filter(move |p| *p != clause)
     }
 
-    /// Returns an iterator on the (constrained) children of the clause
-    pub(crate) fn children(&self, clause: ClauseIndex) -> impl Iterator<Item = ClauseIndex> + '_ {
-        self.clauses[clause.0].children.iter(&self.trail)
+    /// Returns an iterator on the active children of the clause: the active clauses with its
+    /// head in their body, other than itself (see the module documentation)
+    pub(crate) fn children<'a>(
+        &'a self,
+        problem: &'a Problem,
+        clause: ClauseIndex,
+    ) -> impl Iterator<Item = ClauseIndex> + 'a {
+        problem[clause]
+            .iter()
+            .filter(|l| l.is_positive())
+            .flat_map(move |l| self.negative_occurrences(l.to_variable()))
+            .filter(move |c| *c != clause)
     }
 
-    /// Returns the number of constrained parent of the clause
-    pub(crate) fn number_constrained_parents(&self, clause: ClauseIndex) -> usize {
-        self.clauses[clause.0].parents.len(&self.trail)
+    /// Returns the number of active parents of the clause: for each variable of its body, the
+    /// number of active clauses with that variable as head, less the clause itself if it is an
+    /// active one
+    pub(crate) fn number_constrained_parents(
+        &self,
+        problem: &Problem,
+        clause: ClauseIndex,
+    ) -> usize {
+        let literals = problem[clause].literals();
+        let mut number = 0;
+        for (i, literal) in literals.iter().enumerate() {
+            if literal.is_positive() || literals[..i].contains(literal) {
+                continue;
+            }
+            let variable = literal.to_variable();
+            number += self.occurrences.len(&self.trail, variable, true);
+            if self.is_active(clause) && literals.contains(&Literal::from_variable(variable, true))
+            {
+                number -= 1;
+            }
+        }
+        number
     }
 
-    /// Returns the number of constrained children of the clause
-    pub(crate) fn number_constrained_children(&self, clause: ClauseIndex) -> usize {
-        self.clauses[clause.0].children.len(&self.trail)
-    }
-
-    /// Remove a parent from the parents of the clause. Reverted when the trail is restored.
-    pub(crate) fn remove_parent(&mut self, clause: ClauseIndex, parent: ClauseIndex) {
-        self.clauses[clause.0]
-            .parents
-            .remove(parent, &mut self.trail);
-    }
-
-    /// Remove a child from the children of the clause. Reverted when the trail is restored.
-    pub(crate) fn remove_child(&mut self, clause: ClauseIndex, child: ClauseIndex) {
-        self.clauses[clause.0]
-            .children
-            .remove(child, &mut self.trail);
+    /// Returns the number of active children of the clause: the number of active clauses with its
+    /// head in their body, less the clause itself if it is an active one
+    pub(crate) fn number_constrained_children(
+        &self,
+        problem: &Problem,
+        clause: ClauseIndex,
+    ) -> usize {
+        let literals = problem[clause].literals();
+        let Some(head) = literals.iter().find(|l| l.is_positive()) else {
+            return 0;
+        };
+        let number = self.occurrences.len(&self.trail, head.to_variable(), false);
+        if self.is_active(clause)
+            && literals.contains(&Literal::from_variable(head.to_variable(), false))
+        {
+            number - 1
+        } else {
+            number
+        }
     }
 
     /// Returns true iff the clause is unit: active, with its first watched literal unfixed and the
@@ -536,33 +577,31 @@ impl<S: OrderedSemiring> SearchState<S> {
     // --- PROPAGATION OVER THE OCCURRENCES OF A VARIABLE --- //
 
     /// Deactivates the active clauses in which the variable appears with the given polarity and
-    /// appends them to `deactivated`.
+    /// appends them to `deactivated`, from the last of the list: each one leaves the list, so the
+    /// next is the new last one.
     pub(crate) fn deactivate_occurrences(
         &mut self,
+        problem: &Problem,
         variable: VariableIndex,
         positive: bool,
         deactivated: &mut Vec<ClauseIndex>,
     ) {
-        let state = &self.variables[variable.0];
-        let occurrences = if positive {
-            &state.clauses_positive
-        } else {
-            &state.clauses_negative
-        };
-        for clause in occurrences.iter(&self.trail) {
-            let active = self.clauses[clause.0].active;
-            if self.trail.get_bool(active) {
-                self.trail.set_bool(active, false);
-                debug_assert!(!deactivated.contains(&clause));
-                deactivated.push(clause);
-            }
+        let number = self.occurrences.len(&self.trail, variable, positive);
+        for last in (0..number).rev() {
+            let clause = self.occurrences.get(&self.trail, variable, positive, last);
+            self.deactivate(problem, clause);
+            debug_assert!(!deactivated.contains(&clause));
+            deactivated.push(clause);
         }
     }
 
     /// Sets the head of the clauses in which the variable appears positively as f-reachable
-    pub(crate) fn set_head_f_reachable_of_positive_occurrences(&mut self, variable: VariableIndex) {
-        let state = &self.variables[variable.0];
-        for clause in state.clauses_positive.iter(&self.trail) {
+    pub(crate) fn set_head_f_reachable_of_positive_occurrences(
+        &mut self,
+        problem: &Problem,
+        variable: VariableIndex,
+    ) {
+        for clause in problem[variable].clauses_positive() {
             self.trail
                 .set_bool(self.clauses[clause.0].is_head_f_reachable, true);
         }
@@ -572,10 +611,10 @@ impl<S: OrderedSemiring> SearchState<S> {
     /// variable appears negatively
     pub(crate) fn decrement_deterministic_in_body_of_negative_occurrences(
         &mut self,
+        problem: &Problem,
         variable: VariableIndex,
     ) {
-        let state = &self.variables[variable.0];
-        for clause in state.clauses_negative.iter(&self.trail) {
+        for clause in problem[variable].clauses_negative() {
             self.trail
                 .decrement_usize(self.clauses[clause.0].number_deterministic_in_body);
         }
@@ -742,20 +781,20 @@ mod tests {
         assert!(!state.has_deterministic_in_body(c(0)));
         assert!(!state.is_head_f_reachable(c(0)));
         assert!(!state.is_modified(c(0)));
-        assert_eq!(3, state.number_clauses(V5));
+        assert_eq!(3, state.number_clauses(&problem, V5));
     }
 
     #[test]
-    fn the_reversible_sets_start_as_the_lists_of_the_problem() {
+    fn the_graph_and_the_occurrences_start_as_in_the_problem() {
         let problem = two_paths();
         let labels = two_paths_labels();
         let state = SearchState::new(&problem, &labels);
-        assert_eq!(vec![0, 2], clauses(state.parents(c(1))));
-        assert_eq!(vec![3], clauses(state.children(c(1))));
+        assert_eq!(vec![0, 2], clauses(state.parents(&problem, c(1))));
+        assert_eq!(vec![3], clauses(state.children(&problem, c(1))));
         assert_eq!(vec![0, 2], clauses(state.positive_occurrences(V5)));
         assert_eq!(vec![1], clauses(state.negative_occurrences(V5)));
-        assert_eq!(2, state.number_constrained_parents(c(1)));
-        assert_eq!(1, state.number_constrained_children(c(1)));
+        assert_eq!(2, state.number_constrained_parents(&problem, c(1)));
+        assert_eq!(1, state.number_constrained_children(&problem, c(1)));
     }
 
     #[test]
@@ -814,26 +853,91 @@ mod tests {
         let labels = two_paths_labels();
         let mut state = SearchState::new(&problem, &labels);
         state.save_state();
-        state.deactivate(c(0));
+        state.deactivate(&problem, c(0));
         state.set_modified_occurrences(V5);
         // C1 is 6 <- 5, 3: setting 6 to false makes its head f-reachable
-        state.set_head_f_reachable_of_positive_occurrences(V6);
-        state.remove_parent(c(1), c(0));
-        state.remove_child(c(0), c(1));
-        state.decrement_deterministic_in_body_of_negative_occurrences(V5);
+        state.set_head_f_reachable_of_positive_occurrences(&problem, V6);
+        state.decrement_deterministic_in_body_of_negative_occurrences(&problem, V5);
         assert!(!state.is_active(c(0)));
         assert!(state.is_modified(c(1)));
         assert!(state.is_head_f_reachable(c(1)));
-        assert_eq!(vec![2], clauses(state.parents(c(1))));
-        assert!(state.children(c(0)).next().is_none());
+        // C0 = 5 <- 1 leaves the graph: C2 is the only parent of C1 left
+        assert_eq!(vec![2], clauses(state.parents(&problem, c(1))));
+        assert_eq!(1, state.number_constrained_parents(&problem, c(1)));
         assert!(!state.has_deterministic_in_body(c(1)));
         state.restore_state();
         assert!(state.is_active(c(0)));
         assert!(!state.is_modified(c(1)));
         assert!(!state.is_head_f_reachable(c(1)));
-        assert_eq!(2, state.number_constrained_parents(c(1)));
-        assert_eq!(1, state.number_constrained_children(c(0)));
+        assert_eq!(2, state.number_constrained_parents(&problem, c(1)));
+        assert_eq!(1, state.number_constrained_children(&problem, c(0)));
         assert!(state.has_deterministic_in_body(c(1)));
+    }
+
+    #[test]
+    fn a_repeated_literal_or_the_clause_itself_is_not_a_second_edge() {
+        // C4 = 6 <- 5, 5: C0 and C2 are its parents once each, and it is a second child of C0
+        let problem = crate::modelling::problem::examples::two_paths_with(&[vec![6, -5, -5]]);
+        let state = SearchState::new(&problem, &two_paths_labels());
+        assert_eq!(vec![0, 2], clauses(state.parents(&problem, c(4))));
+        assert_eq!(2, state.number_constrained_parents(&problem, c(4)));
+        assert_eq!(vec![1, 4], clauses(state.children(&problem, c(0))));
+        assert_eq!(2, state.number_constrained_children(&problem, c(0)));
+        // C4 = 5 <- 5, 3 has its head in its body: it is not its own parent or child
+        let problem = crate::modelling::problem::examples::two_paths_with(&[vec![5, -5, -3]]);
+        let state = SearchState::new(&problem, &two_paths_labels());
+        assert_eq!(vec![0, 2], clauses(state.parents(&problem, c(4))));
+        assert_eq!(2, state.number_constrained_parents(&problem, c(4)));
+        assert_eq!(vec![1], clauses(state.children(&problem, c(4))));
+        assert_eq!(1, state.number_constrained_children(&problem, c(4)));
+    }
+
+    #[test]
+    fn the_numbers_of_parents_and_children_are_those_of_the_active_graph() {
+        // Deactivates clauses in a pseudo-random order, one level of the trail each, and checks
+        // the numbers of every clause against its edges, then restores them level by level
+        let problem = crate::modelling::problem::examples::two_paths_with(&[
+            vec![6, -5, -5],
+            vec![5, -5, -3],
+            vec![-6, -2],
+            vec![5, -4],
+        ]);
+        let mut state = SearchState::new(&problem, &two_paths_labels());
+        let check = |state: &SearchState<LogProbability>| {
+            for clause in problem.clauses_iter() {
+                let parents = state.parents(&problem, clause).collect::<Vec<_>>();
+                let children = state.children(&problem, clause).collect::<Vec<_>>();
+                assert!(parents.iter().chain(&children).all(|n| state.is_active(*n)));
+                assert_eq!(
+                    parents.len(),
+                    state.number_constrained_parents(&problem, clause)
+                );
+                assert_eq!(
+                    children.len(),
+                    state.number_constrained_children(&problem, clause)
+                );
+            }
+        };
+        let order = [3, 7, 0, 5, 1, 6, 2, 4];
+        let initial = problem
+            .clauses_iter()
+            .map(|c| state.parents(&problem, c).count())
+            .collect::<Vec<_>>();
+        for clause in order {
+            check(&state);
+            state.save_state();
+            state.deactivate(&problem, c(clause));
+        }
+        check(&state);
+        for _ in order {
+            state.restore_state();
+            check(&state);
+        }
+        let restored = problem
+            .clauses_iter()
+            .map(|c| state.parents(&problem, c).count())
+            .collect::<Vec<_>>();
+        assert_eq!(initial, restored);
     }
 
     #[test]
@@ -850,7 +954,7 @@ mod tests {
         state.restore_state();
         assert!(!state.is_modified(c(1)));
         // A clause already satisfied is not modified anymore: it leaves the cache keys anyway
-        state.deactivate(c(0));
+        state.deactivate(&problem, c(0));
         state.set_modified_occurrences(V5);
         assert!(!state.is_modified(c(0)));
         assert!(state.is_modified(c(1)) && state.is_modified(c(2)));
@@ -922,7 +1026,7 @@ mod tests {
         state.set_variable(&problem, V1, true);
         assert!(state.is_unit(&problem, c(0)));
         assert_eq!(lit(5), state.unit_literal(&problem, c(0)));
-        state.deactivate(c(0));
+        state.deactivate(&problem, c(0));
         assert!(!state.is_unit(&problem, c(0)));
     }
 
@@ -962,14 +1066,14 @@ mod tests {
         let problem = two_paths();
         let labels = two_paths_labels();
         let mut state = SearchState::new(&problem, &labels);
-        state.deactivate(c(2));
+        state.deactivate(&problem, c(2));
         let mut deactivated = vec![];
-        state.deactivate_occurrences(V5, true, &mut deactivated);
+        state.deactivate_occurrences(&problem, V5, true, &mut deactivated);
         assert_eq!(vec![c(0)], deactivated);
         assert!(!state.is_active(c(0)) && state.is_active(c(1)));
-        state.deactivate_occurrences(V5, true, &mut deactivated);
+        state.deactivate_occurrences(&problem, V5, true, &mut deactivated);
         assert_eq!(vec![c(0)], deactivated);
-        state.deactivate_occurrences(V5, false, &mut deactivated);
+        state.deactivate_occurrences(&problem, V5, false, &mut deactivated);
         assert_eq!(vec![c(0), c(1)], deactivated);
     }
 
@@ -978,10 +1082,10 @@ mod tests {
         let problem = two_paths();
         let labels = two_paths_labels();
         let mut state = SearchState::new(&problem, &labels);
-        state.set_head_f_reachable_of_positive_occurrences(V5);
+        state.set_head_f_reachable_of_positive_occurrences(&problem, V5);
         assert!(state.is_head_f_reachable(c(0)) && state.is_head_f_reachable(c(2)));
         assert!(!state.is_head_f_reachable(c(1)));
-        state.decrement_deterministic_in_body_of_negative_occurrences(V5);
+        state.decrement_deterministic_in_body_of_negative_occurrences(&problem, V5);
         assert!(!state.has_deterministic_in_body(c(1)));
         assert!(state.has_deterministic_in_body(c(3)));
     }
