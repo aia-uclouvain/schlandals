@@ -69,6 +69,7 @@ impl Instance {
         for weights in &self.distributions {
             builder.add_distribution(weights.len()).unwrap();
         }
+        builder.add_existential_variables(self.n_existential);
         for clause in &self.clauses {
             builder.add_clause(clause.clone()).unwrap();
         }

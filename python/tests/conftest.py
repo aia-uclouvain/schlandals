@@ -17,6 +17,7 @@ def two_paths():
     builder = schlandals.ProblemBuilder()
     builder.add_distribution(2)
     builder.add_distribution(2)
+    builder.add_existential_variables(2)
     for clause in [[5, -1], [6, -5, -3], [5, -2, -4], [-6]]:
         builder.add_clause(clause)
     return builder.build(), [[0.6, 0.4], [0.7, 0.3]]

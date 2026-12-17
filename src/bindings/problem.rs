@@ -50,11 +50,11 @@ impl Problem {
 
 /// Collects the distributions and clauses of a problem, checking each one, and builds it.
 ///
-/// The values of the distributions are the first variables, numbered from 1 in the order of the
-/// distributions; the other variables are existential. `add_distribution` returns the variables
-/// of its values and `add_existential_variable` a new existential variable, so the distributions
-/// are added first. A clause is a list of non-zero variables, negated for a negative literal,
-/// with at most one positive literal (a Horn clause).
+/// Variables are declared before the clauses name them, and numbered from 1 in the order of
+/// their declaration: `add_distribution` declares the values of a distribution and
+/// `add_existential_variable` (or `add_existential_variables`) existential ones, in any order,
+/// each returning the variables it declares. A clause is a list of non-zero declared variables,
+/// negated for a negative literal, with at most one positive literal (a Horn clause).
 /// `build` can be called several times, for instance to build problems that share all but their
 /// last clauses.
 #[pyclass(module = "schlandals")]
@@ -74,9 +74,8 @@ impl ProblemBuilder {
         })
     }
 
-    /// Adds a distribution of `values` values and returns their variables, the next ones, as a
-    /// `range`. Raises `InvalidProblemError` if it has no value, or if an existential variable
-    /// was added before it.
+    /// Declares a distribution of `values` values and returns their variables, the next ones, as
+    /// a `range`. Raises `InvalidProblemError` if it has no value.
     fn add_distribution<'py>(
         &mut self,
         py: Python<'py>,
@@ -86,14 +85,24 @@ impl ProblemBuilder {
         PyRange::new(py, variables.start, variables.end)
     }
 
-    /// Adds an existential variable and returns it: the variable after the largest one named so
-    /// far, by a distribution or a clause
+    /// Declares an existential variable and returns it, the next variable
     fn add_existential_variable(&mut self) -> isize {
         self.0.add_existential_variable()
     }
 
-    /// Adds a clause, a list of signed variables (numbered from 1). Raises
-    /// `InvalidProblemError` if it is empty, contains 0, or is not a Horn clause.
+    /// Declares `number` existential variables and returns them, the next variables, as a
+    /// `range`
+    fn add_existential_variables<'py>(
+        &mut self,
+        py: Python<'py>,
+        number: usize,
+    ) -> PyResult<Bound<'py, PyRange>> {
+        let variables = self.0.add_existential_variables(number);
+        PyRange::new(py, variables.start, variables.end)
+    }
+
+    /// Adds a clause, a list of signed declared variables. Raises `InvalidProblemError` if it is
+    /// empty, contains 0, names a variable that is not declared, or is not a Horn clause.
     fn add_clause(&mut self, literals: Vec<isize>) -> PyResult<()> {
         self.0.add_clause(literals).map_err(to_py)
     }

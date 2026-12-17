@@ -610,6 +610,7 @@ mod tests {
         // distribution 0.
         let mut builder = ProblemBuilder::new();
         builder.add_distribution(2).unwrap();
+        builder.add_existential_variable();
         builder.add_clause(vec![-1, -3]).unwrap();
         let problem = builder.build();
         let labels = labels::<LogProbability>(&[vec![0.3, 0.7]]);

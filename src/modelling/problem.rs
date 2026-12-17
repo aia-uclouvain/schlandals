@@ -277,6 +277,7 @@ pub(crate) mod examples {
         for w in weights {
             builder.add_distribution(w.len()).unwrap();
         }
+        builder.declare_existential_variables_of(clauses);
         for clause in clauses {
             builder.add_clause(clause.clone()).unwrap();
         }
@@ -315,7 +316,9 @@ pub(crate) mod examples {
         builder.add_distribution(2).unwrap();
         builder.add_distribution(2).unwrap();
         let clauses = [vec![5, -1], vec![6, -5, -3], vec![5, -2, -4], vec![-6]];
-        for clause in clauses.iter().chain(more) {
+        let clauses: Vec<Vec<isize>> = clauses.iter().chain(more).cloned().collect();
+        builder.declare_existential_variables_of(&clauses);
+        for clause in clauses.iter() {
             builder.add_clause(clause.clone()).unwrap();
         }
         builder.build()

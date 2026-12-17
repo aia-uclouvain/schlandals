@@ -52,8 +52,13 @@ def read(path: str | os.PathLike, query: Optional[str] = None) -> Tuple[Problem,
 
 def problem_of(distributions: Sequence[Sequence[float]], clauses: Sequence[Sequence[int]]) -> Tuple[Problem, Weights]:
     """The problem of the distributions, given by their weights, and of the clauses, and its
-    weights; raises ``InvalidProblemError`` for a weight that is negative or not finite."""
-    builder, _ = _builder_of(distributions)
+    weights, with the numbering of the input formats: the values of the distributions are the
+    variables 1, 2, ... in order, and the variables after them are existential. Raises
+    ``InvalidProblemError`` for a weight that is negative or not finite."""
+    builder, variables = _builder_of(distributions)
+    values = variables[-1].stop - 1 if variables else 0
+    largest = max((abs(literal) for clause in clauses for literal in clause), default=0)
+    builder.add_existential_variables(max(largest - values, 0))
     for clause in clauses:
         builder.add_clause(list(clause))
     return builder.build(), [list(w) for w in distributions]

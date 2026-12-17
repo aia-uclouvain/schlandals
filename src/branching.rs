@@ -138,6 +138,7 @@ mod tests {
         let mut builder = ProblemBuilder::new();
         builder.add_distribution(2).unwrap();
         builder.add_distribution(2).unwrap();
+        builder.add_existential_variable();
         for clause in [vec![5, -1, -3], vec![-5, -1, -3]] {
             builder.add_clause(clause).unwrap();
         }
@@ -170,6 +171,7 @@ mod tests {
         for _ in 0..3 {
             builder.add_distribution(2).unwrap();
         }
+        builder.add_existential_variables(2);
         for clause in [
             vec![7, -1],
             vec![8, -3],
@@ -219,6 +221,7 @@ mod tests {
         for _ in 0..3 {
             builder.add_distribution(2).unwrap();
         }
+        builder.add_existential_variables(2);
         for clause in [vec![7, -1], vec![8, -3], vec![-8, -5], vec![-7, -2]] {
             builder.add_clause(clause).unwrap();
         }

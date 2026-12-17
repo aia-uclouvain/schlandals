@@ -16,6 +16,7 @@ def test_invalid_problems_are_refused_with_what_is_wrong():
     builder = schlandals.ProblemBuilder()
     with pytest.raises(schlandals.InvalidProblemError, match="distribution 0 has no value"):
         builder.add_distribution(0)
+    builder.add_existential_variables(2)
     with pytest.raises(schlandals.InvalidProblemError, match="more than one positive literal"):
         builder.add_clause([1, 2])
     with pytest.raises(schlandals.InvalidProblemError, match="contains 0"):
@@ -45,20 +46,36 @@ def test_distributions_return_the_variables_of_their_values():
     assert (second[0], second[-1], len(second), -second[1]) == (3, 5, 3, -4)
 
 
-def test_existential_variables_come_after_every_variable_named():
+def test_variables_are_numbered_in_the_order_of_their_declaration():
     builder = schlandals.ProblemBuilder()
-    builder.add_distribution(2)
+    assert builder.add_distribution(2) == range(1, 3)
     assert builder.add_existential_variable() == 3
-    builder.add_clause([7, -1])
-    assert builder.add_existential_variable() == 8
+    assert builder.add_distribution(2) == range(4, 6)
+    assert builder.add_existential_variables(2) == range(6, 8)
 
 
-def test_a_distribution_after_an_existential_variable_is_refused():
+def test_clauses_on_undeclared_variables_are_refused():
     builder = schlandals.ProblemBuilder()
     builder.add_distribution(2)
+    with pytest.raises(schlandals.InvalidProblemError, match="names variable 3, which is not declared"):
+        builder.add_clause([3, -1])
     builder.add_existential_variable()
-    with pytest.raises(schlandals.InvalidProblemError, match="after an existential variable"):
-        builder.add_distribution(2)
+    builder.add_clause([3, -1])
+
+
+def test_interleaved_declarations_give_the_same_problem(two_paths):
+    numbered, weights = two_paths
+    builder = schlandals.ProblemBuilder()
+    a = builder.add_distribution(2)
+    x, y = builder.add_existential_variables(2)
+    b = builder.add_distribution(2)
+    for clause in [[x, -a[0]], [y, -x, -b[0]], [x, -a[1], -b[1]], [-y]]:
+        builder.add_clause(clause)
+    interleaved = builder.build()
+    assert repr(interleaved) == repr(numbered)
+    assert schlandals.solve(interleaved, weights).estimate == pytest.approx(0.58)
+    sizes = [schlandals.compile(p, weights).exact.number_nodes for p in (interleaved, numbered)]
+    assert sizes[0] == sizes[1]
 
 
 def test_the_returned_variables_build_the_problem_of_the_numbers(two_paths):

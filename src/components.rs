@@ -486,6 +486,7 @@ mod detection_tests {
         for _ in 0..3 {
             builder.add_distribution(2).unwrap();
         }
+        builder.declare_existential_variables_of(clauses);
         for clause in clauses {
             builder.add_clause(clause.clone()).unwrap();
         }
@@ -569,6 +570,7 @@ mod cache_key_tests {
         let mut builder = ProblemBuilder::new();
         builder.add_distribution(3).unwrap();
         builder.add_distribution(2).unwrap();
+        builder.add_existential_variable();
         for clause in [vec![6, -1, -4], vec![-6]] {
             builder.add_clause(clause).unwrap();
         }

@@ -13,6 +13,7 @@ def two_queries():
         builder = schlandals.ProblemBuilder()
         builder.add_distribution(2)
         builder.add_distribution(2)
+        builder.add_existential_variables(max(abs(l) for clause in clauses for l in clause) - 4)
         for clause in clauses:
             builder.add_clause(clause)
         problems.append(builder.build())
