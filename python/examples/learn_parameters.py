@@ -18,13 +18,13 @@ import schlandals
 from schlandals.torch import QueryLayer
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("graph", help="a .graph file")
     parser.add_argument("--pairs", type=int, default=40, help="the number of observed pairs of nodes")
     parser.add_argument("--steps", type=int, default=300)
     parser.add_argument("--seed", type=int, default=0)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     rng = random.Random(args.seed)
     with open(args.graph) as f:

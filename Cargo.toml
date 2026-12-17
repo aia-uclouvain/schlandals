@@ -8,7 +8,7 @@ authors = ["Alexandre Dubray <alexandre.dubray@uclouvain.be>", "Lucile Dierckx <
 readme = "README.md"
 repository = "https://github.com/aia-uclouvain/schlandals"
 description = "A tool for probabilistic inference by projected weighted model counting."
-license = "AGPL-3.0"
+license = "MIT"
 exclude = ["tests"]
 
 # The formulas of the documentation are written in LaTeX and rendered by KaTeX. Locally:

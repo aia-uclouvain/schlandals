@@ -1,3 +1,5 @@
+import os
+
 import pytest
 
 import schlandals
@@ -91,3 +93,23 @@ def test_the_returned_variables_build_the_problem_of_the_numbers(two_paths):
     assert schlandals.solve(named, weights).estimate == pytest.approx(0.58)
     sizes = [schlandals.compile(p, weights).exact.number_nodes for p in (named, numbered)]
     assert sizes[0] == sizes[1]
+
+
+def test_the_package_has_the_version_of_the_crate():
+    import re
+
+    with open(os.path.join(os.path.dirname(__file__), "..", "..", "Cargo.toml")) as f:
+        version = re.search(r'^version = "(.*)"', f.read(), re.M).group(1)
+    assert schlandals.__version__ == version
+
+
+def test_the_package_and_the_crate_have_the_license_of_the_license_file():
+    root = os.path.join(os.path.dirname(__file__), "..", "..")
+    with open(os.path.join(root, "LICENSE")) as f:
+        assert "Permission is hereby granted, free of charge" in f.read()
+    with open(os.path.join(root, "Cargo.toml")) as f:
+        assert 'license = "MIT"' in f.read()
+    with open(os.path.join(root, "pyproject.toml")) as f:
+        pyproject = f.read()
+    assert 'license = { text = "MIT" }' in pyproject
+    assert "License :: OSI Approved :: MIT License" in pyproject

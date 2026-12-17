@@ -21,7 +21,7 @@ arithmetic circuits that compute it for any weights, with its derivatives.
 
 Problems are also read from files (``read``). ``Queries`` are compiled once and evaluated, with
 their derivatives, for the weights a neural network gives; ``schlandals.torch`` makes them a
-PyTorch layer. See the documentation of the Rust crate for the meaning of the settings.
+PyTorch layer. The documentation, with a guide, is at https://aia-uclouvain.github.io/schlandals/.
 """
 
 from ._schlandals import (
@@ -38,6 +38,7 @@ from ._schlandals import (
     Queries,
     SearchConfig,
     Solution,
+    __version__,
     compile,
     num_threads,
     set_data_log,
@@ -47,6 +48,7 @@ from ._schlandals import (
 from .readers import problem_of, read, read_cnf, read_graph, read_uai
 
 __all__ = [
+    "__version__",
     "Branching",
     "Caching",
     "Circuit",
