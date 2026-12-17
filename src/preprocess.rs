@@ -120,7 +120,7 @@ pub(crate) fn reduce<S: OrderedSemiring>(problem: &Problem, state: &SearchState<
         ClauseIndex,
     );
     // The kept variables in order, each distribution sorted by decreasing label: the values of a
-    // distribution are consecutive, and the deterministic variables come after them all.
+    // distribution are consecutive, and the existential variables come after them all.
     let by_label = |kept: Vec<VariableIndex>| {
         let mut kept = kept;
         for values in
@@ -241,7 +241,7 @@ mod tests {
         assert_eq!(3, reduced.number_clauses());
         assert_eq!(5, reduced.number_variables());
         assert_eq!(vec![lit(-5), lit(-3)], reduced[c(1)].literals().to_vec());
-        assert_eq!(1, reduced[c(1)].initial_number_deterministic_in_body());
+        assert_eq!(1, reduced[c(1)].initial_number_existential_in_body());
         let reduced_state = SearchState::new(reduced, &labels);
         assert!(reduced_state.children(reduced, c(1)).next().is_none());
         assert_eq!(0, reduced_state.number_constrained_children(reduced, c(1)));

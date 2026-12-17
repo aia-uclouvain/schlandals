@@ -1030,7 +1030,7 @@ mod tests {
     }
 
     /// K = {1: 0.6, 2: 0.4}, X = {3, 4, 5}, Y = {6, 7, 8}, Z = {9, 10, 11}, W = {12, 13, 14}, the
-    /// deterministic d = 15, and the clauses
+    /// existential d = 15, and the clauses
     ///     not (3 and 7)                     A = X, Y
     ///     not (1 and 2 and 3)               ties K to A until K is decided
     ///     d <- 1                            k1 sets d

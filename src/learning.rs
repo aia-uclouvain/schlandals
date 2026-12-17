@@ -331,7 +331,7 @@ mod tests {
     use crate::modelling::problem::examples::{Weighted, weighted};
 
     /// Two distributions, {1: 0.6, 2: 0.4} and {3: 0.3, 4: 0.7}, and two queries over them and the
-    /// deterministic variables 5 and 6:
+    /// existential variables 5 and 6:
     ///     Q0: 5 <- 1, 6 <- 5, 3, 5 <- 2, 4, not 6, whose probability is 1 - P(1) P(3)
     ///     Q1: 5 <- 1, 5 <- 2, 4, not 5, whose probability is P(2) P(3)
     /// The second distribution is given by increasing weight, so the search tries its values in

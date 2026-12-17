@@ -10,7 +10,7 @@
 //! Applied Logic, 2017) is
 //! $$\mathrm{AMC} = \bigoplus_{m \text{ model}} \thinspace \bigotimes_d \lambda_{d, m(d)},$$
 //! the models being the assignments of the distributions under which the formula is satisfiable
-//! (the deterministic variables are projected out). With probabilities, $\oplus = +$ and
+//! (the existential variables are projected out). With probabilities, $\oplus = +$ and
 //! $\otimes = \times$, it is the probability of the formula; with $\oplus = \max$, the weight of
 //! its most probable model.
 //!

@@ -18,8 +18,8 @@ pub(crate) struct Clause {
     literals: Vec<Literal>,
     /// Random bitstring used for hash computation
     hash: u64,
-    /// Number of deterministic variables in the body of the clause when it was created
-    number_deterministic_in_body: usize,
+    /// Number of existential variables in the body of the clause when it was created
+    number_existential_in_body: usize,
     /// True if the head of the clause is a probabilistic variable
     has_probabilistic_head: bool,
     is_binary: bool,
@@ -29,7 +29,7 @@ impl Clause {
     pub(super) fn new(
         id: usize,
         literals: Vec<Literal>,
-        number_deterministic_in_body: usize,
+        number_existential_in_body: usize,
         has_probabilistic_head: bool,
         hash: u64,
     ) -> Self {
@@ -38,7 +38,7 @@ impl Clause {
             id,
             literals,
             hash,
-            number_deterministic_in_body,
+            number_existential_in_body,
             has_probabilistic_head,
             is_binary,
         }
@@ -49,9 +49,9 @@ impl Clause {
         self.hash
     }
 
-    /// Returns the number of deterministic variables in the body when the clause was created
-    pub(crate) fn initial_number_deterministic_in_body(&self) -> usize {
-        self.number_deterministic_in_body
+    /// Returns the number of existential variables in the body when the clause was created
+    pub(crate) fn initial_number_existential_in_body(&self) -> usize {
+        self.number_existential_in_body
     }
 
     /// Returns true iff the head of the clause is a probabilistic variable
@@ -93,7 +93,7 @@ impl Clause {
                     .map(|v| Literal::from_variable(*v, l.is_positive()))
             })
             .collect();
-        let number_deterministic_in_body = literals
+        let number_existential_in_body = literals
             .iter()
             .filter(|l| !l.is_positive() && !is_probabilistic(l.to_variable()))
             .count();
@@ -105,7 +105,7 @@ impl Clause {
             id: self.id,
             literals,
             hash: self.hash,
-            number_deterministic_in_body,
+            number_existential_in_body,
             has_probabilistic_head,
             is_binary,
         }
@@ -161,7 +161,7 @@ mod tests {
             vec![lit(3, true), lit(0, false), lit(1, false)],
             r.literals().to_vec()
         );
-        assert_eq!(2, r.initial_number_deterministic_in_body());
+        assert_eq!(2, r.initial_number_existential_in_body());
         assert!(r.has_probabilistic_head());
         assert_eq!(c.hash(), r.hash());
     }

@@ -23,7 +23,7 @@
 //!     2. Its head is an unfixed probabilistic variable OR
 //!     3. One of its descendant in the implication problem is f-reachable
 //! On the other hand, a clause is t-reachable if
-//!     1. Its implicant has no deterministic variable OR
+//!     1. Its implicant has no existential variable OR
 //!     2. One of its ancestor in the implication problem is t-reachable
 //!
 //! This is done by a simple traversal of the implication problem, starting from the clauses respecting condition
@@ -451,7 +451,7 @@ impl<S: OrderedSemiring> Propagator<S> {
                     self.propagation_stack.push((v, true, Reason::LastValue));
                 }
             } else if value {
-                state.decrement_deterministic_in_body_of_negative_occurrences(g, variable);
+                state.decrement_existential_in_body_of_negative_occurrences(g, variable);
             }
         }
         self.set_reachability(g, state, component, extractor);
@@ -619,7 +619,7 @@ impl<S: OrderedSemiring> Propagator<S> {
                 if state.is_head_f_reachable(clause) {
                     self.set_f_reachability(g, state, clause);
                 }
-                if !state.has_deterministic_in_body(clause) {
+                if !state.has_existential_in_body(clause) {
                     self.set_t_reachability(g, state, clause);
                 }
             }
@@ -731,7 +731,7 @@ mod tests {
         );
     }
 
-    /// A = {1, 2}, B = {3, 4}, C = {5, 6}, the deterministic 7 and 8, and the clauses 7 <- 1,
+    /// A = {1, 2}, B = {3, 4}, C = {5, 6}, the existential 7 and 8, and the clauses 7 <- 1,
     /// 8 <- 1 and not (7 and 8 and 3): 1 and 3 together have no model. The variable `v` is the
     /// index `v - 1`.
     fn conflicting() -> (

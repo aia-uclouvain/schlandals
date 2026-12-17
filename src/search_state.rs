@@ -63,8 +63,8 @@ struct VariableState {
 struct ClauseState {
     /// Is the clause active (i.e., not yet satisfied)
     active: ReversibleBool,
-    /// Number of unfixed deterministic variables in the body of the clause
-    number_deterministic_in_body: ReversibleUsize,
+    /// Number of unfixed existential variables in the body of the clause
+    number_existential_in_body: ReversibleUsize,
     is_head_f_reachable: ReversibleBool,
     /// Has the clause lost a literal (i.e., one of its variables is fixed). Only the modified
     /// clauses are in the cache keys: the others are as in the problem.
@@ -132,7 +132,7 @@ pub(crate) struct SearchState<S> {
     /// For each variable, the clauses in which one of its literals is watched
     watchers: Vec<Vec<ClauseIndex>>,
     /// The label of each variable, rounded to nearest, down and up ($\bar 1$ for a
-    /// deterministic variable, which has none)
+    /// existential variable, which has none)
     labels: Vec<[S; 3]>,
     /// The clauses learned from the conflicts
     learned: Vec<LearnedClause>,
@@ -191,8 +191,8 @@ impl<S: OrderedSemiring> SearchState<S> {
             .clauses_iter()
             .map(|c| ClauseState {
                 active: trail.manage_bool(true),
-                number_deterministic_in_body: trail
-                    .manage_usize(problem[c].initial_number_deterministic_in_body()),
+                number_existential_in_body: trail
+                    .manage_usize(problem[c].initial_number_existential_in_body()),
                 is_head_f_reachable: trail.manage_bool(
                     problem[c].has_probabilistic_head()
                         || !problem[c].iter().any(|l| l.is_positive()),
@@ -332,10 +332,10 @@ impl<S: OrderedSemiring> SearchState<S> {
         self.trail.get_bool(self.clauses[clause.0].modified)
     }
 
-    /// Returns true iff the clause stil has unfixed deterministic variables in its body
-    pub(crate) fn has_deterministic_in_body(&self, clause: ClauseIndex) -> bool {
+    /// Returns true iff the clause stil has unfixed existential variables in its body
+    pub(crate) fn has_existential_in_body(&self, clause: ClauseIndex) -> bool {
         self.trail
-            .get_usize(self.clauses[clause.0].number_deterministic_in_body)
+            .get_usize(self.clauses[clause.0].number_existential_in_body)
             > 0
     }
 
@@ -608,16 +608,16 @@ impl<S: OrderedSemiring> SearchState<S> {
         }
     }
 
-    /// Decrements the number of deterministic variables in the body of the clauses in which the
+    /// Decrements the number of existential variables in the body of the clauses in which the
     /// variable appears negatively
-    pub(crate) fn decrement_deterministic_in_body_of_negative_occurrences(
+    pub(crate) fn decrement_existential_in_body_of_negative_occurrences(
         &mut self,
         problem: &Problem,
         variable: VariableIndex,
     ) {
         for clause in problem[variable].clauses_negative() {
             self.trail
-                .decrement_usize(self.clauses[clause.0].number_deterministic_in_body);
+                .decrement_usize(self.clauses[clause.0].number_existential_in_body);
         }
     }
 }
@@ -778,8 +778,8 @@ mod tests {
         assert_eq!(2, state.size(D0));
         assert!(has_mass(&state, D0, 1.0));
         assert!(state.is_constrained(D0) && state.is_constrained(D1));
-        assert!(state.has_deterministic_in_body(c(1)));
-        assert!(!state.has_deterministic_in_body(c(0)));
+        assert!(state.has_existential_in_body(c(1)));
+        assert!(!state.has_existential_in_body(c(0)));
         assert!(!state.is_head_f_reachable(c(0)));
         assert!(!state.is_modified(c(0)));
     }
@@ -824,7 +824,7 @@ mod tests {
         // The true value still counts in the mass when the other one is set to false
         state.set_variable(&problem, V2, false);
         assert!(has_mass(&state, D0, 0.6));
-        // Deterministic variables have no distribution to update.
+        // Existential variables have no distribution to update.
         state.set_variable(&problem, V5, false);
         assert_eq!(Some(false), state.value(V5));
     }
@@ -834,8 +834,8 @@ mod tests {
         let problem = two_paths();
         let labels = two_paths_labels();
         let state = SearchState::new(&problem, &labels);
-        // C0 = 5 <- 1 and C1 = 6 <- 5, 3 have a deterministic head, C3 = not 6 has none (its
-        // head is false), and C2 = 5 <- 2, 4 has a deterministic head too.
+        // C0 = 5 <- 1 and C1 = 6 <- 5, 3 have an existential head, C3 = not 6 has none (its
+        // head is false), and C2 = 5 <- 2, 4 has an existential head too.
         assert!(!state.is_head_f_reachable(c(0)));
         assert!(!state.is_head_f_reachable(c(1)));
         assert!(!state.is_head_f_reachable(c(2)));
@@ -857,21 +857,21 @@ mod tests {
         state.set_modified_occurrences(V5);
         // C1 is 6 <- 5, 3: setting 6 to false makes its head f-reachable
         state.set_head_f_reachable_of_positive_occurrences(&problem, V6);
-        state.decrement_deterministic_in_body_of_negative_occurrences(&problem, V5);
+        state.decrement_existential_in_body_of_negative_occurrences(&problem, V5);
         assert!(!state.is_active(c(0)));
         assert!(state.is_modified(c(1)));
         assert!(state.is_head_f_reachable(c(1)));
         // C0 = 5 <- 1 leaves the graph: C2 is the only parent of C1 left
         assert_eq!(vec![2], clauses(state.parents(&problem, c(1))));
         assert_eq!(1, state.number_constrained_parents(&problem, c(1)));
-        assert!(!state.has_deterministic_in_body(c(1)));
+        assert!(!state.has_existential_in_body(c(1)));
         state.restore_state();
         assert!(state.is_active(c(0)));
         assert!(!state.is_modified(c(1)));
         assert!(!state.is_head_f_reachable(c(1)));
         assert_eq!(2, state.number_constrained_parents(&problem, c(1)));
         assert_eq!(1, state.number_constrained_children(&problem, c(0)));
-        assert!(state.has_deterministic_in_body(c(1)));
+        assert!(state.has_existential_in_body(c(1)));
     }
 
     #[test]
@@ -1115,9 +1115,9 @@ mod tests {
         state.set_head_f_reachable_of_positive_occurrences(&problem, V5);
         assert!(state.is_head_f_reachable(c(0)) && state.is_head_f_reachable(c(2)));
         assert!(!state.is_head_f_reachable(c(1)));
-        state.decrement_deterministic_in_body_of_negative_occurrences(&problem, V5);
-        assert!(!state.has_deterministic_in_body(c(1)));
-        assert!(state.has_deterministic_in_body(c(3)));
+        state.decrement_existential_in_body_of_negative_occurrences(&problem, V5);
+        assert!(!state.has_existential_in_body(c(1)));
+        assert!(state.has_existential_in_body(c(3)));
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //!
 //! The input follows the encodings of the papers: the distributions come first, and their values
 //! are the variables 1, 2, ... in order (a distribution with three values after one with two uses
-//! variables 3, 4 and 5); the clauses are Horn clauses over these variables and the deterministic
+//! variables 3, 4 and 5); the clauses are Horn clauses over these variables and the existential
 //! ones, written as signed variable numbers. Each `add_*` call checks what the solver assumes about
 //! one distribution or clause and returns an [`Error::InvalidProblem`]
 //! naming it (distributions and clauses are numbered from 0 in the order in which they were
@@ -16,7 +16,7 @@
 //! ```
 //! use schlandals::modelling::ProblemBuilder;
 //!
-//! // Two distributions of two values (variables 1-2 and 3-4), a deterministic variable 5, the
+//! // Two distributions of two values (variables 1-2 and 3-4), an existential variable 5, the
 //! // clauses 5 <- 1, 3 and 5 <- 2, 4, and the query "5 is false".
 //! let mut builder = ProblemBuilder::new();
 //! builder.add_distribution(2)?;

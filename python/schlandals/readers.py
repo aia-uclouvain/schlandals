@@ -99,7 +99,7 @@ def read_cnf(path: str | os.PathLike, query: Optional[str] = None) -> Tuple[Prob
 
 def read_graph(path: str | os.PathLike, query: str) -> Tuple[Problem, Weights]:
     """The problem of a probabilistic graph: the source of ``query`` does not reach its target.
-    Each edge is a distribution (up, down); the nodes are deterministic variables after the
+    Each edge is a distribution (up, down); the nodes are existential variables after the
     values of the distributions."""
     with open(path) as f:
         tokens = f.read().split()

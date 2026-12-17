@@ -11,9 +11,9 @@ use rustc_hash::FxHashMap;
 #[derive(Debug)]
 pub(crate) struct Variable {
     /// Index of the variable in its distribution, in the input (0 for its first value). None if
-    /// the variable is deterministic
+    /// the variable is existential
     index_in_distribution: Option<usize>,
-    /// The distribution in which the variable is.  None if the variable is deterministic
+    /// The distribution in which the variable is.  None if the variable is existential
     distribution: Option<DistributionIndex>,
     /// The clauses in which the variable appears with positive polarity, in the order in which
     /// they were added
@@ -26,7 +26,7 @@ pub(crate) struct Variable {
 }
 
 impl Variable {
-    /// A deterministic variable, in no clause, with the given hash. The problem then sets the
+    /// An existential variable, in no clause, with the given hash. The problem then sets the
     /// distribution of the probabilistic ones.
     pub(super) fn new(hash: u64) -> Self {
         Self {
@@ -121,7 +121,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_variable_without_distribution_is_deterministic() {
+    fn a_variable_without_distribution_is_existential() {
         let v = Variable::new(0);
         assert!(!v.is_probabilitic());
         assert_eq!(None, v.distribution());

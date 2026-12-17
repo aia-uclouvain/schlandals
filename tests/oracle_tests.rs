@@ -10,12 +10,12 @@
 //! implicant, and one unit negative clause on the head of a clause (the query). Instances that are
 //! unsatisfiable or trivially true are skipped. A second generator draws general Horn instances:
 //! distributions with two or three values, some of them in no clause, several negative clauses
-//! with up to three literals, and bodies that mix probabilistic and deterministic variables.
+//! with up to three literals, and bodies that mix probabilistic and existential variables.
 //! Other inputs are covered by the reproducers at the end of the file.
 //!
 //! Semantics used by the oracle. A probabilistic variable is true exactly when it is the chosen
 //! value of its distribution. The formula is a set of Horn clauses: definite clauses (one
-//! positive literal, the head, which is a deterministic variable; every other literal is
+//! positive literal, the head, which is an existential variable; every other literal is
 //! negative) and negative clauses (no positive literal). For a fixed choice the formula is
 //! satisfiable iff the least model of the definite clauses falsifies at least one literal of
 //! every negative clause.
@@ -57,7 +57,7 @@ struct Instance {
     /// Weights of each distribution; the variables of the distributions are numbered 1, 2, ...
     /// consecutively, in order.
     distributions: Vec<Vec<f64>>,
-    n_deterministic: usize,
+    n_existential: usize,
     /// DIMACS literals. Definite clauses have exactly one positive literal.
     clauses: Vec<Vec<isize>>,
 }
@@ -78,7 +78,7 @@ impl Instance {
     }
 
     fn n_vars(&self) -> usize {
-        self.distributions.iter().map(|d| d.len()).sum::<usize>() + self.n_deterministic
+        self.distributions.iter().map(|d| d.len()).sum::<usize>() + self.n_existential
     }
 
     fn to_dimacs(&self) -> String {
@@ -148,7 +148,7 @@ impl Instance {
         }
         Instance {
             distributions,
-            n_deterministic: self.n_deterministic,
+            n_existential: self.n_existential,
             clauses: self.clauses.clone(),
         }
     }
@@ -166,7 +166,7 @@ impl Instance {
     /// model of the definite clauses, by forward chaining, falsifies a literal of every negative
     /// clause
     fn is_model(&self, choice: &[usize]) -> bool {
-        let n_prob = self.n_vars() - self.n_deterministic;
+        let n_prob = self.n_vars() - self.n_existential;
         let mut model = vec![false; self.n_vars() + 1];
         let mut first = 1;
         for (d, c) in self.distributions.iter().zip(choice.iter()) {
@@ -232,15 +232,15 @@ impl Instance {
                 })
                 .collect();
             let n_prob = 2 * n_dist;
-            let n_deterministic = rng.range(3, 9);
-            let n_vars = n_prob + n_deterministic;
+            let n_existential = rng.range(3, 9);
+            let n_vars = n_prob + n_existential;
             let mut clauses: Vec<Vec<isize>> = vec![];
             for _ in 0..rng.range(3, 12) {
-                let head = n_prob + rng.range(1, n_deterministic);
+                let head = n_prob + rng.range(1, n_existential);
                 let mut clause = vec![head as isize];
                 for _ in 0..rng.range(1, 3) {
                     // Half of the implicants are probabilistic, so that the problem splits in
-                    // components and the deterministic variables chain.
+                    // components and the existential variables chain.
                     let v = if rng.range(0, 1) == 0 {
                         rng.range(1, n_prob)
                     } else {
@@ -261,7 +261,7 @@ impl Instance {
             clauses.push(vec![-query]);
             let instance = Self {
                 distributions,
-                n_deterministic,
+                n_existential,
                 clauses,
             };
             let all_used = (1..=n_prob).all(|v| {
@@ -298,8 +298,8 @@ impl Instance {
                 })
                 .collect();
             let n_prob: usize = distributions.iter().map(|d| d.len()).sum();
-            let n_deterministic = rng.range(6, 9);
-            let n_vars = n_prob + n_deterministic;
+            let n_existential = rng.range(6, 9);
+            let n_vars = n_prob + n_existential;
             let mut clauses: Vec<Vec<isize>> = vec![];
             let body = |rng: &mut Rng, clause: &mut Vec<isize>, size: usize| {
                 for _ in 0..size {
@@ -314,7 +314,7 @@ impl Instance {
                 }
             };
             for _ in 0..rng.range(2, 4) {
-                let mut clause = vec![(n_prob + rng.range(1, n_deterministic)) as isize];
+                let mut clause = vec![(n_prob + rng.range(1, n_existential)) as isize];
                 let size = rng.range(1, 2);
                 body(&mut rng, &mut clause, size);
                 if clause.len() > 1 {
@@ -328,7 +328,7 @@ impl Instance {
             }
             let instance = Self {
                 distributions,
-                n_deterministic,
+                n_existential,
                 clauses,
             };
             let expected = instance.brute_force();
@@ -481,7 +481,7 @@ fn the_oracle_matches_a_hand_computed_instance() {
     // 5 <- 2 and 4, and 5 must be false.
     let instance = Instance {
         distributions: vec![vec![0.2, 0.8], vec![0.3, 0.7]],
-        n_deterministic: 1,
+        n_existential: 1,
         clauses: vec![vec![5, -1, -3], vec![5, -2, -4], vec![-5]],
     };
     // Satisfiable when neither body holds: (1,4) and (2,3): 0.2 * 0.7 + 0.8 * 0.3
@@ -616,9 +616,9 @@ fn independent_blocks(seed: u64, blocks: usize) -> Instance {
         .sum();
     let mut distributions = vec![];
     let mut clauses = vec![];
-    let (mut prob_offset, mut det_offset) = (0, 0);
+    let (mut prob_offset, mut existential_offset) = (0, 0);
     for part in parts.iter() {
-        let n_prob = part.n_vars() - part.n_deterministic;
+        let n_prob = part.n_vars() - part.n_existential;
         for clause in part.clauses.iter() {
             clauses.push(
                 clause
@@ -628,7 +628,7 @@ fn independent_blocks(seed: u64, blocks: usize) -> Instance {
                         let new = if v <= n_prob {
                             v + prob_offset
                         } else {
-                            total_prob + det_offset + (v - n_prob)
+                            total_prob + existential_offset + (v - n_prob)
                         };
                         if l > 0 { new as isize } else { -(new as isize) }
                     })
@@ -637,11 +637,11 @@ fn independent_blocks(seed: u64, blocks: usize) -> Instance {
         }
         distributions.extend(part.distributions.iter().cloned());
         prob_offset += n_prob;
-        det_offset += part.n_deterministic;
+        existential_offset += part.n_existential;
     }
     Instance {
         distributions,
-        n_deterministic: det_offset,
+        n_existential: existential_offset,
         clauses,
     }
 }
@@ -692,12 +692,12 @@ fn approximated_subproblems_keep_the_guarantee_across_components() {
 
 fn instance(
     distributions: Vec<Vec<f64>>,
-    n_deterministic: usize,
+    n_existential: usize,
     clauses: Vec<Vec<isize>>,
 ) -> Instance {
     Instance {
         distributions,
-        n_deterministic,
+        n_existential,
         clauses,
     }
 }
@@ -1148,7 +1148,7 @@ fn partial_compilations_bound_the_count_and_its_gradient() {
                         .iter()
                         .map(|d| d.iter().map(|_| rng.range(1, 20) as f64 / 10.0).collect())
                         .collect(),
-                    n_deterministic: instance.n_deterministic,
+                    n_existential: instance.n_existential,
                     clauses: instance.clauses.clone(),
                 };
                 let other_count = other.brute_force();
@@ -1378,7 +1378,7 @@ fn the_shares_of_the_queries_are_the_shares_of_the_models() {
                 .iter()
                 .map(|d| d.iter().map(|_| rng.range(1, 30) as f64 / 10.0).collect())
                 .collect(),
-            n_deterministic: instance.n_deterministic,
+            n_existential: instance.n_existential,
             clauses: instance.clauses.clone(),
         })
         .collect::<Vec<Instance>>();

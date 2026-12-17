@@ -14,7 +14,7 @@ use super::variable::*;
 
 use rustc_hash::FxHashMap;
 
-/// A problem: distributions, and Horn clauses over their values and deterministic variables. See
+/// A problem: distributions, and Horn clauses over their values and existential variables. See
 /// the [module documentation](super).
 #[derive(Debug)]
 pub struct Problem {
@@ -72,7 +72,7 @@ impl Problem {
     ) -> ClauseIndex {
         let cid = ClauseIndex(self.clauses.len());
 
-        let number_deterministic_in_body = literals
+        let number_existential_in_body = literals
             .iter()
             .copied()
             .filter(|l| !l.is_positive() && !self[l.to_variable()].is_probabilitic())
@@ -83,7 +83,7 @@ impl Problem {
         let clause = Clause::new(
             cid.0,
             literals,
-            number_deterministic_in_body,
+            number_existential_in_body,
             has_probabilistic_head,
             hashes.next(),
         );
@@ -239,7 +239,7 @@ pub(crate) mod examples {
         Literal::from_variable(VariableIndex(v.unsigned_abs() - 1), v > 0)
     }
 
-    /// Two distributions, {1: 0.6, 2: 0.4} and {3: 0.7, 4: 0.3}, two deterministic variables 5 and
+    /// Two distributions, {1: 0.6, 2: 0.4} and {3: 0.7, 4: 0.3}, two existential variables 5 and
     /// 6, and the clauses
     ///     C0: 5 <- 1
     ///     C1: 6 <- 5, 3
@@ -362,7 +362,7 @@ mod tests {
         let problem = two_paths();
         let det: Vec<usize> = problem
             .clauses_iter()
-            .map(|c| problem[c].initial_number_deterministic_in_body())
+            .map(|c| problem[c].initial_number_existential_in_body())
             .collect();
         assert_eq!(vec![0, 1, 0, 1], det);
         assert!(

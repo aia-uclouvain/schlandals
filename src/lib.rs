@@ -4,6 +4,14 @@
 //! distributions; its probability is the mass of the assignments of the distributions that
 //! satisfy the clauses. The crate computes it, or bounds on it.
 //!
+//! In the terms of projected weighted model counting (Dubray, Schaus and Nijssen, "Probabilistic
+//! Inference by Projected Weighted Model Counting on Horn Clauses", CP 2023), the values of the
+//! distributions are the *probabilistic* variables, the projection set, which carry the weights;
+//! the other variables are *existential*: they are quantified away, and an assignment of the
+//! probabilistic variables counts once if some assignment of the existential ones extends it to
+//! a model,
+//! $$\sum_{x} w(x) \, [\exists y \, . \, \varphi(x, y)].$$
+//!
 //! # Module map
 //!
 //! Public:

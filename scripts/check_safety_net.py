@@ -18,11 +18,11 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 MUTATIONS = {
-    "unit propagation: never count the deterministic variables of a body that became true": (
+    "unit propagation: never count the existential variables of a body that became true": (
         "src/search_state.rs",
         """        for clause in problem[variable].clauses_negative() {
             self.trail
-                .decrement_usize(self.clauses[clause.0].number_deterministic_in_body);
+                .decrement_usize(self.clauses[clause.0].number_existential_in_body);
         }""",
         """        for _clause in problem[variable].clauses_negative() {}""",
         None,
@@ -39,7 +39,7 @@ MUTATIONS = {
         "",
         None,
     ),
-    "components: a deterministic variable connects its clauses without a head or a body": (
+    "components: an existential variable connects its clauses without a head or a body": (
         "src/components.rs",
         """                        } else if state.positive_occurrences(variable).next().is_some()
                             && state.negative_occurrences(variable).next().is_some()
@@ -47,7 +47,7 @@ MUTATIONS = {
         """                        } else {""",
         ["--lib", "components::detection_tests"],
     ),
-    "components: a deterministic variable connects nothing": (
+    "components: an existential variable connects nothing": (
         "src/components.rs",
         """                            self.push_occurrences(state, variable);""",
         "",

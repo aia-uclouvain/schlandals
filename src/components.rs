@@ -15,7 +15,7 @@
 //! from the occurrence lists of the variables (Thurley, "sharpSAT – Counting Models with Advanced
 //! Component Caching and Implicit BCP", SAT 2006). The components are those of the rules above:
 //!
-//! - a deterministic variable $v$ adds its clauses only if it is the head of an active clause and
+//! - an existential variable $v$ adds its clauses only if it is the head of an active clause and
 //!   in the body of another. Its edges join its heads $H$ to its bodies $B$, so they connect all
 //!   of $H \cup B$ when neither is empty, and nothing otherwise: two bodies of $v$ without an
 //!   active head are not connected through $v$;
@@ -402,7 +402,7 @@ impl<S: OrderedSemiring> ComponentExtractor<S> {
     }
 
     /// Whether `variable` is in `component`: its distribution, for a probabilistic variable, or
-    /// one of its clauses, for a deterministic one
+    /// one of its clauses, for an existential one
     pub(crate) fn contains(
         &self,
         g: &Problem,
@@ -480,7 +480,7 @@ mod detection_tests {
     use search_trail::SaveAndRestore;
 
     /// The problem of three binary distributions A = {1, 2}, B = {3, 4}, C = {5, 6} and the
-    /// `clauses`, in which 7 and 8 are deterministic
+    /// `clauses`, in which 7 and 8 are existential
     fn problem(clauses: &[Vec<isize>]) -> (Problem, SearchState<LogProbability>) {
         let mut builder = ProblemBuilder::new();
         for _ in 0..3 {
@@ -547,7 +547,7 @@ mod detection_tests {
     }
 
     #[test]
-    fn a_chain_through_deterministic_and_probabilistic_variables_is_one_component() {
+    fn a_chain_through_existential_and_probabilistic_variables_is_one_component() {
         // 7 <- 1, 8 <- 7 and 3, not (8 and 5), and 7 <- 6: C joins the last clause too
         let (problem, mut state) =
             problem(&[vec![7, -1], vec![8, -7, -3], vec![-8, -5], vec![7, -6]]);

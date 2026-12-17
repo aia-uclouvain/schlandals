@@ -5,7 +5,7 @@ use crate::modelling;
 use pyo3::prelude::*;
 use std::sync::Arc;
 
-/// A problem: distributions, and Horn clauses over their values and deterministic variables.
+/// A problem: distributions, and Horn clauses over their values and existential variables.
 /// Built with a `ProblemBuilder`, or read from a file (`schlandals.read`); it does not change
 /// afterwards.
 #[pyclass(module = "schlandals", frozen)]
@@ -50,7 +50,7 @@ impl Problem {
 /// Collects the distributions and clauses of a problem, checking each one, and builds it.
 ///
 /// The values of the distributions are the first variables, numbered from 1 in the order of the
-/// distributions; the other variables are deterministic. A clause is a list of non-zero
+/// distributions; the other variables are existential. A clause is a list of non-zero
 /// variables, negated for a negative literal, with at most one positive literal (a Horn clause).
 /// `build` can be called several times, for instance to build problems that share all but their
 /// last clauses.
