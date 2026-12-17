@@ -471,13 +471,13 @@ mod tests {
     #[test]
     fn the_settings_are_kept_by_the_builder() {
         let config = CompilationConfig::default()
-            .with_branching(Branching::MinDomain)
+            .with_branching(Branching::MinOutDegree)
             .with_caching(Caching::OmitImplicit)
             .with_epsilon(0.25)
             .with_time_limit(7)
             .with_lds(true)
             .with_approximate_subproblems(true);
-        assert!(matches!(config.branching, Branching::MinDomain));
+        assert!(matches!(config.branching, Branching::MinOutDegree));
         assert!(matches!(config.caching, Caching::OmitImplicit));
         assert_eq!((0.25, 7), (config.epsilon, config.time_limit));
         assert!(config.lds && config.approximate_subproblems);

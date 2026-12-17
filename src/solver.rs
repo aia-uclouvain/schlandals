@@ -5,9 +5,7 @@ use std::sync::Arc;
 
 use crate::ac::ArithmeticCircuit;
 use crate::ac::circuit::{Leaf, NodeIndex};
-use crate::branching::{
-    BranchingDecision, MinDomain, MinInDegree, MinMaxOccurrences, MinOutDegree,
-};
+use crate::branching::{BranchingDecision, MinInDegree, MinOutDegree};
 use crate::caching::{CacheKey, CachingScheme};
 use crate::common::*;
 use crate::components::{ComponentExtractor, ComponentIndex};
@@ -958,8 +956,6 @@ pub(crate) fn generic_solver<S: OrderedSemiring>(
     let branching: Box<dyn BranchingDecision<S>> = match branching {
         Branching::MinInDegree => Box::<MinInDegree>::default(),
         Branching::MinOutDegree => Box::<MinOutDegree>::default(),
-        Branching::MinDomain => Box::<MinDomain>::default(),
-        Branching::MinMaxOccurrences => Box::<MinMaxOccurrences>::default(),
     };
     match (compile, statistics) {
         (false, false) => {
@@ -1080,7 +1076,7 @@ mod tests {
             reduced,
             &w.labels,
             Caching::Hybrid,
-            Box::<MinDomain>::default(),
+            Box::<MinInDegree>::default(),
             true,
         );
         // Implied: with 1, B has no model. Under 1, it is not 3 or not 6, on the variables of A

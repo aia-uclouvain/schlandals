@@ -296,11 +296,6 @@ impl<S: OrderedSemiring> SearchState<S> {
         self.occurrences.iter(&self.trail, variable, false)
     }
 
-    /// Returns the number of clauses in which the variable appears, active or not
-    pub(crate) fn number_clauses(&self, problem: &Problem, variable: VariableIndex) -> usize {
-        problem[variable].clauses_positive().len() + problem[variable].clauses_negative().len()
-    }
-
     // --- CLAUSES --- //
 
     /// Returns true iff the clause is constrained
@@ -781,7 +776,6 @@ mod tests {
         assert!(!state.has_deterministic_in_body(c(0)));
         assert!(!state.is_head_f_reachable(c(0)));
         assert!(!state.is_modified(c(0)));
-        assert_eq!(3, state.number_clauses(&problem, V5));
     }
 
     #[test]

@@ -1,8 +1,28 @@
+//! The heuristics that choose the distribution to branch on.
+//!
+//! Both read the implication graph of the active clauses (see `crate::search_state`): a clause
+//! $p$ is a parent of $c$ when the head of $p$ is in the body of $c$. `MinInDegree` takes a
+//! clause with the fewest parents, so the search starts at the roots of the graph and descends it;
+//! `MinOutDegree` takes a clause with the fewest children, and climbs it from the queries. The
+//! distribution branched on is the first unfixed one in the literals of the clause.
+//!
+//! **Ties.** Most clauses tie on their degree (at the roots, every in-degree is 0), so the rule
+//! that breaks the ties decides much of the search. It depends on the sub-problem only, never on
+//! the order in which the data structures list the clauses: that order is permuted by what the
+//! search did before, and a sub-problem reached by two paths would branch differently, and share
+//! fewer cache entries (randomised tie-breaking makes Cachet slower for that reason: Sang, Beame
+//! and Kautz, "Heuristics for Fast Exact Model Counting", SAT 2005). A tie is broken by the degree
+//! in the other direction, largest first: the root whose decision reaches the most clauses below
+//! it, or the query reached from the most clauses above it. This is the second criterion of
+//! dom/deg (Bessière and Régin, "MAC and Combined Heuristics", CP 1996) and of DSATUR (Brélaz,
+//! 1979). A tie that remains is broken by the clause index, last.
+
 use crate::components::{ComponentExtractor, ComponentIndex};
-use crate::modelling::index::DistributionIndex;
+use crate::modelling::index::{ClauseIndex, DistributionIndex};
 use crate::modelling::problem::Problem;
 use crate::search_state::SearchState;
 use crate::semiring::OrderedSemiring;
+use std::cmp::Reverse;
 
 pub(crate) trait BranchingDecision<S: OrderedSemiring> {
     fn branch_on(
@@ -15,8 +35,44 @@ pub(crate) trait BranchingDecision<S: OrderedSemiring> {
     fn init(&mut self, g: &Problem, state: &SearchState<S>);
 }
 
-/// This heuristic selects the clause with the minimum in degree.
-/// Then, it selects the first unfixed distribution from the clause.
+/// The key of a clause in `smallest_degree`: its degree, its degree in the other direction
+/// (largest first) and its index
+type Key = (usize, Reverse<usize>, usize);
+
+/// The first unfixed distribution of the active clause of `component` with the smallest key
+/// `(degree, Reverse(other), index)`: the degree, then the degree in the other direction, largest
+/// first, then the index of the clause (see the module documentation). `other` is only asked of
+/// the clauses that do not have a larger degree than the best one so far.
+fn smallest_degree<S: OrderedSemiring>(
+    g: &Problem,
+    state: &SearchState<S>,
+    component_extractor: &ComponentExtractor<S>,
+    component: ComponentIndex,
+    degree: impl Fn(ClauseIndex) -> usize,
+    other: impl Fn(ClauseIndex) -> usize,
+) -> Option<DistributionIndex> {
+    let mut selected: Option<(DistributionIndex, Key)> = None;
+    for clause in component_extractor.component_iter(component) {
+        if !state.is_active(clause) {
+            continue;
+        }
+        let first = degree(clause);
+        if selected.is_some_and(|(_, best)| first > best.0) {
+            continue;
+        }
+        let Some(distribution) = state.constrained_distribution(g, clause) else {
+            continue;
+        };
+        let key = (first, Reverse(other(clause)), clause.0);
+        if selected.is_none_or(|(_, best)| key < best) {
+            selected = Some((distribution, key));
+        }
+    }
+    selected.map(|(distribution, _)| distribution)
+}
+
+/// A clause with the fewest active parents, then the most active children (see
+/// `Branching::MinInDegree`)
 #[derive(Default)]
 pub(crate) struct MinInDegree {}
 
@@ -28,25 +84,21 @@ impl<S: OrderedSemiring> BranchingDecision<S> for MinInDegree {
         component_extractor: &ComponentExtractor<S>,
         component: ComponentIndex,
     ) -> Option<DistributionIndex> {
-        let mut selected: Option<DistributionIndex> = None;
-        let mut best_score = usize::MAX;
-        for clause in component_extractor.component_iter(component) {
-            if state.is_active(clause) {
-                let score = state.number_constrained_parents(g, clause);
-                if score < best_score
-                    && let Some(d) = state.constrained_distribution(g, clause)
-                {
-                    selected = Some(d);
-                    best_score = score;
-                }
-            }
-        }
-        selected
+        smallest_degree(
+            g,
+            state,
+            component_extractor,
+            component,
+            |c| state.number_constrained_parents(g, c),
+            |c| state.number_constrained_children(g, c),
+        )
     }
 
     fn init(&mut self, _g: &Problem, _state: &SearchState<S>) {}
 }
 
+/// A clause with the fewest active children, then the most active parents (see
+/// `Branching::MinOutDegree`)
 #[derive(Default)]
 pub(crate) struct MinOutDegree {}
 
@@ -58,80 +110,14 @@ impl<S: OrderedSemiring> BranchingDecision<S> for MinOutDegree {
         component_extractor: &ComponentExtractor<S>,
         component: ComponentIndex,
     ) -> Option<DistributionIndex> {
-        let mut selected: Option<DistributionIndex> = None;
-        let mut best_score = usize::MAX;
-        for clause in component_extractor.component_iter(component) {
-            if state.is_active(clause) {
-                let score = state.number_constrained_children(g, clause);
-                if score < best_score
-                    && let Some(d) = state.constrained_distribution(g, clause)
-                {
-                    selected = Some(d);
-                    best_score = score;
-                }
-            }
-        }
-        selected
-    }
-
-    fn init(&mut self, _g: &Problem, _state: &SearchState<S>) {}
-}
-
-/// The distribution with the fewest values left (see `Branching::MinDomain`)
-#[derive(Default)]
-pub(crate) struct MinDomain {}
-
-impl<S: OrderedSemiring> BranchingDecision<S> for MinDomain {
-    fn branch_on(
-        &mut self,
-        _g: &Problem,
-        state: &mut SearchState<S>,
-        component_extractor: &ComponentExtractor<S>,
-        component: ComponentIndex,
-    ) -> Option<DistributionIndex> {
-        let mut distribution: Option<DistributionIndex> = None;
-        let mut best_score = usize::MAX;
-        for d in component_extractor.component_distribution_iter(component) {
-            let score = state.size(d);
-            if score < best_score {
-                best_score = score;
-                distribution = Some(d);
-            }
-        }
-        distribution
-    }
-
-    fn init(&mut self, _g: &Problem, _state: &SearchState<S>) {}
-}
-
-/// The distribution whose value in the most clauses is in the fewest (see
-/// `Branching::MinMaxOccurrences`)
-#[derive(Default)]
-pub(crate) struct MinMaxOccurrences {}
-
-impl<S: OrderedSemiring> BranchingDecision<S> for MinMaxOccurrences {
-    fn branch_on(
-        &mut self,
-        g: &Problem,
-        state: &mut SearchState<S>,
-        component_extractor: &ComponentExtractor<S>,
-        component: ComponentIndex,
-    ) -> Option<DistributionIndex> {
-        let mut distribution: Option<DistributionIndex> = None;
-        let mut best_score = usize::MAX;
-        for d in component_extractor.component_distribution_iter(component) {
-            let score = g[d]
-                .iter_variables()
-                .filter(|v| !state.is_fixed(*v))
-                .map(|v| state.number_clauses(g, v))
-                .max()
-                .unwrap();
-            if score < best_score {
-                best_score = score;
-                distribution = Some(d);
-            }
-        }
-        distribution
+        smallest_degree(
+            g,
+            state,
+            component_extractor,
+            component,
+            |c| state.number_constrained_children(g, c),
+            |c| state.number_constrained_parents(g, c),
+        )
     }
 
     fn init(&mut self, _g: &Problem, _state: &SearchState<S>) {}
@@ -170,22 +156,86 @@ mod tests {
 
     #[test]
     fn every_heuristic_finds_a_distribution_whatever_the_number_of_clauses() {
-        // MinDomain and MinMaxOccurrences only accepted a score below the number of clauses of the
-        // problem: here every score is 2 (the number of values left for MinDomain, the most
-        // clauses a value is in for MinMaxOccurrences), so they found no distribution and the
-        // search panicked.
+        // MinDomain and MinMaxOccurrences (since removed) only accepted a score below the number
+        // of clauses of the problem, found no distribution here, and the search panicked
         assert!(branch(&mut MinInDegree::default()).is_some());
         assert!(branch(&mut MinOutDegree::default()).is_some());
-        assert!(branch(&mut MinDomain::default()).is_some());
-        assert!(branch(&mut MinMaxOccurrences::default()).is_some());
+    }
+
+    /// A = {1, 2}, B = {3, 4}, C = {5, 6}, and the clauses C0 = 7 <- 1, C1 = 8 <- 3,
+    /// C2 = not (8 and 5), C3 = not (8 and 6), C4 = not (7 and 2), C5 = 7 <- 4. The roots C0, C1
+    /// and C5 have 1, 2 and 1 children; the leaves C2, C3 and C4 have 1, 1 and 2 parents.
+    fn graph() -> Problem {
+        let mut builder = ProblemBuilder::new();
+        for _ in 0..3 {
+            builder.add_distribution(2).unwrap();
+        }
+        for clause in [
+            vec![7, -1],
+            vec![8, -3],
+            vec![-8, -5],
+            vec![-8, -6],
+            vec![-7, -2],
+            vec![7, -4],
+        ] {
+            builder.add_clause(clause).unwrap();
+        }
+        builder.build()
+    }
+
+    fn branch_on_graph(
+        heuristic: &mut dyn BranchingDecision<LogProbability>,
+    ) -> Option<DistributionIndex> {
+        let problem = graph();
+        let labels = labels(&problem, &[vec![0.5, 0.5], vec![0.5, 0.5], vec![0.5, 0.5]]);
+        let mut state = SearchState::new(&problem, &labels);
+        let extractor =
+            ComponentExtractor::new(&problem, CachingScheme::new(Caching::Hybrid), &mut state);
+        heuristic.branch_on(&problem, &mut state, &extractor, ComponentIndex(0))
     }
 
     #[test]
-    fn min_domain_takes_the_distribution_with_the_fewest_values_left() {
-        // Both have two values: the first one is kept
+    fn a_tie_on_the_degree_goes_to_the_largest_degree_in_the_other_direction() {
+        // Three roots: C1, which has the most children, is taken before C0, of a lower index,
+        // and the search branches on its distribution B
+        assert_eq!(
+            Some(DistributionIndex(1)),
+            branch_on_graph(&mut MinInDegree::default())
+        );
+        // Three leaves: C4, which has the most parents, is taken before C2 and C3; its first
+        // unfixed distribution is A (value 2)
         assert_eq!(
             Some(DistributionIndex(0)),
-            branch(&mut MinDomain::default())
+            branch_on_graph(&mut MinOutDegree::default())
         );
+    }
+
+    #[test]
+    fn a_tie_on_both_degrees_goes_to_the_lowest_clause_index() {
+        // C0 = 7 <- 1, C1 = 8 <- 3, C2 = not (8 and 5), C3 = not (7 and 2): the roots C0 and C1
+        // have one child each, and the leaves C2 and C3 one parent each. MinInDegree takes C0,
+        // whose distribution is A; MinOutDegree takes C2, whose only distribution is C.
+        let mut builder = ProblemBuilder::new();
+        for _ in 0..3 {
+            builder.add_distribution(2).unwrap();
+        }
+        for clause in [vec![7, -1], vec![8, -3], vec![-8, -5], vec![-7, -2]] {
+            builder.add_clause(clause).unwrap();
+        }
+        let problem = builder.build();
+        let labels = labels(&problem, &[vec![0.5, 0.5], vec![0.5, 0.5], vec![0.5, 0.5]]);
+        let mut state = SearchState::new(&problem, &labels);
+        let extractor =
+            ComponentExtractor::new(&problem, CachingScheme::new(Caching::Hybrid), &mut state);
+        for (heuristic, expected) in [
+            (
+                &mut MinInDegree::default() as &mut dyn BranchingDecision<LogProbability>,
+                0,
+            ),
+            (&mut MinOutDegree::default(), 2),
+        ] {
+            let chosen = heuristic.branch_on(&problem, &mut state, &extractor, ComponentIndex(0));
+            assert_eq!(Some(DistributionIndex(expected)), chosen);
+        }
     }
 }

@@ -80,6 +80,12 @@ MUTATIONS = {
         "",
         ["--lib", "occurrences::tests"],
     ),
+    "branching: a tie on the degree goes to the first clause, whatever its other degree": (
+        "src/branching.rs",
+        """        let key = (first, Reverse(other(clause)), clause.0);""",
+        """        let key = (first, Reverse(0), clause.0);""",
+        ["--lib", "branching::tests"],
+    ),
     "caching: a clause that loses an unwatched literal is not marked modified (not in the key)": (
         "src/propagator.rs",
         """            state.set_modified_occurrences(variable);

@@ -29,8 +29,6 @@ use std::time::Instant;
 enum BranchingArg {
     MinInDegree,
     MinOutDegree,
-    MinDomain,
-    MinMaxOccurrences,
 }
 
 impl From<BranchingArg> for Branching {
@@ -38,8 +36,6 @@ impl From<BranchingArg> for Branching {
         match arg {
             BranchingArg::MinInDegree => Branching::MinInDegree,
             BranchingArg::MinOutDegree => Branching::MinOutDegree,
-            BranchingArg::MinDomain => Branching::MinDomain,
-            BranchingArg::MinMaxOccurrences => Branching::MinMaxOccurrences,
         }
     }
 }

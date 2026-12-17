@@ -3,17 +3,15 @@ use crate::semiring::OrderedSemiring;
 /// The heuristic that chooses the distribution to branch on.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Branching {
-    /// The first unfixed distribution of the clause with the smallest in-degree in the
-    /// implication graph
+    /// The first unfixed distribution of an active clause with the fewest active parents in the
+    /// implication graph (a clause whose head is in its body); among those, one with the most
+    /// active children, then the one first in the problem. The search starts at the roots of the
+    /// graph and descends it.
     MinInDegree,
-    /// The first unfixed distribution of the clause with the smallest out-degree in the
-    /// implication graph
+    /// The first unfixed distribution of an active clause with the fewest active children in the
+    /// implication graph; among those, one with the most active parents, then the one first in
+    /// the problem. The search starts at the queries and climbs the graph.
     MinOutDegree,
-    /// The distribution with the fewest values left
-    MinDomain,
-    /// The distribution whose value in the most clauses is in the fewest: it minimises, over the
-    /// distributions, the largest number of clauses that one of its values left is in
-    MinMaxOccurrences,
 }
 
 /// How the sub-problems are identified in the cache.
