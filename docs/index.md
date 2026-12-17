@@ -115,6 +115,13 @@ guide/learning
 
 ```{toctree}
 :maxdepth: 2
+:caption: Extending
+
+extending/semiring
+```
+
+```{toctree}
+:maxdepth: 2
 :caption: Reference
 
 api

@@ -14,7 +14,8 @@ This page is for people who change Schlandals itself. Issues and pull requests a
   (`readers.py`) and the PyTorch layer (`torch.py`). `python/tests/` holds its tests (pytest),
   `python/examples/` the examples that this documentation runs.
 - `tests/oracle_tests.rs`: the specification tests of the solver, against a brute-force
-  enumeration on random instances; `tests/instances/`: the instances of the Python tests.
+  enumeration on random instances; `tests/semiring_guide.rs`: the examples of [Adding a
+  semiring](extending/semiring.md); `tests/instances/`: the instances of the Python tests.
 - `docs/`: this documentation (Sphinx and MyST notebooks, every code cell run at each build).
 - `BACKLOG.md`: what is known to be left to do.
 
