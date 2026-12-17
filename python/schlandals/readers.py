@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import math
 import os
-from typing import List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from ._schlandals import InvalidProblemError, Problem, ProblemBuilder
 
@@ -53,17 +53,25 @@ def read(path: str | os.PathLike, query: Optional[str] = None) -> Tuple[Problem,
 def problem_of(distributions: Sequence[Sequence[float]], clauses: Sequence[Sequence[int]]) -> Tuple[Problem, Weights]:
     """The problem of the distributions, given by their weights, and of the clauses, and its
     weights; raises ``InvalidProblemError`` for a weight that is negative or not finite."""
+    builder, _ = _builder_of(distributions)
+    for clause in clauses:
+        builder.add_clause(list(clause))
+    return builder.build(), [list(w) for w in distributions]
+
+
+def _builder_of(distributions: Sequence[Sequence[float]]) -> Tuple[ProblemBuilder, List[range]]:
+    """A builder with the distributions, given by their weights, and the variables of each;
+    raises ``InvalidProblemError`` for a weight that is negative or not finite."""
     builder = ProblemBuilder()
+    variables = []
     for d, weights in enumerate(distributions):
         for w in weights:
             if not math.isfinite(w):
                 raise InvalidProblemError(f"distribution {d} has a weight that is not finite ({w})")
             if w < 0:
                 raise InvalidProblemError(f"distribution {d} has a negative weight ({w})")
-        builder.add_distribution(len(weights))
-    for clause in clauses:
-        builder.add_clause(list(clause))
-    return builder.build(), [list(w) for w in distributions]
+        variables.append(builder.add_distribution(len(weights)))
+    return builder, variables
 
 
 def read_cnf(path: str | os.PathLike, query: Optional[str] = None) -> Tuple[Problem, Weights]:
@@ -108,36 +116,35 @@ def read_graph(path: str | os.PathLike, query: str) -> Tuple[Problem, Weights]:
     directed = tokens[0] == "DIRECTED"
     if (len(tokens) - 1) % 3 != 0:
         raise InvalidProblemError(f"{path}: every edge must be 'source target probability'")
-    nodes: dict = {}
-
-    def node(name: str) -> int:
-        if name not in nodes:
-            nodes[name] = len(nodes) + 1
-        return nodes[name]
-
+    # The names of the nodes in the order in which they first appear, and the edges as
+    # (source, target) names, with their probabilities
+    names: Dict[str, None] = {}
     distributions: Weights = []
-    # (source, target, value up of the distribution of the edge)
-    edges: List[Tuple[int, int, int]] = []
-    parameter = 1
+    edges: List[Tuple[str, str]] = []
     for i in range(1, len(tokens), 3):
-        source, target = node(tokens[i]), node(tokens[i + 1])
+        for name in tokens[i : i + 2]:
+            names.setdefault(name)
         up = _floats([tokens[i + 2]], path, None)[0]
         distributions.append([up, 1.0 - up])
-        edges.append((source, target, parameter))
-        if not directed:
-            edges.append((target, source, parameter))
-        parameter += 2
-    offset = parameter - 1
-    clauses = [[-(s + offset), -p, t + offset] for (s, t, p) in edges]
+        edges.append((tokens[i], tokens[i + 1]))
     ends = _query(query).split()
     if len(ends) != 2:
         raise InvalidProblemError(f"query: must be the source and the target nodes, got {query!r}")
     for end in ends:
-        if end not in nodes:
+        if end not in names:
             raise InvalidProblemError(f"query: node {end} is not in the graph {path}")
-    clauses.append([nodes[ends[0]] + offset])
-    clauses.append([-(nodes[ends[1]] + offset)])
-    return problem_of(distributions, clauses)
+
+    builder, variables = _builder_of(distributions)
+    # A node is true if the source reaches it
+    node = {name: builder.add_existential_variable() for name in names}
+    for (source, target), edge in zip(edges, variables):
+        up = edge[0]
+        builder.add_clause([-node[source], -up, node[target]])
+        if not directed:
+            builder.add_clause([-node[target], -up, node[source]])
+    builder.add_clause([node[ends[0]]])
+    builder.add_clause([-node[ends[1]]])
+    return builder.build(), distributions
 
 
 def read_uai(path: str | os.PathLike, query: str) -> Tuple[Problem, Weights]:

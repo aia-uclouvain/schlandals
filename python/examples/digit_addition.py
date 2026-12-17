@@ -23,15 +23,14 @@ from schlandals.torch import QueryLayer
 
 
 def sum_query(s):
-    """The problem "the sum of the two digits is s": the digit i of the first image is the
-    variable i + 1, the digit j of the second the variable 11 + j"""
+    """The problem: the sum of the two digits is s"""
     builder = schlandals.ProblemBuilder()
-    builder.add_distribution(10)
-    builder.add_distribution(10)
+    first = builder.add_distribution(10)
+    second = builder.add_distribution(10)
     for i in range(10):
         for j in range(10):
             if i + j != s:
-                builder.add_clause([-(i + 1), -(11 + j)])
+                builder.add_clause([-first[i], -second[j]])
     return builder.build()
 
 

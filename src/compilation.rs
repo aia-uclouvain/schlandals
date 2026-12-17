@@ -113,13 +113,14 @@
 //! use schlandals::semiring::{LogProbability, MaxLogProbability};
 //! use std::sync::Arc;
 //!
-//! // 5 <- 1, 3 and 5 <- 2, 4, and 5 is false: the probability is 0.2 * 0.7 + 0.8 * 0.3.
+//! // x <- a0, b0 and x <- a1, b1, and x is false: the probability is 0.2 * 0.7 + 0.8 * 0.3.
 //! let mut builder = ProblemBuilder::new();
-//! builder.add_distribution(2)?;
-//! builder.add_distribution(2)?;
-//! builder.add_clause(vec![5, -1, -3])?;
-//! builder.add_clause(vec![5, -2, -4])?;
-//! builder.add_clause(vec![-5])?;
+//! let a: Vec<isize> = builder.add_distribution(2)?.collect();
+//! let b: Vec<isize> = builder.add_distribution(2)?.collect();
+//! let x = builder.add_existential_variable();
+//! builder.add_clause(vec![x, -a[0], -b[0]])?;
+//! builder.add_clause(vec![x, -a[1], -b[1]])?;
+//! builder.add_clause(vec![-x])?;
 //! let problem = Arc::new(builder.build());
 //! let labels = Labels::<LogProbability>::from_weights(&problem, &[vec![0.2, 0.8], vec![0.3, 0.7]])?;
 //!
@@ -132,7 +133,7 @@
 //! let other = Labels::<LogProbability>::from_weights(&problem, &[vec![0.5, 0.5], vec![0.3, 0.7]])?;
 //! assert!((circuit.evaluate(&other)?.to_linear() - 0.5).abs() < 1e-9);
 //! // In the max semiring, the weight of the most probable model, 0.8 * 0.3 against 0.2 * 0.7,
-//! // and the model: the value 2 of the first distribution (index 1) and 3 (index 0)
+//! // and the model: the values a1 and b0 (indexes 1 and 0)
 //! let max = Labels::<MaxLogProbability>::from_weights(&problem, &[vec![0.2, 0.8], vec![0.3, 0.7]])?;
 //! assert!((circuit.evaluate(&max)?.ln() - 0.24f64.ln()).abs() < 1e-9);
 //! assert_eq!(Some(vec![1, 0]), circuit.best_model(&max)?);

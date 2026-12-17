@@ -35,3 +35,42 @@ def test_a_builder_builds_several_problems():
     second = builder.build()
     assert (first.number_clauses, second.number_clauses) == (0, 1)
     assert schlandals.solve(second, [[0.2, 0.8]]).estimate == pytest.approx(0.8)
+
+
+def test_distributions_return_the_variables_of_their_values():
+    builder = schlandals.ProblemBuilder()
+    first = builder.add_distribution(2)
+    second = builder.add_distribution(3)
+    assert (first, second) == (range(1, 3), range(3, 6))
+    assert (second[0], second[-1], len(second), -second[1]) == (3, 5, 3, -4)
+
+
+def test_existential_variables_come_after_every_variable_named():
+    builder = schlandals.ProblemBuilder()
+    builder.add_distribution(2)
+    assert builder.add_existential_variable() == 3
+    builder.add_clause([7, -1])
+    assert builder.add_existential_variable() == 8
+
+
+def test_a_distribution_after_an_existential_variable_is_refused():
+    builder = schlandals.ProblemBuilder()
+    builder.add_distribution(2)
+    builder.add_existential_variable()
+    with pytest.raises(schlandals.InvalidProblemError, match="after an existential variable"):
+        builder.add_distribution(2)
+
+
+def test_the_returned_variables_build_the_problem_of_the_numbers(two_paths):
+    numbered, weights = two_paths
+    builder = schlandals.ProblemBuilder()
+    a = builder.add_distribution(2)
+    b = builder.add_distribution(2)
+    x, y = builder.add_existential_variable(), builder.add_existential_variable()
+    for clause in [[x, -a[0]], [y, -x, -b[0]], [x, -a[1], -b[1]], [-y]]:
+        builder.add_clause(clause)
+    named = builder.build()
+    assert repr(named) == repr(numbered)
+    assert schlandals.solve(named, weights).estimate == pytest.approx(0.58)
+    sizes = [schlandals.compile(p, weights).exact.number_nodes for p in (named, numbered)]
+    assert sizes[0] == sizes[1]

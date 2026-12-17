@@ -3,7 +3,11 @@
 //! The input follows the encodings of the papers: the distributions come first, and their values
 //! are the variables 1, 2, ... in order (a distribution with three values after one with two uses
 //! variables 3, 4 and 5); the clauses are Horn clauses over these variables and the existential
-//! ones, written as signed variable numbers. Each `add_*` call checks what the solver assumes about
+//! ones, written as signed variable numbers. [`ProblemBuilder::add_distribution`] returns the
+//! variables of the values of the distribution, and [`ProblemBuilder::add_existential_variable`]
+//! a new existential variable, so that the numbers need not be computed by hand; the
+//! distributions are then added before the existential variables, since an existential variable
+//! numbered before a distribution would become one of its values. Each `add_*` call checks what the solver assumes about
 //! one distribution or clause and returns an [`Error::InvalidProblem`]
 //! naming it (distributions and clauses are numbered from 0 in the order in which they were
 //! added), so that `build` cannot fail.
@@ -16,14 +20,16 @@
 //! ```
 //! use schlandals::modelling::ProblemBuilder;
 //!
-//! // Two distributions of two values (variables 1-2 and 3-4), an existential variable 5, the
-//! // clauses 5 <- 1, 3 and 5 <- 2, 4, and the query "5 is false".
+//! // Two distributions a and b of two values (variables 1-2 and 3-4), an existential variable
+//! // x (5), the clauses x <- a0, b0 and x <- a1, b1, and the query "x is false".
 //! let mut builder = ProblemBuilder::new();
-//! builder.add_distribution(2)?;
-//! builder.add_distribution(2)?;
-//! builder.add_clause(vec![5, -1, -3])?;
-//! builder.add_clause(vec![5, -2, -4])?;
-//! builder.add_clause(vec![-5])?;
+//! let a: Vec<isize> = builder.add_distribution(2)?.collect();
+//! let b: Vec<isize> = builder.add_distribution(2)?.collect();
+//! let x = builder.add_existential_variable();
+//! assert_eq!((vec![1, 2], vec![3, 4], 5), (a.clone(), b.clone(), x));
+//! builder.add_clause(vec![x, -a[0], -b[0]])?;
+//! builder.add_clause(vec![x, -a[1], -b[1]])?;
+//! builder.add_clause(vec![-x])?;
 //! let problem = builder.build();
 //! assert_eq!(5, problem.number_variables());
 //! # Ok::<(), schlandals::Error>(())
@@ -38,6 +44,7 @@ use super::index::VariableIndex;
 use super::literal::Literal;
 use super::problem::Problem;
 use crate::error::{Error, Result};
+use std::ops::Range;
 
 /// The seed used when none is given
 pub const DEFAULT_SEED: u64 = 0x5c41_a4da_15ba_d5ee;
@@ -50,6 +57,13 @@ pub struct ProblemBuilder {
     distributions: Vec<usize>,
     clauses: Vec<Vec<isize>>,
     seed: u64,
+    /// The number of values of the distributions, the probabilistic variables
+    number_probabilistic: usize,
+    /// The largest variable named so far: by a distribution, a clause, or
+    /// `add_existential_variable`
+    last_variable: usize,
+    /// Whether `add_existential_variable` was called
+    has_existential: bool,
 }
 
 impl Default for ProblemBuilder {
@@ -65,6 +79,9 @@ impl ProblemBuilder {
             distributions: vec![],
             clauses: vec![],
             seed: DEFAULT_SEED,
+            number_probabilistic: 0,
+            last_variable: 0,
+            has_existential: false,
         }
     }
 
@@ -74,21 +91,40 @@ impl ProblemBuilder {
         self
     }
 
-    /// Adds a distribution of `values` values. They are the next variables, after the values of
-    /// the distributions already added.
+    /// Adds a distribution of `values` values and returns their variables. They are the next
+    /// variables, after the values of the distributions already added.
     ///
     /// # Errors
     ///
-    /// [`Error::InvalidProblem`] if the distribution has no value.
-    pub fn add_distribution(&mut self, values: usize) -> Result<()> {
+    /// [`Error::InvalidProblem`] if the distribution has no value, or if an existential variable
+    /// was added before it (with [`Self::add_existential_variable`]).
+    pub fn add_distribution(&mut self, values: usize) -> Result<Range<isize>> {
+        let distribution = self.distributions.len();
         if values == 0 {
             return Err(Error::invalid_problem(format!(
-                "distribution {} has no value",
-                self.distributions.len()
+                "distribution {distribution} has no value"
             )));
         }
+        if self.has_existential {
+            return Err(Error::invalid_problem(format!(
+                "distribution {distribution} is added after an existential variable: add the \
+                 distributions first"
+            )));
+        }
+        let first = self.number_probabilistic + 1;
         self.distributions.push(values);
-        Ok(())
+        self.number_probabilistic += values;
+        self.last_variable = self.last_variable.max(self.number_probabilistic);
+        Ok(first as isize..(self.number_probabilistic + 1) as isize)
+    }
+
+    /// Adds an existential variable and returns it: the variable after the largest one named so
+    /// far, by a distribution or a clause, so it is a new variable. A variable that appears in no
+    /// clause is not in the problem built.
+    pub fn add_existential_variable(&mut self) -> isize {
+        self.has_existential = true;
+        self.last_variable += 1;
+        self.last_variable as isize
     }
 
     /// Adds a clause, given as signed variable numbers (variables are numbered from 1)
@@ -114,6 +150,8 @@ impl ProblemBuilder {
                 "clause {clause} has more than one positive literal (only Horn clauses are supported)"
             )));
         }
+        let largest = literals.iter().map(|l| l.unsigned_abs()).max();
+        self.last_variable = self.last_variable.max(largest.unwrap_or(0));
         self.clauses.push(literals);
         Ok(())
     }
@@ -160,14 +198,60 @@ mod tests {
     }
 
     #[test]
+    fn distributions_return_their_consecutive_variables() {
+        let mut builder = ProblemBuilder::new();
+        assert_eq!(1..3, builder.add_distribution(2).unwrap());
+        assert_eq!(3..6, builder.add_distribution(3).unwrap());
+        let problem = builder.build();
+        assert_eq!(5, problem.number_variables());
+        // The values 3, 4, 5 are the variables 2, 3, 4 (from 0) of the second distribution
+        for (index, v) in (2..5).enumerate() {
+            assert_eq!(
+                Some(index),
+                problem[VariableIndex(v)].index_in_distribution()
+            );
+            assert_eq!(
+                Some(DistributionIndex(1)),
+                problem[VariableIndex(v)].distribution()
+            );
+        }
+    }
+
+    #[test]
+    fn existential_variables_come_after_every_variable_named() {
+        let mut builder = ProblemBuilder::new();
+        builder.add_distribution(2).unwrap();
+        assert_eq!(3, builder.add_existential_variable());
+        assert_eq!(4, builder.add_existential_variable());
+        // A clause that names 7 by its number: the next existential variable is 8
+        builder.add_clause(vec![7, -1]).unwrap();
+        assert_eq!(8, builder.add_existential_variable());
+        builder.add_clause(vec![8, -3, -4]).unwrap();
+        let problem = builder.build();
+        assert_eq!(8, problem.number_variables());
+        assert_eq!(None, problem[VariableIndex(2)].distribution());
+    }
+
+    #[test]
+    fn a_distribution_after_an_existential_variable_is_rejected() {
+        let mut builder = ProblemBuilder::new();
+        builder.add_distribution(2).unwrap();
+        builder.add_existential_variable();
+        assert_eq!(
+            "distribution 1 is added after an existential variable: add the distributions first",
+            outcome(builder.add_distribution(2).map(|_| ()))
+        );
+    }
+
+    #[test]
     fn distributions_without_value_are_rejected() {
         let mut builder = ProblemBuilder::new();
-        assert_eq!("ok", outcome(builder.add_distribution(2)));
+        assert_eq!("ok", outcome(builder.add_distribution(2).map(|_| ())));
         assert_eq!(
             "distribution 1 has no value",
-            outcome(builder.add_distribution(0))
+            outcome(builder.add_distribution(0).map(|_| ()))
         );
-        assert_eq!("ok", outcome(builder.add_distribution(3)));
+        assert_eq!("ok", outcome(builder.add_distribution(3).map(|_| ())));
     }
 
     #[test]

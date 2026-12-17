@@ -95,10 +95,10 @@
 //! use schlandals::modelling::{Labels, ProblemBuilder};
 //! use std::sync::Arc;
 //!
-//! // One distribution {1, 2} and the query "1 is false": its probability is P(2).
+//! // One distribution d and the query "d0 is false": its probability is P(d1).
 //! let mut builder = ProblemBuilder::new();
-//! builder.add_distribution(2)?;
-//! builder.add_clause(vec![-1])?;
+//! let d: Vec<isize> = builder.add_distribution(2)?.collect();
+//! builder.add_clause(vec![-d[0]])?;
 //! let query = Arc::new(builder.build());
 //! // The labels of the compilation only say that no value is impossible
 //! let labels = Labels::from_weights(&query, &[vec![0.5, 0.5]])?;

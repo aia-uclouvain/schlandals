@@ -169,13 +169,14 @@
 //! use schlandals::semiring::LogProbability;
 //! use std::sync::Arc;
 //!
-//! // 5 <- 1, 3 and 5 <- 2, 4, and 5 is false: the probability is 0.2 * 0.7 + 0.8 * 0.3.
+//! // x <- a0, b0 and x <- a1, b1, and x is false: the probability is 0.2 * 0.7 + 0.8 * 0.3.
 //! let mut builder = ProblemBuilder::new();
-//! builder.add_distribution(2)?;
-//! builder.add_distribution(2)?;
-//! builder.add_clause(vec![5, -1, -3])?;
-//! builder.add_clause(vec![5, -2, -4])?;
-//! builder.add_clause(vec![-5])?;
+//! let a: Vec<isize> = builder.add_distribution(2)?.collect();
+//! let b: Vec<isize> = builder.add_distribution(2)?.collect();
+//! let x = builder.add_existential_variable();
+//! builder.add_clause(vec![x, -a[0], -b[0]])?;
+//! builder.add_clause(vec![x, -a[1], -b[1]])?;
+//! builder.add_clause(vec![-x])?;
 //! let problem = Arc::new(builder.build());
 //! let labels = Labels::<LogProbability>::from_weights(&problem, &[vec![0.2, 0.8], vec![0.3, 0.7]])?;
 //!
