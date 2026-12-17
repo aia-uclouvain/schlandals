@@ -1,16 +1,30 @@
-//! This module provides structure used to detect connected components in the implication problem.
-//! Two clauses C1 = (I1, h1) and C2 = (I2, h2) are connected if and only if
-//!     1. Both clauses are still constrained in the implication problem
-//!     2. Either h2 is in I1 or h1 is in I2
-//!     3. C1 and C2 have probabilistic variables in their bodies that are from the same distribution
-//!   
-//! The components are extracted using a simple DSF on the implication problem. During this traversal, the
-//! hash of the components are also computing.
-//! This hash is a simple XOR between random bitstring that are assigned durnig the problem creation.
-//! For convenience the DFS extractor also sets the f-reachability and t-reachability once the component is extracted.
+//! The connected components of the active clauses, found by a depth-first search after each
+//! propagation, with their cache keys.
 //!
-//! This module also exposes a special component extractor that do not detect any components.
-//! It should only be used for debugging purpose to isolate bugs
+//! Two active clauses are connected when
+//!     1. the head of one is in the body of the other (an edge of the implication graph, see
+//!        `crate::search_state`), or
+//!     2. they have unfixed values of the same distribution.
+//!
+//! The search goes through the variables rather than from clause to clause: a clause visited for
+//! the first time visits its unfixed variables, and a variable visited for the first time adds
+//! the active clauses in which it appears. Each variable is visited once, so the work is linear
+//! in the occurrences of the component, where the edges of the implication graph can be
+//! quadratic (a variable that is the head of $h$ clauses and in the body of $b$ clauses gives
+//! $h \times b$ edges). This is how the component-caching model counters find the components,
+//! from the occurrence lists of the variables (Thurley, "sharpSAT – Counting Models with Advanced
+//! Component Caching and Implicit BCP", SAT 2006). The components are those of the rules above:
+//!
+//! - a deterministic variable $v$ adds its clauses only if it is the head of an active clause and
+//!   in the body of another. Its edges join its heads $H$ to its bodies $B$, so they connect all
+//!   of $H \cup B$ when neither is empty, and nothing otherwise: two bodies of $v$ without an
+//!   active head are not connected through $v$;
+//! - a probabilistic variable adds the active clauses of all the unfixed values of its
+//!   distribution, the first time the distribution is met (rule 2, which also covers the edges
+//!   through a probabilistic head).
+//!
+//! During the search, the hash of each component is computed too: a XOR of the random bit strings
+//! of its clauses and variables, drawn when the problem is created.
 
 use crate::caching::*;
 use crate::modelling::index::{ClauseIndex, DistributionIndex, VariableIndex};
@@ -51,8 +65,11 @@ pub(crate) struct ComponentExtractor<S> {
     base: ReversibleUsize,
     /// The first index which is not a component of the current node in the search tree
     limit: ReversibleUsize,
-    /// Which variable has been seen during the exploration, for the hash computation
-    seen_var: Vec<bool>,
+    /// For each variable, the last detection that visited it: it is visited in the current one
+    /// when this is `epoch`, so the marks are cleared in $O(1)$ at each detection
+    seen_var: Vec<u32>,
+    /// The number of the current detection
+    epoch: u32,
     /// Vector to store the distributions of each component. As for the clause, a distribution can be in only one component at a time
     distributions: Vec<DistributionIndex>,
     /// Vector to store the position of each distribution in the vector
@@ -111,6 +128,7 @@ impl<S: OrderedSemiring> ComponentExtractor<S> {
             base: state.trail_mut().manage_usize(0),
             limit: state.trail_mut().manage_usize(1),
             seen_var: vec![],
+            epoch: 1,
             distributions: vec![],
             distribution_positions: vec![],
             exploration_stack: vec![],
@@ -138,7 +156,8 @@ impl<S: OrderedSemiring> ComponentExtractor<S> {
             .map(DistributionIndex)
             .collect();
         self.distribution_positions = (0..g.number_distributions()).collect();
-        self.seen_var = vec![false; g.number_variables()];
+        self.seen_var = vec![0; g.number_variables()];
+        self.epoch = 1;
         self.components = vec![Component {
             start: 0,
             size: g.number_clauses(),
@@ -179,8 +198,9 @@ impl<S: OrderedSemiring> ComponentExtractor<S> {
             && distribution_pos < (distribution_start + *distribution_size))
     }
 
-    /// Adds the clause to the component and recursively explores its children, parents and clauses sharing a distribution
-    /// with it. If the clause is unconstrained or has already been visited, it is skipped.
+    /// Adds the clauses of the exploration stack to the component, and through their variables
+    /// the clauses connected to them (see the module documentation). A clause that is inactive
+    /// or already in the component is skipped.
     // Too many arguments: reworked when the component state is separated from the problem.
     #[allow(clippy::too_many_arguments)]
     fn explore_component(
@@ -215,8 +235,8 @@ impl<S: OrderedSemiring> ComponentExtractor<S> {
 
                 // Adds the variable to the hash if they have not yet been seen
                 for variable in g[clause].iter_variables() {
-                    if !state.is_fixed(variable) && !self.seen_var[variable.0] {
-                        self.seen_var[variable.0] = true;
+                    if !state.is_fixed(variable) && self.seen_var[variable.0] != self.epoch {
+                        self.seen_var[variable.0] = self.epoch;
                         *hash ^= g[variable].hash();
                         self.variables_cache.push(variable);
                         if g[variable].is_probabilitic() {
@@ -248,26 +268,28 @@ impl<S: OrderedSemiring> ComponentExtractor<S> {
                                         self.removed_cache.push(v);
                                     }
                                     if !state.is_fixed(v) {
-                                        for c in state.negative_occurrences(v) {
-                                            self.exploration_stack.push(c);
-                                        }
-                                        for c in state.positive_occurrences(v) {
-                                            self.exploration_stack.push(c);
-                                        }
+                                        self.push_occurrences(state, v);
                                     }
                                 }
                             }
+                        } else if state.positive_occurrences(variable).next().is_some()
+                            && state.negative_occurrences(variable).next().is_some()
+                        {
+                            // A head and a body: the variable connects all its clauses
+                            self.push_occurrences(state, variable);
                         }
                     }
                 }
-                for c in state.parents(g, clause) {
-                    self.exploration_stack.push(c);
-                }
-                for c in state.children(g, clause) {
-                    self.exploration_stack.push(c);
-                }
             }
         }
+    }
+
+    /// Pushes the active clauses of `variable` on the exploration stack
+    fn push_occurrences(&mut self, state: &SearchState<S>, variable: VariableIndex) {
+        self.exploration_stack
+            .extend(state.negative_occurrences(variable));
+        self.exploration_stack
+            .extend(state.positive_occurrences(variable));
     }
 
     /// This function is responsible of updating the data structure with the new connected
@@ -284,9 +306,13 @@ impl<S: OrderedSemiring> ComponentExtractor<S> {
         // them
         self.components.truncate(end);
         self.exploration_stack.clear();
-        // Reset the set of seen variables. This can be done here and not before each component detection as
-        // they do not share variables
-        self.seen_var.fill(false);
+        // The variables seen by the previous detection are not seen in this one. The components of
+        // a detection share no variable, so one epoch serves all of them.
+        if self.epoch == u32::MAX {
+            self.seen_var.fill(0);
+            self.epoch = 0;
+        }
+        self.epoch += 1;
         state.trail_mut().set_usize(self.base, end);
         let super_comp = &self.components[component.0];
         let mut start = super_comp.start;
@@ -444,126 +470,90 @@ impl Iterator for ComponentIterator {
     }
 }
 
-/*
 #[cfg(test)]
-mod test_component_detection {
+mod detection_tests {
+    use super::*;
+    use crate::common::Caching;
+    use crate::modelling::builder::ProblemBuilder;
+    use crate::modelling::problem::examples::labels;
+    use crate::semiring::LogProbability;
+    use search_trail::SaveAndRestore;
 
-    use crate::modelling::index::{ClauseIndex, VariableIndex};
-    use crate::modelling::problem::Problem;
-    use crate::components::*;
-    use search_trail::{StateManager, SaveAndRestore};
-    use crate::propagator::Propagator;
-
-    // Problem used for the tests:
-    //
-    //          C0 -> C1 ---> C2
-    //                 \       |
-    //                  \      v
-    //                   \--> C3 --> C4 --> C5
-    fn get_problem(state: &mut StateManager) -> Problem {
-        let mut g = Problem::new(state, 12, 6);
-        let mut ps: Vec<VariableIndex> =(0..6).map(VariableIndex).collect();
-        g.add_distributions(&vec![
-            vec![1.0],
-            vec![1.0],
-            vec![1.0],
-            vec![1.0],
-            vec![1.0],
-            vec![1.0],
-        ], state);
-        let ds = (6..12).map(VariableIndex).collect::<Vec<VariableIndex>>();
-        // C0
-        g.add_clause(ds[0], vec![ps[0]], state);
-        // C1
-        g.add_clause(ds[1], vec![ds[0], ps[1]], state);
-        // C2
-        g.add_clause(ds[2], vec![ds[1], ps[2]], state);
-        // C3
-        g.add_clause(ds[3], vec![ds[1], ds[2], ps[3]], state);
-        // C4
-        g.add_clause(ds[4], vec![ds[3], ps[4]], state);
-        // C5
-        g.add_clause(ds[5], vec![ds[4], ps[5]], state);
-        g.set_variable(ds[5], false, 0, None, state);
-        g
+    /// The problem of three binary distributions A = {1, 2}, B = {3, 4}, C = {5, 6} and the
+    /// `clauses`, in which 7 and 8 are deterministic
+    fn problem(clauses: &[Vec<isize>]) -> (Problem, SearchState<LogProbability>) {
+        let mut builder = ProblemBuilder::new();
+        for _ in 0..3 {
+            builder.add_distribution(2).unwrap();
+        }
+        for clause in clauses {
+            builder.add_clause(clause.clone()).unwrap();
+        }
+        let problem = builder.build();
+        let labels = labels(&problem, &[vec![0.5, 0.5], vec![0.5, 0.5], vec![0.5, 0.5]]);
+        let state = SearchState::new(&problem, &labels);
+        (problem, state)
     }
 
-    fn check_component(extractor: &ComponentExtractor, start: usize, end: usize, expected_clauses: Vec<ClauseIndex>) {
-        let mut actual = extractor.clauses[start..end].iter().copied().collect::<Vec<ClauseIndex>>();
-        actual.sort();
-        assert_eq!(expected_clauses, actual);
+    /// The clauses of each component found in the whole problem, sorted
+    fn components(problem: &Problem, state: &mut SearchState<LogProbability>) -> Vec<Vec<usize>> {
+        let mut extractor =
+            ComponentExtractor::new(problem, CachingScheme::new(Caching::Hybrid), state);
+        extractor.detect_components(problem, state, ComponentIndex(0));
+        let mut found = extractor
+            .components_iter(state)
+            .map(|c| {
+                let mut clauses = extractor.component_iter(c).map(|c| c.0).collect::<Vec<_>>();
+                clauses.sort();
+                clauses
+            })
+            .collect::<Vec<_>>();
+        found.sort();
+        found
     }
 
     #[test]
-    fn test_initialization_extractor() {
-        let mut state = StateManager::default();
-        let g = get_problem(&mut state);
-        let extractor = ComponentExtractor::new(&g, &mut state);
-        assert_eq!(vec![0, 1, 2, 3, 4, 5], extractor.clause_positions);
-        check_component(&extractor, 0, 6, (0..6).map(ClauseIndex).collect::<Vec<ClauseIndex>>());
-        assert_eq!(0, state.get_usize(extractor.base));
-        assert_eq!(1, state.get_usize(extractor.limit));
+    fn a_variable_with_heads_and_no_body_connects_nothing() {
+        // 7 <- 1 and 7 <- 3: no clause uses 7, so there is no edge between them
+        let (problem, mut state) = problem(&[vec![7, -1], vec![7, -3]]);
+        assert_eq!(vec![vec![0], vec![1]], components(&problem, &mut state));
     }
 
     #[test]
-    fn test_detect_components() {
-        let mut state = StateManager::default();
-        let mut g = get_problem(&mut state);
-        let mut extractor = ComponentExtractor::new(&g, &mut state);
-        let mut propagator = Propagator::new();
-
-        g.set_clause_unconstrained(ClauseIndex(4), &mut state);
-        extractor.detect_components(&mut g, &mut state, ComponentIndex(0), &mut propagator);
-
-        assert_eq!(2, extractor.number_components(&state));
-        assert_eq!(vec![0, 1, 2, 3, 4, 5], extractor.clause_positions);
-        check_component(&extractor, 0, 4, (0..4).map(ClauseIndex).collect::<Vec<ClauseIndex>>());
-        check_component(&extractor, 5, 6, vec![ClauseIndex(5)]);
-
-        g.set_clause_unconstrained(ClauseIndex(1), &mut state);
-        extractor.detect_components(&mut g, &mut state, ComponentIndex(1), &mut propagator);
-
-        assert_eq!(2, extractor.number_components(&state));
+    fn a_variable_in_bodies_and_no_head_connects_nothing() {
+        // not (7 and 1) and not (7 and 3): no clause produces 7
+        let (problem, mut state) = problem(&[vec![-7, -1], vec![-7, -3]]);
+        assert_eq!(vec![vec![0], vec![1]], components(&problem, &mut state));
     }
 
     #[test]
-    fn restore_previous_state() {
-        let mut state = StateManager::default();
-        let mut g = get_problem(&mut state);
-        let mut extractor = ComponentExtractor::new(&g, &mut state);
-        let mut propagator = Propagator::new();
-
+    fn a_variable_with_a_head_and_bodies_connects_all_of_them() {
+        // 7 <- 1, not (7 and 3), not (7 and 5): the two bodies are joined through the head
+        let (problem, mut state) = problem(&[vec![7, -1], vec![-7, -3], vec![-7, -5]]);
+        assert_eq!(vec![vec![0, 1, 2]], components(&problem, &mut state));
+        // Without the head (satisfied), the bodies are apart
         state.save_state();
-
-        g.set_clause_unconstrained(ClauseIndex(4), &mut state);
-        extractor.detect_components(&mut g, &mut state, ComponentIndex(0), &mut propagator);
-
-        assert_eq!(2, extractor.number_components(&state));
-        assert_eq!(vec![0, 1, 2, 3, 4, 5], extractor.clause_positions);
-        check_component(&extractor, 0, 4, (0..4).map(ClauseIndex).collect::<Vec<ClauseIndex>>());
-        check_component(&extractor, 5, 6, vec![ClauseIndex(5)]);
-
-        state.save_state();
-
-        g.set_clause_unconstrained(ClauseIndex(1), &mut state);
-        extractor.detect_components(&mut g, &mut state, ComponentIndex(1), &mut propagator);
-
-        assert_eq!(2, extractor.number_components(&state));
-
+        state.deactivate(ClauseIndex(0));
+        assert_eq!(vec![vec![1], vec![2]], components(&problem, &mut state));
         state.restore_state();
+        assert_eq!(vec![vec![0, 1, 2]], components(&problem, &mut state));
+    }
 
-        assert_eq!(2, extractor.number_components(&state));
-        assert_eq!(vec![0, 1, 2, 3, 4, 5], extractor.clause_positions);
-        check_component(&extractor, 0, 4, (0..4).map(ClauseIndex).collect::<Vec<ClauseIndex>>());
-        check_component(&extractor, 5, 6, vec![ClauseIndex(5)]);
+    #[test]
+    fn values_of_one_distribution_connect_their_clauses() {
+        // 7 <- 1 and 8 <- 2 share A; 8 <- 3 has only B, and 8 has no body
+        let (problem, mut state) = problem(&[vec![7, -1], vec![8, -2], vec![8, -3]]);
+        assert_eq!(vec![vec![0, 1], vec![2]], components(&problem, &mut state));
+    }
 
-        state.restore_state();
-
-        assert_eq!(vec![0, 1, 2, 3, 4, 5], extractor.clause_positions);
-        check_component(&extractor, 0, 6, (0..6).map(ClauseIndex).collect::<Vec<ClauseIndex>>());
+    #[test]
+    fn a_chain_through_deterministic_and_probabilistic_variables_is_one_component() {
+        // 7 <- 1, 8 <- 7 and 3, not (8 and 5), and 7 <- 6: C joins the last clause too
+        let (problem, mut state) =
+            problem(&[vec![7, -1], vec![8, -7, -3], vec![-8, -5], vec![7, -6]]);
+        assert_eq!(vec![vec![0, 1, 2, 3]], components(&problem, &mut state));
     }
 }
-*/
 
 #[cfg(test)]
 mod cache_key_tests {

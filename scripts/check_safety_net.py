@@ -35,12 +35,21 @@ MUTATIONS = {
     ),
     "components: clauses that share a distribution are not put in the same component": (
         "src/components.rs",
-        """                                        for c in state.negative_occurrences(v) {
-                                            self.exploration_stack.push(c);
-                                        }
-                                        for c in state.positive_occurrences(v) {
-                                            self.exploration_stack.push(c);
-                                        }""",
+        """                                        self.push_occurrences(state, v);""",
+        "",
+        None,
+    ),
+    "components: a deterministic variable connects its clauses without a head or a body": (
+        "src/components.rs",
+        """                        } else if state.positive_occurrences(variable).next().is_some()
+                            && state.negative_occurrences(variable).next().is_some()
+                        {""",
+        """                        } else {""",
+        ["--lib", "components::detection_tests"],
+    ),
+    "components: a deterministic variable connects nothing": (
+        "src/components.rs",
+        """                            self.push_occurrences(state, variable);""",
         "",
         None,
     ),
