@@ -94,9 +94,6 @@ impl Problem {
             } else {
                 self.variables[variable.0].add_clause_negative_occurence(cid);
             }
-            if let Some(distribution) = self[literal.to_variable()].distribution() {
-                self.distributions[distribution.0].add_clause(cid);
-            }
         }
         self.clauses.push(clause);
         cid
@@ -107,9 +104,6 @@ impl Problem {
     pub(super) fn shrink_to_fit(&mut self) {
         for variable in self.variables.iter_mut() {
             variable.shrink_to_fit();
-        }
-        for distribution in self.distributions.iter_mut() {
-            distribution.shrink_to_fit();
         }
     }
 
@@ -141,7 +135,7 @@ impl Problem {
         let mut distributions: Vec<Distribution> =
             kept(self.distributions_iter(), distributions_map)
                 .into_iter()
-                .map(|d| self[d].reduced(clauses_map))
+                .map(|d| self[d].reduced())
                 .collect();
         for distribution in distributions.iter_mut() {
             distribution.set_domain_size(0);
@@ -347,7 +341,7 @@ mod tests {
     }
 
     #[test]
-    fn occurrences_and_distribution_clauses_follow_the_clauses() {
+    fn occurrences_follow_the_clauses() {
         let problem = two_paths();
         assert_eq!(
             &clauses(&[0, 2])[..],
@@ -360,14 +354,6 @@ mod tests {
         assert_eq!(
             &clauses(&[3])[..],
             problem[VariableIndex(5)].clauses_negative()
-        );
-        assert_eq!(
-            &clauses(&[0, 2])[..],
-            problem[DistributionIndex(0)].clauses()
-        );
-        assert_eq!(
-            &clauses(&[1, 2])[..],
-            problem[DistributionIndex(1)].clauses()
         );
     }
 

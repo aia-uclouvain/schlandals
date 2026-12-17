@@ -1,37 +1,15 @@
 //! The active occurrences of the variables: for each variable and polarity, the active clauses in
-//! which it appears with that polarity, as a reversible list.
+//! which it appears with that polarity, as reversible incidence lists (`crate::incidence`). A
+//! deactivated clause leaves all its lists at once, in $O(\ell)$ for $\ell$ literals.
 //!
-//! Every list is a reversible sparse set (see `crate::sparse_set`): its active clauses come first,
-//! and a deactivated clause is swapped behind them, so that restoring the trail, which restores the
-//! sizes, puts it back. The position of each clause in each of its lists is kept by literal, which
-//! makes the removal of a clause from all its lists $O(\ell)$, for $\ell$ literals, without a hash
-//! map: the entry of a list holds its clause and the literal, so that the position of the entry
-//! moved by a swap is updated too.
-//!
-//! A literal written twice in a clause is one occurrence: only its first copy has an entry.
+//! A literal written twice in a clause is one occurrence.
 
+use crate::incidence::Incidence;
 use crate::modelling::index::{ClauseIndex, VariableIndex};
 use crate::modelling::problem::Problem;
-use search_trail::{ReversibleUsize, StateManager, UsizeManager};
+use search_trail::StateManager;
 
-/// The position of a repeated literal, which has no entry
-const REPEATED: u32 = u32::MAX;
-
-pub(crate) struct Occurrences {
-    /// The entries of all the lists, one list after the other: a clause, and the literal of the
-    /// clause (its index in `positions`) that the entry stands for
-    entries: Vec<(ClauseIndex, u32)>,
-    /// The first entry of each list, and the end of the entries last. The list of variable $v$
-    /// and polarity $p$ is the list $2 v + p$.
-    starts: Vec<usize>,
-    /// The number of active clauses of each list
-    sizes: Vec<ReversibleUsize>,
-    /// For each literal of each clause, the clauses one after the other, the position of its
-    /// entry; `REPEATED` for the second copy of a literal
-    positions: Vec<u32>,
-    /// The index in `positions` of the first literal of each clause
-    clause_starts: Vec<usize>,
-}
+pub(crate) struct Occurrences(Incidence);
 
 /// The list of the occurrences of `variable` with the polarity `positive`
 fn list(variable: VariableIndex, positive: bool) -> usize {
@@ -41,56 +19,16 @@ fn list(variable: VariableIndex, positive: bool) -> usize {
 impl Occurrences {
     /// The occurrences of the variables of `problem`, all active, in the order of the problem
     pub(crate) fn new(problem: &Problem, trail: &mut StateManager) -> Self {
-        let mut clause_starts = Vec::with_capacity(problem.number_clauses());
-        let mut number_literals = 0;
-        for clause in problem.clauses_iter() {
-            clause_starts.push(number_literals);
-            number_literals += problem[clause].literals().len();
-        }
-        let mut positions = vec![REPEATED; number_literals];
-        let mut entries = Vec::with_capacity(number_literals);
-        let mut starts = Vec::with_capacity(2 * problem.number_variables() + 1);
-        let mut sizes = Vec::with_capacity(2 * problem.number_variables());
-        for variable in problem.variables_iter() {
-            for positive in [false, true] {
-                debug_assert_eq!(list(variable, positive), starts.len());
-                starts.push(entries.len());
-                let clauses = if positive {
-                    problem[variable].clauses_positive()
-                } else {
-                    problem[variable].clauses_negative()
-                };
-                for clause in clauses.iter().copied() {
-                    let literal = problem[clause]
-                        .iter()
-                        .position(|l| l.to_variable() == variable && l.is_positive() == positive)
-                        .unwrap();
-                    let slot = clause_starts[clause.0] + literal;
-                    positions[slot] = entries.len() as u32;
-                    entries.push((clause, slot as u32));
-                }
-                sizes.push(trail.manage_usize(clauses.len()));
-            }
-        }
-        starts.push(entries.len());
-        Self {
-            entries,
-            starts,
-            sizes,
-            positions,
-            clause_starts,
-        }
-    }
-
-    /// The positions in `entries` of the active clauses of the list of `variable` and `positive`
-    fn range(
-        &self,
-        trail: &StateManager,
-        variable: VariableIndex,
-        positive: bool,
-    ) -> std::ops::Range<usize> {
-        let l = list(variable, positive);
-        self.starts[l]..self.starts[l] + trail.get_usize(self.sizes[l])
+        Self(Incidence::new(
+            2 * problem.number_variables(),
+            problem.number_clauses(),
+            |clause| {
+                problem[clause]
+                    .iter()
+                    .map(|l| list(l.to_variable(), l.is_positive()))
+            },
+            trail,
+        ))
     }
 
     /// The active clauses in which `variable` appears with the polarity `positive`
@@ -100,9 +38,7 @@ impl Occurrences {
         variable: VariableIndex,
         positive: bool,
     ) -> impl Iterator<Item = ClauseIndex> + 'a {
-        self.entries[self.range(trail, variable, positive)]
-            .iter()
-            .map(|(clause, _)| *clause)
+        self.0.iter(trail, list(variable, positive))
     }
 
     /// The `i`-th active clause in which `variable` appears with the polarity `positive`, for `i`
@@ -114,9 +50,7 @@ impl Occurrences {
         positive: bool,
         i: usize,
     ) -> ClauseIndex {
-        let range = self.range(trail, variable, positive);
-        debug_assert!(i < range.len());
-        self.entries[range.start + i].0
+        self.0.get(trail, list(variable, positive), i)
     }
 
     /// The number of active clauses in which `variable` appears with the polarity `positive`
@@ -126,35 +60,12 @@ impl Occurrences {
         variable: VariableIndex,
         positive: bool,
     ) -> usize {
-        trail.get_usize(self.sizes[list(variable, positive)])
+        self.0.len(trail, list(variable, positive))
     }
 
     /// Removes the active `clause` from the lists of its literals, until the trail is restored
-    pub(crate) fn remove(
-        &mut self,
-        trail: &mut StateManager,
-        problem: &Problem,
-        clause: ClauseIndex,
-    ) {
-        let first = self.clause_starts[clause.0];
-        for (i, literal) in problem[clause].iter().enumerate() {
-            let slot = first + i;
-            let position = self.positions[slot];
-            if position == REPEATED {
-                continue;
-            }
-            let position = position as usize;
-            let l = list(literal.to_variable(), literal.is_positive());
-            let size = trail.get_usize(self.sizes[l]);
-            let last = self.starts[l] + size - 1;
-            debug_assert!(self.starts[l] <= position && position <= last);
-            if position != last {
-                self.entries.swap(position, last);
-                self.positions[self.entries[position].1 as usize] = position as u32;
-                self.positions[slot] = last as u32;
-            }
-            trail.set_usize(self.sizes[l], size - 1);
-        }
+    pub(crate) fn remove(&mut self, trail: &mut StateManager, clause: ClauseIndex) {
+        self.0.remove(trail, clause);
     }
 }
 
@@ -190,12 +101,12 @@ mod tests {
         let mut occurrences = Occurrences::new(&problem, &mut trail);
         trail.save_state();
         // C0 is swapped behind C2 in the list of 5, and leaves the list of not 1
-        occurrences.remove(&mut trail, &problem, ClauseIndex(0));
+        occurrences.remove(&mut trail, ClauseIndex(0));
         assert_eq!(vec![2], clauses(occurrences.iter(&trail, V5, true)));
         assert_eq!(0, occurrences.len(&trail, VariableIndex(0), false));
         trail.save_state();
         // C2 is now first: its position was updated by the swap
-        occurrences.remove(&mut trail, &problem, ClauseIndex(2));
+        occurrences.remove(&mut trail, ClauseIndex(2));
         assert_eq!(0, occurrences.len(&trail, V5, true));
         trail.restore_state();
         assert_eq!(vec![2], clauses(occurrences.iter(&trail, V5, true)));
@@ -203,10 +114,10 @@ mod tests {
         assert_eq!(vec![2, 0], clauses(occurrences.iter(&trail, V5, true)));
         // The positions are those of the new order: C0 can be removed again
         trail.save_state();
-        occurrences.remove(&mut trail, &problem, ClauseIndex(0));
+        occurrences.remove(&mut trail, ClauseIndex(0));
         assert_eq!(vec![2], clauses(occurrences.iter(&trail, V5, true)));
-        occurrences.remove(&mut trail, &problem, ClauseIndex(2));
-        occurrences.remove(&mut trail, &problem, ClauseIndex(1));
+        occurrences.remove(&mut trail, ClauseIndex(2));
+        occurrences.remove(&mut trail, ClauseIndex(1));
         assert_eq!(0, occurrences.len(&trail, V5, true));
         assert_eq!(0, occurrences.len(&trail, V5, false));
         trail.restore_state();
@@ -221,7 +132,7 @@ mod tests {
         let mut trail = StateManager::default();
         let mut occurrences = Occurrences::new(&problem, &mut trail);
         assert_eq!(vec![1, 4], clauses(occurrences.iter(&trail, V5, false)));
-        occurrences.remove(&mut trail, &problem, ClauseIndex(4));
+        occurrences.remove(&mut trail, ClauseIndex(4));
         assert_eq!(vec![1], clauses(occurrences.iter(&trail, V5, false)));
     }
 }

@@ -317,9 +317,10 @@ impl<S: OrderedSemiring> ComponentExtractor<S> {
                     state,
                 );
                 if number_distribution > 0 {
-                    self.clauses_cache.sort();
-                    self.variables_cache.sort();
-                    self.removed_cache.sort();
+                    // Distinct indexes: an unstable sort gives the same order
+                    self.clauses_cache.sort_unstable();
+                    self.variables_cache.sort_unstable();
+                    self.removed_cache.sort_unstable();
                     let key = self.caching_scheme.get_key(
                         g,
                         &self.clauses_cache,

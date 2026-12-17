@@ -205,7 +205,7 @@ mod tests {
         let problem = two_paths();
         let labels = two_paths_labels();
         let mut state = SearchState::new(&problem, &labels);
-        state.deactivate(&problem, c(0));
+        state.deactivate(c(0));
         let reduction = reduce(&problem, &state);
         let reduced = &reduction.problem;
         // C1, C2 and C3 become 0, 1 and 2; no variable or distribution is removed.
@@ -234,7 +234,7 @@ mod tests {
         let labels = two_paths_labels();
         let mut state = SearchState::new(&problem, &labels);
         // 6 is false: the query C3 is satisfied, C1 = 6 <- 5, 3 loses its head.
-        state.deactivate(&problem, c(3));
+        state.deactivate(c(3));
         state.set_variable(&problem, VariableIndex(5), false);
         let reduction = reduce(&problem, &state);
         let reduced = &reduction.problem;
@@ -254,7 +254,7 @@ mod tests {
         let mut state = SearchState::new(&problem, &labels);
         // Value 1 of the first distribution is false, so C0 = 5 <- 1 is satisfied.
         state.set_variable(&problem, VariableIndex(0), false);
-        state.deactivate(&problem, c(0));
+        state.deactivate(c(0));
         let reduction = reduce(&problem, &state);
         let reduced = &reduction.problem;
         assert_eq!(5, reduced.number_variables());
@@ -274,8 +274,8 @@ mod tests {
         state.set_unconstrained(DistributionIndex(0));
         state.set_variable(&problem, VariableIndex(0), true);
         state.set_variable(&problem, VariableIndex(1), false);
-        state.deactivate(&problem, c(0));
-        state.deactivate(&problem, c(2));
+        state.deactivate(c(0));
+        state.deactivate(c(2));
         let reduction = reduce(&problem, &state);
         assert_eq!(vec![1], old_indices(&reduction.problem));
         assert_eq!(1, reduction.problem.number_distributions());
@@ -291,7 +291,7 @@ mod tests {
         let labels = two_paths_labels();
         let mut state = SearchState::new(&problem, &labels);
         for clause in problem.clauses_iter() {
-            state.deactivate(&problem, clause);
+            state.deactivate(clause);
         }
         state.set_variable(&problem, VariableIndex(0), true);
         let reduction = reduce(&problem, &state);

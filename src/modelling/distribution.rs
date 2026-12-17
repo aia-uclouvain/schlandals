@@ -5,11 +5,10 @@
 //!     3. In each model of the input formula, exactly one of the variables is set to true
 //!
 //! This holds what does not change during the search. The number of unfixed variables, the
-//! remaining probability mass and the clauses still constraining the distribution are in the
-//! search state (`crate::search_state`).
+//! remaining probability mass and the clauses still constraining the distribution (read from the
+//! literals of the clauses) are in the search state (`crate::search_state`).
 
-use super::index::{ClauseIndex, VariableIndex, push_if_not_last, rename_clauses};
-use rustc_hash::FxHashMap;
+use super::index::VariableIndex;
 
 /// A distribution of the input problem
 #[derive(Debug)]
@@ -19,9 +18,6 @@ pub(crate) struct Distribution {
     /// First variable in the distribution
     first: VariableIndex,
     pub(crate) domain_size: usize,
-    /// The clauses in which a variable of the distribution appears, in the order in which they
-    /// were added. We assume that the distribution do not appear twice in the same clause.
-    clauses: Vec<ClauseIndex>,
 }
 
 impl Distribution {
@@ -30,21 +26,7 @@ impl Distribution {
             id,
             first,
             domain_size: size,
-            clauses: vec![],
         }
-    }
-
-    pub(super) fn add_clause(&mut self, clause: ClauseIndex) {
-        push_if_not_last(&mut self.clauses, clause);
-    }
-
-    pub(super) fn shrink_to_fit(&mut self) {
-        self.clauses.shrink_to_fit();
-    }
-
-    /// Returns the clauses in which a variable of the distribution appears
-    pub(crate) fn clauses(&self) -> &[ClauseIndex] {
-        &self.clauses
     }
 
     /// Returns the initial index of the distribution in the problem
@@ -66,25 +48,14 @@ impl Distribution {
         self.domain_size = domain_size;
     }
 
-    /// Returns this distribution in a reduced problem, with its clauses renamed. Its first
-    /// variable and number of values are set by the problem, which knows the kept variables.
-    pub(super) fn reduced(
-        &self,
-        clauses_map: &FxHashMap<ClauseIndex, ClauseIndex>,
-    ) -> Distribution {
-        let mut distribution = Distribution {
+    /// Returns this distribution in a reduced problem. Its first variable and number of values
+    /// are set by the problem, which knows the kept variables.
+    pub(super) fn reduced(&self) -> Distribution {
+        Distribution {
             id: self.id,
             first: self.first,
             domain_size: self.domain_size,
-            clauses: self.clauses.clone(),
-        };
-        distribution.rename_clauses(clauses_map);
-        distribution
-    }
-
-    /// Renames the clauses of the distribution, dropping the ones not in the map
-    pub(super) fn rename_clauses(&mut self, map: &FxHashMap<ClauseIndex, ClauseIndex>) {
-        rename_clauses(&mut self.clauses, map);
+        }
     }
 
     // --- ITERATOR --- //
@@ -113,25 +84,5 @@ mod tests {
             vec![VariableIndex(0), VariableIndex(1)],
             d.iter_variables().collect::<Vec<VariableIndex>>()
         );
-    }
-
-    #[test]
-    fn clauses_keep_their_order_without_duplicates_and_can_be_renamed() {
-        let mut d = Distribution::new(0, VariableIndex(0), 2);
-        for c in [1, 1, 4, 6] {
-            d.add_clause(ClauseIndex(c));
-        }
-        assert_eq!(
-            &[ClauseIndex(1), ClauseIndex(4), ClauseIndex(6)],
-            d.clauses()
-        );
-        let map: FxHashMap<ClauseIndex, ClauseIndex> = [
-            (ClauseIndex(6), ClauseIndex(0)),
-            (ClauseIndex(1), ClauseIndex(1)),
-        ]
-        .into_iter()
-        .collect();
-        d.rename_clauses(&map);
-        assert_eq!(&[ClauseIndex(1), ClauseIndex(0)], d.clauses());
     }
 }

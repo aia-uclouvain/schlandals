@@ -5,6 +5,10 @@ use crate::search_state::SearchState;
 use crate::semiring::OrderedSemiring;
 use std::hash::Hash;
 
+/// Separates the parts of the representation of a key: no index of a variable or a clause takes
+/// this value (see `CachingScheme::init`)
+const SEPARATOR: u32 = u32::MAX;
+
 pub(crate) struct CachingScheme<S> {
     strategy: Box<dyn CachingStrategy<S> + Sync + Send>,
 }
@@ -36,13 +40,21 @@ impl<S: OrderedSemiring> CachingScheme<S> {
             .strategy
             .get_representation(problem, clauses, variables, state);
         if !removed.is_empty() {
-            repr.push(usize::MAX);
-            repr.extend(removed.iter().map(|v| v.0));
+            repr.push(SEPARATOR);
+            repr.extend(removed.iter().map(|v| v.0 as u32));
         }
+        // The key is kept in the cache: no spare capacity
+        repr.shrink_to_fit();
         CacheKey { hash, repr }
     }
 
+    /// Prepares the strategy for a problem of `number_clauses` clauses and `number_vars`
+    /// variables, whose indexes must hold in the 32 bits of a representation
     pub(crate) fn init(&mut self, number_clauses: usize, number_vars: usize) {
+        assert!(
+            number_clauses < SEPARATOR as usize && number_vars < SEPARATOR as usize,
+            "the cache keys hold the indexes of the clauses and variables on 32 bits"
+        );
         self.strategy.init(number_clauses, number_vars);
     }
 }
@@ -54,11 +66,12 @@ impl<S: OrderedSemiring> CachingScheme<S> {
 /// We adopt this two-level representation for the cache key for efficiency reason. The hash is computed during
 /// the detection of the components and is a XOR of random bit string. This is efficient but do not ensure that
 /// two different sub-problems have different hash.
-/// Hence, we also provide an unique representation of the sub-problem, using 64 bits words, in case of hash collision.
+/// Hence, we also provide an unique representation of the sub-problem, using 32 bits words (the indexes of
+/// its variables and clauses), in case of hash collision.
 #[derive(Default, Clone)]
 pub(crate) struct CacheKey {
     hash: u64,
-    repr: Vec<usize>,
+    repr: Vec<u32>,
 }
 
 impl CacheKey {}
@@ -84,8 +97,22 @@ pub(crate) trait CachingStrategy<S: OrderedSemiring> {
         clauses: &[ClauseIndex],
         variables: &[VariableIndex],
         state: &SearchState<S>,
-    ) -> Vec<usize>;
+    ) -> Vec<u32>;
     fn init(&mut self, number_clauses: usize, number_vars: usize);
+}
+
+/// The representation of a sub-problem from its variables and the clauses kept by a strategy:
+/// their indexes, separated by `SEPARATOR`
+fn representation(
+    variables: &[VariableIndex],
+    clauses: impl Iterator<Item = ClauseIndex>,
+) -> Vec<u32> {
+    let most_clauses = clauses.size_hint().1.unwrap_or(0);
+    let mut repr = Vec::with_capacity(variables.len() + 1 + most_clauses);
+    repr.extend(variables.iter().map(|v| v.0 as u32));
+    repr.push(SEPARATOR);
+    repr.extend(clauses.map(|c| c.0 as u32));
+    repr
 }
 
 #[derive(Default)]
@@ -98,12 +125,8 @@ impl<S: OrderedSemiring> CachingStrategy<S> for Hybrid {
         clauses: &[ClauseIndex],
         variables: &[VariableIndex],
         _state: &SearchState<S>,
-    ) -> Vec<usize> {
-        let mut a = variables.iter().map(|v| v.0).collect::<Vec<usize>>();
-        let mut b = clauses.iter().map(|c| c.0).collect::<Vec<usize>>();
-        a.push(usize::MAX);
-        a.append(&mut b);
-        a
+    ) -> Vec<u32> {
+        representation(variables, clauses.iter().copied())
     }
 
     fn init(&mut self, _number_clauses: usize, _number_vars: usize) {}
@@ -119,17 +142,9 @@ impl<S: OrderedSemiring> CachingStrategy<S> for OmitBinary {
         clauses: &[ClauseIndex],
         variables: &[VariableIndex],
         _state: &SearchState<S>,
-    ) -> Vec<usize> {
-        let mut a = variables.iter().map(|v| v.0).collect::<Vec<usize>>();
-        let mut b = clauses
-            .iter()
-            .copied()
-            .filter(|c| !problem[*c].is_binary())
-            .map(|c| c.0)
-            .collect::<Vec<usize>>();
-        a.push(usize::MAX);
-        a.append(&mut b);
-        a
+    ) -> Vec<u32> {
+        let kept = clauses.iter().copied().filter(|c| !problem[*c].is_binary());
+        representation(variables, kept)
     }
 
     fn init(&mut self, _number_clauses: usize, _number_vars: usize) {}
@@ -145,18 +160,53 @@ impl<S: OrderedSemiring> CachingStrategy<S> for OmitImplicit {
         clauses: &[ClauseIndex],
         variables: &[VariableIndex],
         state: &SearchState<S>,
-    ) -> Vec<usize> {
-        let mut a = variables.iter().map(|v| v.0).collect::<Vec<usize>>();
-        let mut b = clauses
+    ) -> Vec<u32> {
+        let kept = clauses
             .iter()
             .copied()
-            .filter(|c| !problem[*c].is_binary() && state.is_modified(*c))
-            .map(|c| c.0)
-            .collect::<Vec<usize>>();
-        a.push(usize::MAX);
-        a.append(&mut b);
-        a
+            .filter(|c| !problem[*c].is_binary() && state.is_modified(*c));
+        representation(variables, kept)
     }
 
     fn init(&mut self, _number_clauses: usize, _number_vars: usize) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::modelling::problem::examples::{two_paths, two_paths_labels};
+
+    #[test]
+    fn a_key_lists_the_variables_the_kept_clauses_and_the_removed_values() {
+        // `two_paths`: C0 = 5 <- 1 and C3 = not 6 have fewer than three literals, C1 = 6 <- 5, 3
+        // and C2 = 5 <- 2, 4 have three
+        let problem = two_paths();
+        let state = SearchState::new(&problem, &two_paths_labels());
+        let clauses = [ClauseIndex(0), ClauseIndex(1), ClauseIndex(2)];
+        let variables = [VariableIndex(0), VariableIndex(4)];
+        let removed = [VariableIndex(1)];
+        let key = |caching| {
+            let mut scheme = CachingScheme::<crate::semiring::LogProbability>::new(caching);
+            scheme.init(problem.number_clauses(), problem.number_variables());
+            scheme.get_key(&problem, &clauses, &variables, &removed, 7, &state)
+        };
+        let hybrid = key(Caching::Hybrid);
+        assert_eq!(vec![0, 4, SEPARATOR, 0, 1, 2, SEPARATOR, 1], hybrid.repr);
+        // Kept in the cache without spare room
+        assert_eq!(hybrid.repr.len(), hybrid.repr.capacity());
+        assert_eq!(7, hybrid.hash);
+        // C0 is binary
+        let binary = key(Caching::OmitBinary);
+        assert_eq!(vec![0, 4, SEPARATOR, 1, 2, SEPARATOR, 1], binary.repr);
+        // No clause is modified yet
+        let implicit = key(Caching::OmitImplicit);
+        assert_eq!(vec![0, 4, SEPARATOR, SEPARATOR, 1], implicit.repr);
+    }
+
+    #[test]
+    #[should_panic(expected = "32 bits")]
+    fn indexes_beyond_32_bits_are_refused() {
+        let mut scheme = CachingScheme::<crate::semiring::LogProbability>::new(Caching::Hybrid);
+        scheme.init(u32::MAX as usize, 1);
+    }
 }

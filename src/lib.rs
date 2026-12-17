@@ -25,7 +25,7 @@
 //! - [`error`]: the [`Error`] the functions return.
 //! - [`parallel`]: the number of threads of the worker pool ([`set_num_threads`]).
 //!
-//! Internal, from the bottom up: `sparse_set`, `search_state` (the reversible state of a
+//! Internal, from the bottom up: `incidence`, `occurrences` and `search_state` (the reversible state of a
 //! search), `caching`, `components`, `propagator`, `branching` and `preprocess`,
 //! then `solver`, which `search`, `compilation` and `learning` drive.
 
@@ -39,6 +39,7 @@ pub mod compilation;
 mod components;
 pub mod diagnostics;
 pub mod error;
+mod incidence;
 pub mod learning;
 mod logger;
 pub mod modelling;
@@ -50,7 +51,6 @@ pub mod search;
 mod search_state;
 pub mod semiring;
 mod solver;
-mod sparse_set;
 
 pub use error::{Error, Result};
 pub use parallel::{default_num_threads, num_threads, set_num_threads};

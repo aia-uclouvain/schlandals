@@ -230,12 +230,11 @@ impl<S: OrderedSemiring> Propagator<S> {
     /// Adds a clause to be processed as unconstrained
     pub(crate) fn add_unconstrained_clause(
         &mut self,
-        g: &Problem,
         clause: ClauseIndex,
         state: &mut SearchState<S>,
     ) {
         if state.is_active(clause) {
-            state.deactivate(g, clause);
+            state.deactivate(clause);
             debug_assert!(!self.unconstrained_clauses.contains(&clause));
             self.unconstrained_clauses.push(clause);
         }
@@ -386,9 +385,9 @@ impl<S: OrderedSemiring> Propagator<S> {
             // the modified clauses, and two sub-problems must not share one
             state.set_modified_occurrences(variable);
             if value {
-                state.deactivate_occurrences(g, variable, true, &mut self.unconstrained_clauses);
+                state.deactivate_occurrences(variable, true, &mut self.unconstrained_clauses);
             } else {
-                state.deactivate_occurrences(g, variable, false, &mut self.unconstrained_clauses);
+                state.deactivate_occurrences(variable, false, &mut self.unconstrained_clauses);
                 state.set_head_f_reachable_of_positive_occurrences(g, variable);
             }
 
@@ -458,7 +457,7 @@ impl<S: OrderedSemiring> Propagator<S> {
         self.set_reachability(g, state, component, extractor);
         for clause in extractor.component_iter(component) {
             if !self.clause_flags[clause.0].is_reachable() {
-                self.add_unconstrained_clause(g, clause, state);
+                self.add_unconstrained_clause(clause, state);
             }
         }
         self.propagate_unconstrained_clauses(g, state);

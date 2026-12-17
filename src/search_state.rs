@@ -5,7 +5,8 @@
 //! of the problem, the reversible values the search reads and updates: the value of a variable
 //! and the active clauses in which it appears (`crate::occurrences`); whether a clause is
 //! active, and the counters of the {f,t}-reachability; the number of unfixed values, the
-//! remaining mass (in the semiring of the labels) and the constraining clauses of a distribution.
+//! remaining mass (in the semiring of the labels) and the number of clauses that still constrain a
+//! distribution.
 //! They are indexed by the same `VariableIndex`, `ClauseIndex` and `DistributionIndex` as the
 //! problem.
 //!
@@ -40,13 +41,13 @@
 //! propagate: they are in no component, no cache key and no reachability. Each has two watched
 //! literals, in the standard scheme: a watch moves only to a literal that is not false.
 
+use crate::incidence::Incidence;
 use crate::modelling::index::{ClauseIndex, DistributionIndex, VariableIndex};
 use crate::modelling::labels::Labels;
 use crate::modelling::literal::Literal;
 use crate::modelling::problem::Problem;
 use crate::occurrences::Occurrences;
 use crate::semiring::{OrderedSemiring, Rounding};
-use crate::sparse_set::SparseSet;
 use search_trail::{
     BoolManager, OptionBoolManager, ReversibleBool, ReversibleOptionBool, ReversibleUsize,
     SaveAndRestore, StateManager, UsizeManager,
@@ -105,8 +106,6 @@ impl<T> ReversibleStack<T> {
 struct DistributionState<S> {
     /// Number of unfixed variables in the distribution
     size: ReversibleUsize,
-    /// The clauses still constraining the distribution
-    clauses: SparseSet<ClauseIndex>,
     /// The $\oplus$ of the labels of the variables of the distribution not set to false, rounded
     /// down and up. Recomputed from the labels when a value is removed, never by subtracting it: a
     /// difference of masses loses the precision of the small ones (and a semiring has no
@@ -128,6 +127,8 @@ pub(crate) struct SearchState<S> {
     occurrences: Occurrences,
     clauses: Vec<ClauseState>,
     distributions: Vec<DistributionState<S>>,
+    /// For each distribution, the clauses that still constrain it (see `remove_clause`)
+    constraining: Incidence,
     /// For each variable, the clauses in which one of its literals is watched
     watchers: Vec<Vec<ClauseIndex>>,
     /// The label of each variable, rounded to nearest, down and up ($\bar 1$ for a
@@ -146,11 +147,6 @@ fn position(rounding: Rounding) -> usize {
         Rounding::Down => 1,
         Rounding::Up => 2,
     }
-}
-
-/// A reversible set filled with the given (distinct) elements, in their order
-fn sparse_set_of(elements: &[ClauseIndex], trail: &mut StateManager) -> SparseSet<ClauseIndex> {
-    SparseSet::from_distinct(elements, trail)
 }
 
 impl<S: OrderedSemiring> SearchState<S> {
@@ -209,17 +205,27 @@ impl<S: OrderedSemiring> SearchState<S> {
             .distributions_iter()
             .map(|d| DistributionState {
                 size: trail.manage_usize(problem[d].domain_size),
-                clauses: sparse_set_of(problem[d].clauses(), &mut trail),
                 remaining: ReversibleStack::new(mass(d), &mut trail),
             })
             .collect();
         let occurrences = Occurrences::new(problem, &mut trail);
+        let constraining = Incidence::new(
+            problem.number_distributions(),
+            problem.number_clauses(),
+            |clause| {
+                problem[clause]
+                    .iter_variables()
+                    .filter_map(|v| problem[v].distribution().map(|d| d.0))
+            },
+            &mut trail,
+        );
         let mut state = Self {
             trail,
             variables,
             occurrences,
             clauses,
             distributions,
+            constraining,
             watchers: vec![],
             labels,
             learned: vec![],
@@ -305,10 +311,10 @@ impl<S: OrderedSemiring> SearchState<S> {
 
     /// Set the clause as unconstrained, and removes it from the active occurrences of its
     /// variables. This operation is reverted when the trail is restored.
-    pub(crate) fn deactivate(&mut self, problem: &Problem, clause: ClauseIndex) {
+    pub(crate) fn deactivate(&mut self, clause: ClauseIndex) {
         debug_assert!(self.is_active(clause));
         self.trail.set_bool(self.clauses[clause.0].active, false);
-        self.occurrences.remove(&mut self.trail, problem, clause);
+        self.occurrences.remove(&mut self.trail, clause);
     }
 
     /// Marks as modified the active clauses in which `variable` occurs, whether it is watched in
@@ -553,20 +559,21 @@ impl<S: OrderedSemiring> SearchState<S> {
         self.trail.set_usize(size, old_size - 1);
     }
 
+    /// Whether a clause still constrains the distribution
     pub(crate) fn is_constrained(&self, distribution: DistributionIndex) -> bool {
-        self.distributions[distribution.0].clauses.len(&self.trail) != 0
+        self.constraining.len(&self.trail, distribution.0) != 0
     }
 
+    /// No clause constrains the distribution anymore, until the trail is restored
     pub(crate) fn set_unconstrained(&mut self, distribution: DistributionIndex) {
-        self.distributions[distribution.0]
-            .clauses
-            .remove_all(&mut self.trail);
+        self.constraining.clear(&mut self.trail, distribution.0);
     }
 
+    /// The clause, which has a variable of the distribution, does not constrain it anymore, until
+    /// the trail is restored. Removing it again, or after `set_unconstrained`, does nothing.
     pub(crate) fn remove_clause(&mut self, distribution: DistributionIndex, clause: ClauseIndex) {
-        self.distributions[distribution.0]
-            .clauses
-            .remove(clause, &mut self.trail);
+        self.constraining
+            .remove_from(&mut self.trail, distribution.0, clause);
     }
 
     // --- PROPAGATION OVER THE OCCURRENCES OF A VARIABLE --- //
@@ -576,7 +583,6 @@ impl<S: OrderedSemiring> SearchState<S> {
     /// next is the new last one.
     pub(crate) fn deactivate_occurrences(
         &mut self,
-        problem: &Problem,
         variable: VariableIndex,
         positive: bool,
         deactivated: &mut Vec<ClauseIndex>,
@@ -584,7 +590,7 @@ impl<S: OrderedSemiring> SearchState<S> {
         let number = self.occurrences.len(&self.trail, variable, positive);
         for last in (0..number).rev() {
             let clause = self.occurrences.get(&self.trail, variable, positive, last);
-            self.deactivate(problem, clause);
+            self.deactivate(clause);
             debug_assert!(!deactivated.contains(&clause));
             deactivated.push(clause);
         }
@@ -847,7 +853,7 @@ mod tests {
         let labels = two_paths_labels();
         let mut state = SearchState::new(&problem, &labels);
         state.save_state();
-        state.deactivate(&problem, c(0));
+        state.deactivate(c(0));
         state.set_modified_occurrences(V5);
         // C1 is 6 <- 5, 3: setting 6 to false makes its head f-reachable
         state.set_head_f_reachable_of_positive_occurrences(&problem, V6);
@@ -920,7 +926,7 @@ mod tests {
         for clause in order {
             check(&state);
             state.save_state();
-            state.deactivate(&problem, c(clause));
+            state.deactivate(c(clause));
         }
         check(&state);
         for _ in order {
@@ -948,7 +954,7 @@ mod tests {
         state.restore_state();
         assert!(!state.is_modified(c(1)));
         // A clause already satisfied is not modified anymore: it leaves the cache keys anyway
-        state.deactivate(&problem, c(0));
+        state.deactivate(c(0));
         state.set_modified_occurrences(V5);
         assert!(!state.is_modified(c(0)));
         assert!(state.is_modified(c(1)) && state.is_modified(c(2)));
@@ -1020,7 +1026,7 @@ mod tests {
         state.set_variable(&problem, V1, true);
         assert!(state.is_unit(&problem, c(0)));
         assert_eq!(lit(5), state.unit_literal(&problem, c(0)));
-        state.deactivate(&problem, c(0));
+        state.deactivate(c(0));
         assert!(!state.is_unit(&problem, c(0)));
     }
 
@@ -1037,6 +1043,36 @@ mod tests {
         state.set_variable(&problem, V2, false);
         assert_eq!(Some(D1), state.constrained_distribution(&problem, c(2)));
         assert_eq!(None, state.constrained_distribution(&problem, c(3)));
+    }
+
+    #[test]
+    fn a_clause_constrains_each_of_its_distributions_once() {
+        // C4 = not (1 and 2 and 3): two values of D0, one of D1. D0 is in C0, C2 and C4.
+        let problem = crate::modelling::problem::examples::two_paths_with(&[vec![-1, -2, -3]]);
+        let mut state = SearchState::new(&problem, &two_paths_labels());
+        state.save_state();
+        state.remove_clause(D0, c(4));
+        // Removed twice (as when a clause is deactivated after a value of its distribution was
+        // set to false): it counts once
+        state.remove_clause(D0, c(4));
+        state.remove_clause(D0, c(0));
+        assert!(state.is_constrained(D0));
+        state.remove_clause(D0, c(2));
+        assert!(!state.is_constrained(D0));
+        state.restore_state();
+        assert!(state.is_constrained(D0));
+        // After `set_unconstrained`, a removal does nothing, and the restore gives back all of them
+        state.save_state();
+        state.set_unconstrained(D0);
+        state.remove_clause(D0, c(4));
+        assert!(!state.is_constrained(D0));
+        state.restore_state();
+        for clause in [0, 2] {
+            state.remove_clause(D0, c(clause));
+        }
+        assert!(state.is_constrained(D0));
+        state.remove_clause(D0, c(4));
+        assert!(!state.is_constrained(D0));
     }
 
     #[test]
@@ -1060,14 +1096,14 @@ mod tests {
         let problem = two_paths();
         let labels = two_paths_labels();
         let mut state = SearchState::new(&problem, &labels);
-        state.deactivate(&problem, c(2));
+        state.deactivate(c(2));
         let mut deactivated = vec![];
-        state.deactivate_occurrences(&problem, V5, true, &mut deactivated);
+        state.deactivate_occurrences(V5, true, &mut deactivated);
         assert_eq!(vec![c(0)], deactivated);
         assert!(!state.is_active(c(0)) && state.is_active(c(1)));
-        state.deactivate_occurrences(&problem, V5, true, &mut deactivated);
+        state.deactivate_occurrences(V5, true, &mut deactivated);
         assert_eq!(vec![c(0)], deactivated);
-        state.deactivate_occurrences(&problem, V5, false, &mut deactivated);
+        state.deactivate_occurrences(V5, false, &mut deactivated);
         assert_eq!(vec![c(0), c(1)], deactivated);
     }
 

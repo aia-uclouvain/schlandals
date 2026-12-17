@@ -68,17 +68,25 @@ MUTATIONS = {
     ),
     "implication graph: a deactivated clause stays in the active occurrences of its variables": (
         "src/search_state.rs",
-        """        self.occurrences.remove(&mut self.trail, problem, clause);""",
+        """        self.occurrences.remove(&mut self.trail, clause);""",
         "",
         # A stale clause only makes the reachability keep more clauses, which the counts survive
         ["--lib", "search_state::tests"],
     ),
-    "occurrences: the entry moved by a removal keeps its old position": (
-        "src/occurrences.rs",
-        """                self.positions[self.entries[position].1 as usize] = position as u32;
+    "incidence lists: the entry moved by a removal keeps its old position": (
+        "src/incidence.rs",
+        """            self.positions[self.entries[position].1 as usize] = position as u32;
 """,
         "",
-        ["--lib", "occurrences::tests"],
+        ["--lib", "incidence::tests"],
+    ),
+    "incidence lists: a clause removed twice from a list is removed twice": (
+        "src/incidence.rs",
+        """        if position >= last {
+            return;
+        }""",
+        "",
+        ["--lib"],
     ),
     "branching: a tie on the degree goes to the first clause, whatever its other degree": (
         "src/branching.rs",
