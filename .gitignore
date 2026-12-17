@@ -6,8 +6,7 @@ pyschlandals/target
 pyschlandals/pipytoken
 .vimspector.json
 ./*.cnf
-doc/book
-doc/figures/
+docs/_build/
 
 # The Python package built in place (maturin develop)
 python/schlandals/*.so

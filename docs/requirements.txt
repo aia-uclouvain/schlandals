@@ -1,0 +1,7 @@
+# What building the documentation needs, on top of the package itself. Keep in sync with the
+# `docs` extra of pyproject.toml. The learning chapter also needs PyTorch (CPU is enough) and
+# scikit-learn, installed apart (see .github/workflows/docs.yml).
+sphinx>=7
+furo
+myst-nb>=1
+sphinx-copybutton

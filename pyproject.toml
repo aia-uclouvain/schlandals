@@ -6,7 +6,7 @@ build-backend = "maturin"
 name = "schlandals"
 description = "Probabilistic inference by projected weighted model counting on Horn clauses"
 readme = "README.md"
-license = { text = "AGPL-3.0" }
+license = { text = "MIT" }
 requires-python = ">=3.9"
 authors = [
     { name = "Alexandre Dubray", email = "alexandre.dubray@uclouvain.be" },
@@ -15,15 +15,19 @@ authors = [
 classifiers = [
     "Programming Language :: Rust",
     "Programming Language :: Python :: Implementation :: CPython",
-    "License :: OSI Approved :: GNU Affero General Public License v3",
+    "License :: OSI Approved :: MIT License",
 ]
 dynamic = ["version"]
 
 [project.optional-dependencies]
 torch = ["torch>=2"]
 test = ["pytest>=7"]
+# Building the documentation (docs/requirements.txt); its learning chapter also needs torch and
+# scikit-learn
+docs = ["sphinx>=7", "furo", "myst-nb>=1", "sphinx-copybutton"]
 
 [project.urls]
+Documentation = "https://aia-uclouvain.github.io/schlandals/"
 Homepage = "https://github.com/aia-uclouvain/schlandals"
 "Bug Tracker" = "https://github.com/aia-uclouvain/schlandals/issues"
 
