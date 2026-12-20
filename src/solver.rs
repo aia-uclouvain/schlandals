@@ -87,6 +87,9 @@ pub(crate) struct Solver<S, const STATS: bool, const COMPILE: bool> {
     undo: Vec<(CacheKey, Option<CacheEntry<S>>)>,
     /// The bytes of the heap memory behind the keys and entries of `undo`
     undo_heap_bytes: usize,
+    /// For the tests: the number of times the cache was emptied
+    #[cfg(test)]
+    emptied: usize,
 }
 
 impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS, COMPILE> {
@@ -129,6 +132,8 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
             learning,
             undo: vec![],
             undo_heap_bytes: 0,
+            #[cfg(test)]
+            emptied: 0,
         }
     }
 
@@ -140,8 +145,24 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
             + self.undo_heap_bytes
     }
 
+    /// Writes an exploration to the cache. If the cache's table is full and cannot grow (the
+    /// memory, or the address space the process may use, is exhausted), the cache is emptied
+    /// first, as for the memory limit: the search goes on without the explorations it had kept,
+    /// rather than abort. The table doubles when it grows, so its growth is the largest
+    /// allocation of the search.
+    fn cache_insert(&mut self, key: CacheKey, entry: CacheEntry<S>) {
+        if !self.cache.reserve_one() {
+            self.empty_cache();
+        }
+        self.cache.insert(key, entry);
+    }
+
     /// Empties the cache and the undo log, and frees their memory
     fn empty_cache(&mut self) {
+        #[cfg(test)]
+        {
+            self.emptied += 1;
+        }
         self.cache.clear();
         self.undo = vec![];
         self.undo_heap_bytes = 0;
@@ -271,14 +292,15 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
             }
             CacheEntry::new(cache_key_index)
         });
-        if cache_entry.distribution.is_none() {
+        if cache_entry.distribution().is_none() {
             self.statistics.or_node();
-            cache_entry.distribution = self.branching_heuristic.branch_on(
+            let distribution = self.branching_heuristic.branch_on(
                 &self.problem,
                 &mut self.state,
                 &self.component_extractor,
                 component,
             );
+            cache_entry.set_distribution(distribution);
         }
         // A sub-problem not explored completely is explored again when the discrepancy is larger,
         // or when the epsilon asked is smaller than the one it was explored with: its bounds may
@@ -289,13 +311,13 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
         // bounds replace the tighter ones of the cache.
         let stopping = self.stopped || parameters.start.elapsed().as_secs() >= parameters.timeout;
         let explore = !cache_entry.is_complete()
-            && (cache_entry.discrepancy < discrepancy || eps < cache_entry.epsilon)
-            && !(stopping && cache_entry.discrepancy > 0);
+            && (cache_entry.discrepancy() < discrepancy || eps < cache_entry.epsilon)
+            && !(stopping && cache_entry.discrepancy() > 0);
         let mut complete = cache_entry.is_complete() || explore;
         if explore {
             // With clause learning, the entry this exploration replaces, to undo it
             let replaced = self.learning.then(|| in_cache.then(|| cache_entry.clone()));
-            let distribution = cache_entry.distribution.unwrap();
+            let distribution = cache_entry.distribution().unwrap();
             // When compiling, the record of this exploration (see `CacheEntry`)
             let mut branches = vec![];
             let mut others = vec![];
@@ -487,19 +509,18 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
             // its circuit is kept apart.
             let interrupted = !complete
                 && (self.stopped || parameters.start.elapsed().as_secs() >= parameters.timeout);
-            if interrupted && cache_entry.discrepancy > 0 {
+            if interrupted && cache_entry.discrepancy() > 0 {
                 let bounds = (lower, upper);
-                let mut cache_index = cache_entry.cache_key_index;
+                let mut cache_index = cache_entry.cache_key_index();
                 if COMPILE {
                     cache_index = self.cache_keys.len();
                     self.cache_keys.push(cache_key.clone());
                     let mut record = CacheEntry::new(cache_index);
                     record.bounds = bounds.clone();
-                    record.branches = branches;
-                    record.others = others;
+                    record.set_record(branches, others);
                     self.cut_explorations.insert(cache_index, record);
                 }
-                self.cache.insert(cache_key, cache_entry);
+                self.cache_insert(cache_key, cache_entry);
                 return SearchResult {
                     bounds,
                     cache_index,
@@ -509,21 +530,20 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
             if let Some(replaced) = replaced {
                 self.push_undo(cache_key.clone(), replaced);
             }
-            cache_entry.discrepancy = discrepancy;
+            cache_entry.set_discrepancy(discrepancy);
             cache_entry.epsilon = eps;
             cache_entry.bounds = (lower, upper);
-            cache_entry.branches = branches;
-            cache_entry.others = others;
+            cache_entry.set_record(branches, others);
         }
         let result = SearchResult {
             bounds: cache_entry.bounds.clone(),
-            cache_index: cache_entry.cache_key_index,
+            cache_index: cache_entry.cache_key_index(),
             complete,
         };
         if complete {
             cache_entry.completed();
         }
-        self.cache.insert(cache_key, cache_entry);
+        self.cache_insert(cache_key, cache_entry);
         result
     }
 
@@ -538,11 +558,12 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
             let undone = self.cache.remove(&key);
             match replaced {
                 Some(replaced) => {
-                    self.cache.insert(key, replaced);
+                    self.cache_insert(key, replaced);
                 }
                 None => {
                     if COMPILE && let Some(undone) = undone {
-                        self.cut_explorations.insert(undone.cache_key_index, undone);
+                        self.cut_explorations
+                            .insert(undone.cache_key_index(), undone);
                     }
                 }
             }
@@ -683,7 +704,7 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
             .get(&cache_key_index)
             .unwrap_or_else(|| self.cache.get(&self.cache_keys[cache_key_index]).unwrap());
         let records = current
-            .branches
+            .branches()
             .iter()
             .filter(|record| record.counts_in(upper))
             .collect::<Vec<&ValueRecord>>();
@@ -692,11 +713,11 @@ impl<S: OrderedSemiring, const STATS: bool, const COMPILE: bool> Solver<S, STATS
             let id = match record {
                 // The value, with any value of the other distributions
                 ValueRecord::Unexplored(leaf) => {
-                    let prod_node = dac.prod_node(1 + current.others.len());
+                    let prod_node = dac.prod_node(1 + current.others().len());
                     let mut child_id = prod_node.input_start();
                     let id = dac.leaf(leaf);
                     dac.add_input(child_id, id);
-                    for values in current.others.iter() {
+                    for values in current.others().iter() {
                         child_id += 1;
                         let id = dac.leaf_sum(values);
                         dac.add_input(child_id, id);
@@ -790,6 +811,9 @@ fn split_epsilon(epsilon: f64, components: usize) -> f64 {
 /// estimate of the memory it takes, for the memory limit and the statistics (see `bytes`).
 pub(crate) struct Cache<S> {
     map: FxHashMap<CacheKey, CacheEntry<S>>,
+    /// For the tests: the table may not grow, as if memory had run out
+    #[cfg(test)]
+    full: bool,
     /// The bytes of the heap memory behind the keys and the entries in the map
     heap_bytes: usize,
 }
@@ -799,6 +823,8 @@ impl<S: OrderedSemiring> Cache<S> {
         Self {
             map: FxHashMap::default(),
             heap_bytes: 0,
+            #[cfg(test)]
+            full: false,
         }
     }
 
@@ -818,6 +844,16 @@ impl<S: OrderedSemiring> Cache<S> {
         self.remove(&key);
         self.heap_bytes += key.heap_bytes() + entry.heap_bytes();
         self.map.insert(key, entry);
+    }
+
+    /// Makes room for one more entry without growing the table at the insertion: false if the
+    /// table is full and the memory for a larger one cannot be had
+    fn reserve_one(&mut self) -> bool {
+        #[cfg(test)]
+        if self.full && self.map.len() == self.map.capacity() {
+            return false;
+        }
+        self.map.len() < self.map.capacity() || self.map.try_reserve(1).is_ok()
     }
 
     /// Empties the cache and frees its memory
@@ -843,42 +879,103 @@ impl<S: OrderedSemiring> Cache<S> {
 pub(crate) struct CacheEntry<S> {
     /// The current bounds on the count of the sub-problem, rounded down and up
     bounds: (S, S),
-    /// Maximum discrepancy used for that node
-    discrepancy: usize,
     /// The epsilon of the last exploration of the sub-problem (infinite before the first)
     epsilon: f64,
-    /// The distribution on which to branch in this problem
-    distribution: Option<DistributionIndex>,
-    /// When compiling, what the last exploration found for each value of `distribution`, in the
-    /// order they were explored. The values whose propagation failed, and the explored values
-    /// with an upper bound of 0, are not recorded.
-    branches: Vec<ValueRecord>,
-    /// When compiling and a value was not explored, the remaining values of each other
-    /// distribution of the sub-problem
-    others: Vec<Vec<Leaf>>,
-    cache_key_index: usize,
+    /// When compiling, what the last exploration found (see `CompileRecord`); `None` in a
+    /// search, which records nothing, so that the entries of a search stay small
+    record: Option<Box<CompileRecord>>,
+    /// The index of the entry's key in `Solver::cache_keys`
+    cache_key_index: u32,
+    /// Maximum discrepancy used for that node, `u32::MAX` for any (see `discrepancy`)
+    discrepancy: u32,
+    /// The distribution on which to branch in this problem, `NO_DISTRIBUTION` before it is chosen
+    distribution: u32,
     complete: bool,
+}
+
+/// `CacheEntry::distribution` before the distribution is chosen
+const NO_DISTRIBUTION: u32 = u32::MAX;
+
+/// What the last exploration of a sub-problem found, kept to build the circuits
+#[derive(Clone, Default)]
+pub(crate) struct CompileRecord {
+    /// What it found for each value of the distribution, in the order they were explored. The
+    /// values whose propagation failed, and the explored values with an upper bound of 0, are
+    /// not recorded.
+    branches: Vec<ValueRecord>,
+    /// When a value was not explored, the remaining values of each other distribution of the
+    /// sub-problem
+    others: Vec<Vec<Leaf>>,
 }
 
 impl<S: OrderedSemiring> CacheEntry<S> {
     /// The bytes of the heap memory behind the entry: what compilation records of its branches
     fn heap_bytes(&self) -> usize {
-        let records: usize = self.branches.iter().map(ValueRecord::heap_bytes).sum();
-        self.branches.capacity() * size_of::<ValueRecord>() + records + leaves_bytes(&self.others)
+        self.record.as_ref().map_or(0, |r| {
+            let records: usize = r.branches.iter().map(ValueRecord::heap_bytes).sum();
+            size_of::<CompileRecord>()
+                + r.branches.capacity() * size_of::<ValueRecord>()
+                + records
+                + leaves_bytes(&r.others)
+        })
     }
 
     /// The entry of a sub-problem not explored yet, at the index `cache_key_index` of the keys
     pub(crate) fn new(cache_key_index: usize) -> Self {
         Self {
             bounds: (S::zero(), S::zero()),
-            discrepancy: 0,
             epsilon: f64::INFINITY,
-            distribution: None,
-            branches: vec![],
-            others: vec![],
-            cache_key_index,
+            record: None,
+            cache_key_index: u32::try_from(cache_key_index).expect("fewer than 2^32 cache keys"),
+            discrepancy: 0,
+            distribution: NO_DISTRIBUTION,
             complete: false,
         }
+    }
+
+    fn cache_key_index(&self) -> usize {
+        self.cache_key_index as usize
+    }
+
+    /// The maximum discrepancy of the last exploration (`usize::MAX` for any)
+    fn discrepancy(&self) -> usize {
+        if self.discrepancy == u32::MAX {
+            usize::MAX
+        } else {
+            self.discrepancy as usize
+        }
+    }
+
+    fn set_discrepancy(&mut self, discrepancy: usize) {
+        self.discrepancy = u32::try_from(discrepancy).unwrap_or(u32::MAX);
+    }
+
+    fn distribution(&self) -> Option<DistributionIndex> {
+        (self.distribution != NO_DISTRIBUTION)
+            .then_some(DistributionIndex(self.distribution as usize))
+    }
+
+    fn set_distribution(&mut self, distribution: Option<DistributionIndex>) {
+        self.distribution = distribution.map_or(NO_DISTRIBUTION, |d| {
+            u32::try_from(d.0)
+                .ok()
+                .filter(|&d| d != NO_DISTRIBUTION)
+                .expect("fewer than 2^32 - 1 distributions")
+        });
+    }
+
+    fn branches(&self) -> &[ValueRecord] {
+        self.record.as_ref().map_or(&[], |r| &r.branches)
+    }
+
+    fn others(&self) -> &[Vec<Leaf>] {
+        self.record.as_ref().map_or(&[], |r| &r.others)
+    }
+
+    /// Records what an exploration found, if anything (a search records nothing)
+    fn set_record(&mut self, branches: Vec<ValueRecord>, others: Vec<Vec<Leaf>>) {
+        self.record = (!branches.is_empty() || !others.is_empty())
+            .then(|| Box::new(CompileRecord { branches, others }));
     }
 
     fn is_complete(&self) -> bool {
@@ -1157,7 +1254,10 @@ mod tests {
     /// An entry whose compilation record holds `values` lists of `leaves` leaves each
     fn entry(values: usize, leaves: usize) -> CacheEntry<LogProbability> {
         let mut entry = CacheEntry::new(0);
-        entry.others = (0..values).map(|_| Vec::with_capacity(leaves)).collect();
+        entry.set_record(
+            vec![],
+            (0..values).map(|_| Vec::with_capacity(leaves)).collect(),
+        );
         entry
     }
 
@@ -1166,23 +1266,36 @@ mod tests {
         let mut cache = Cache::<LogProbability>::new();
         assert_eq!(0, cache.bytes());
         let slot = size_of::<(CacheKey, CacheEntry<LogProbability>)>() + 1;
+        // The record of an entry is boxed: its size, and the heap behind its lists
         let leaves = |values: usize, leaves: usize| {
-            values * size_of::<Vec<Leaf>>() + values * leaves * size_of::<Leaf>()
+            if values == 0 {
+                0
+            } else {
+                size_of::<CompileRecord>()
+                    + values * size_of::<Vec<Leaf>>()
+                    + values * leaves * size_of::<Leaf>()
+            }
         };
+        // The bytes of the encoded keys
+        let (short, long) = (
+            CacheKey::of(vec![1; 10]).heap_bytes(),
+            CacheKey::of(vec![2; 100]).heap_bytes(),
+        );
+        assert!(0 < short && short < long);
         // A key of 10 words and an entry with 2 lists of 3 leaves
         cache.insert(CacheKey::of(vec![1; 10]), entry(2, 3));
         let table = cache.map.capacity() * slot;
-        assert_eq!(table + 10 * 4 + leaves(2, 3), cache.bytes());
+        assert_eq!(table + short + leaves(2, 3), cache.bytes());
         // Replacing the entry of the key counts the key once, and the new entry only
         cache.insert(CacheKey::of(vec![1; 10]), entry(1, 5));
-        assert_eq!(table + 10 * 4 + leaves(1, 5), cache.bytes());
+        assert_eq!(table + short + leaves(1, 5), cache.bytes());
         // A longer key counts more
         cache.insert(CacheKey::of(vec![2; 100]), entry(0, 0));
         let table = cache.map.capacity() * slot;
-        assert_eq!(table + 110 * 4 + leaves(1, 5), cache.bytes());
+        assert_eq!(table + short + long + leaves(1, 5), cache.bytes());
         // Taking the entries out leaves the table alone, and emptying the cache frees it
         let taken = cache.remove(&CacheKey::of(vec![1; 10])).unwrap();
-        assert_eq!(1, taken.others.len());
+        assert_eq!(1, taken.others().len());
         assert!(cache.remove(&CacheKey::of(vec![3])).is_none());
         cache.remove(&CacheKey::of(vec![2; 100]));
         assert_eq!(table, cache.bytes());
@@ -1209,8 +1322,10 @@ mod tests {
         solver.push_undo(CacheKey::of(vec![1; 5]), None);
         let log =
             solver.undo.capacity() * size_of::<(CacheKey, Option<CacheEntry<LogProbability>>)>();
-        let entry_bytes = 2 * size_of::<Vec<Leaf>>() + 6 * size_of::<Leaf>();
-        assert_eq!(empty + log + 15 * 4 + entry_bytes, solver.cache_bytes());
+        let entry_bytes =
+            size_of::<CompileRecord>() + 2 * size_of::<Vec<Leaf>>() + 6 * size_of::<Leaf>();
+        let keys = CacheKey::of(vec![1; 10]).heap_bytes() + CacheKey::of(vec![1; 5]).heap_bytes();
+        assert_eq!(empty + log + keys + entry_bytes, solver.cache_bytes());
         // Undoing gives the entries back to the cache, which counts them instead
         solver.undo_since(0);
         assert_eq!(0, solver.undo_heap_bytes);
@@ -1234,6 +1349,43 @@ mod tests {
         let parameters = SolverParameters::new(u64::MAX, 0.0, u64::MAX, false, false);
         solver.search(&parameters);
         assert!(solver.peak_cache_bytes > 0);
+    }
+
+    #[test]
+    fn a_search_whose_table_cannot_grow_empties_its_cache_and_counts_the_same() {
+        let search = |full: bool, learning: bool| {
+            let w = poisoning_problem();
+            let Preprocessing::Reduced(reduced) = preprocess(&w.problem, &w.labels) else {
+                panic!("a conflict");
+            };
+            let mut solver = Solver::<LogProbability, false, false>::new(
+                reduced,
+                &w.labels,
+                Caching::Hybrid,
+                Box::<MinInDegree>::default(),
+                learning,
+            );
+            solver.cache.full = full;
+            let parameters = SolverParameters::new(u64::MAX, 0.0, u64::MAX, false, false);
+            let (lower, upper) = solver.search(&parameters).into_bounds();
+            (lower.to_linear(), upper.to_linear(), solver.emptied)
+        };
+        for learning in [false, true] {
+            let (lower, upper, never) = search(false, learning);
+            let (full_lower, full_upper, emptied) = search(true, learning);
+            assert!((lower - full_lower).abs() < 1e-12 && (upper - full_upper).abs() < 1e-12);
+            // When the table was full, the cache was emptied rather than grown
+            assert_eq!(0, never);
+            assert!(emptied > 0);
+        }
+    }
+
+    #[test]
+    fn the_entries_of_a_search_are_small() {
+        // The bounds (16 bytes), the epsilon, the boxed record of a compilation, three u32 and a
+        // bool: the table of the cache takes 73 bytes per slot with the key
+        assert_eq!(48, size_of::<CacheEntry<LogProbability>>());
+        assert_eq!(24, size_of::<CacheKey>());
     }
 
     fn poisoning_problem() -> crate::modelling::problem::examples::Weighted {
