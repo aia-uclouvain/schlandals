@@ -20,6 +20,10 @@ pub(super) enum Branching {
     /// A clause with the fewest active children, then the most active parents, then the first
     #[pyo3(name = "MIN_OUT_DEGREE")]
     MinOutDegree,
+    /// The distribution of smallest rank in an order of the existential variables with a small
+    /// frontier, found by beam search from the roots (on a graph, a sweep from the source)
+    #[pyo3(name = "BEAM_FRONTIER")]
+    BeamFrontier,
 }
 
 impl From<Branching> for common::Branching {
@@ -27,6 +31,7 @@ impl From<Branching> for common::Branching {
         match branching {
             Branching::MinInDegree => common::Branching::MinInDegree,
             Branching::MinOutDegree => common::Branching::MinOutDegree,
+            Branching::BeamFrontier => common::Branching::BeamFrontier,
         }
     }
 }
@@ -134,6 +139,7 @@ impl Branching {
         match self {
             Branching::MinInDegree => "MIN_IN_DEGREE",
             Branching::MinOutDegree => "MIN_OUT_DEGREE",
+            Branching::BeamFrontier => "BEAM_FRONTIER",
         }
     }
 }
@@ -355,6 +361,34 @@ fn solve(
     }
 }
 
+/// The measures of the primal graph of `problem` after preprocessing (see
+/// `schlandals::structure`), as a dict from their names to their values, `None` if preprocessing
+/// finds the problem unsatisfiable. The weights (one list per distribution, `weights` or
+/// `log_weights`, exactly one of the two) are those of `solve`: preprocessing uses them only to
+/// check the problem. Releases the global interpreter lock while it measures.
+#[pyfunction]
+#[pyo3(signature = (problem, weights=None, *, log_weights=None))]
+fn structure(
+    py: Python<'_>,
+    problem: &Problem,
+    weights: Option<Vec<Vec<f64>>>,
+    log_weights: Option<Vec<Vec<f64>>>,
+) -> PyResult<Option<std::collections::BTreeMap<&'static str, usize>>> {
+    let problem = problem.0.clone();
+    let labels = labels::<LogProbability>(&problem, weights, log_weights)?;
+    let measured = py
+        .detach(|| crate::structure::structure(&problem, &labels))
+        .map_err(to_py)?;
+    Ok(measured.map(|s| {
+        std::collections::BTreeMap::from([
+            ("distributions", s.distributions),
+            ("existential_variables", s.existential_variables),
+            ("clauses", s.clauses),
+            ("sweep_width", s.sweep_width),
+        ])
+    }))
+}
+
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Branching>()?;
     m.add_class::<Caching>()?;
@@ -362,5 +396,6 @@ pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<CompilationConfig>()?;
     m.add_class::<Solution>()?;
     m.add_function(wrap_pyfunction!(solve, m)?)?;
+    m.add_function(wrap_pyfunction!(structure, m)?)?;
     Ok(())
 }

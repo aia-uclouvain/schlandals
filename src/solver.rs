@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use crate::ac::ArithmeticCircuit;
 use crate::ac::circuit::{Leaf, NodeIndex};
-use crate::branching::{BranchingDecision, MinInDegree, MinOutDegree};
+use crate::branching::{BeamFrontier, BranchingDecision, MinInDegree, MinOutDegree};
 use crate::caching::{CacheKey, CachingScheme};
 use crate::common::*;
 use crate::components::{ComponentExtractor, ComponentIndex};
@@ -1170,6 +1170,7 @@ pub(crate) fn generic_solver<S: OrderedSemiring>(
     let branching: Box<dyn BranchingDecision<S>> = match branching {
         Branching::MinInDegree => Box::<MinInDegree>::default(),
         Branching::MinOutDegree => Box::<MinOutDegree>::default(),
+        Branching::BeamFrontier => Box::<BeamFrontier>::default(),
     };
     match (compile, statistics) {
         (false, false) => {

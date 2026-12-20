@@ -47,6 +47,7 @@ mod caching;
 mod common;
 pub mod compilation;
 mod components;
+mod decomposition;
 pub mod diagnostics;
 pub mod error;
 mod incidence;
@@ -61,6 +62,7 @@ pub mod search;
 mod search_state;
 pub mod semiring;
 mod solver;
+pub mod structure;
 
 pub use error::{Error, Result};
 pub use parallel::{default_num_threads, num_threads, set_num_threads};

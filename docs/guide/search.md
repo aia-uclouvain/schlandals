@@ -90,7 +90,12 @@ print(stopped, stopped.epsilon)
 - `Branching.MIN_IN_DEGREE`, the default, takes a distribution of a clause with the fewest active
   parents, starting at the roots of the implication graph and descending along it;
 - `Branching.MIN_OUT_DEGREE` takes a distribution of a clause with the fewest active children,
-  starting from the leaves.
+  starting from the leaves;
+- `Branching.BEAM_FRONTIER` follows an order of the existential variables computed once, after
+  preprocessing, by a beam search from the roots that keeps the frontier of the order small (the
+  variables already ordered with a neighbour not yet ordered). On a graph query, it sweeps the
+  nodes from the source, deciding each edge when both its ends are reached.
+  {func}`~schlandals.structure` gives the largest frontier of that order (`sweep_width`).
 
 Which is faster depends on the problem. `caching` decides what identifies a sub-problem in the
 cache: `Caching.HYBRID`, the default, its variables and clauses; `Caching.OMIT_BINARY` and
@@ -98,7 +103,11 @@ cache: `Caching.HYBRID`, the default, its variables and clauses; `Caching.OMIT_B
 `clause_learning=True` learns a clause from each conflict of the propagation (off by default).
 
 ```{code-cell} python
-for branching in [schlandals.Branching.MIN_IN_DEGREE, schlandals.Branching.MIN_OUT_DEGREE]:
+for branching in [
+    schlandals.Branching.MIN_IN_DEGREE,
+    schlandals.Branching.MIN_OUT_DEGREE,
+    schlandals.Branching.BEAM_FRONTIER,
+]:
     config = schlandals.SearchConfig(branching=branching)
     print(branching, schlandals.solve(problem, weights, config=config).estimate)
 ```

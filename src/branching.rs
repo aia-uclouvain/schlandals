@@ -16,8 +16,20 @@
 //! it, or the query reached from the most clauses above it. This is the second criterion of
 //! dom/deg (Bessière and Régin, "MAC and Combined Heuristics", CP 1996) and of DSATUR (Brélaz,
 //! 1979). A tie that remains is broken by the clause index, last.
+//!
+//! **`BeamFrontier`** follows a static order instead, computed once on the problem left by
+//! preprocessing: an order of the existential variables with a small frontier, found by beam
+//! search from the roots of the implication graph (see `crate::decomposition`). A clause is
+//! reached at the position of the last of its existential variables in the order (0 without
+//! any), and a distribution at the first position at which one of its clauses is reached: its
+//! rank. It branches on the unfixed distribution of an active clause of the component with the
+//! smallest rank, then the smallest index. On a probabilistic graph, the order is an order of the
+//! nodes from the source, and an edge is decided when both its ends are in the order: the search
+//! sweeps the graph from the source and the sub-problems it meets differ by the state of the
+//! frontier. The ranks are fixed, so the choice depends on the sub-problem only.
 
 use crate::components::{ComponentExtractor, ComponentIndex};
+use crate::decomposition::{ExistentialGraph, beam_order, default_beam};
 use crate::modelling::index::{ClauseIndex, DistributionIndex};
 use crate::modelling::problem::Problem;
 use crate::search_state::SearchState;
@@ -123,6 +135,76 @@ impl<S: OrderedSemiring> BranchingDecision<S> for MinOutDegree {
     fn init(&mut self, _g: &Problem, _state: &SearchState<S>) {}
 }
 
+/// The unfixed distribution of smallest rank in the active clauses (see `Branching::BeamFrontier`
+/// and the module documentation)
+#[derive(Default)]
+pub(crate) struct BeamFrontier {
+    /// The rank of each distribution, `usize::MAX` for one in no clause
+    rank: Vec<usize>,
+}
+
+impl BeamFrontier {
+    /// The ranks of the distributions of `g` (see the module documentation)
+    fn ranks(g: &Problem) -> Vec<usize> {
+        let existential = ExistentialGraph::of(g);
+        let n = existential.graph.number_vertices();
+        let (order, _) = beam_order(&existential.graph, &existential.roots, default_beam(n));
+        // Positions from 1, so that a clause without an existential variable is reached first
+        let mut position = vec![0; n];
+        for (i, &v) in order.iter().enumerate() {
+            position[v] = i + 1;
+        }
+        let mut rank = vec![usize::MAX; g.number_distributions()];
+        for clause in g.clauses_iter() {
+            let reached = g[clause]
+                .iter_variables()
+                .filter_map(|v| existential.vertex(v))
+                .map(|v| position[v])
+                .max()
+                .unwrap_or(0);
+            for v in g[clause].iter_variables() {
+                if let Some(d) = g[v].distribution() {
+                    rank[d.0] = rank[d.0].min(reached);
+                }
+            }
+        }
+        rank
+    }
+}
+
+impl<S: OrderedSemiring> BranchingDecision<S> for BeamFrontier {
+    fn branch_on(
+        &mut self,
+        g: &Problem,
+        state: &mut SearchState<S>,
+        component_extractor: &ComponentExtractor<S>,
+        component: ComponentIndex,
+    ) -> Option<DistributionIndex> {
+        let mut selected: Option<(usize, DistributionIndex)> = None;
+        for clause in component_extractor.component_iter(component) {
+            if !state.is_active(clause) {
+                continue;
+            }
+            for v in g[clause].iter_variables() {
+                if state.is_fixed(v) {
+                    continue;
+                }
+                if let Some(d) = g[v].distribution() {
+                    let key = (self.rank[d.0], d);
+                    if selected.is_none_or(|best| key < best) {
+                        selected = Some(key);
+                    }
+                }
+            }
+        }
+        selected.map(|(_, d)| d)
+    }
+
+    fn init(&mut self, g: &Problem, _state: &SearchState<S>) {
+        self.rank = Self::ranks(g);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,6 +243,40 @@ mod tests {
         // of clauses of the problem, found no distribution here, and the search panicked
         assert!(branch(&mut MinInDegree::default()).is_some());
         assert!(branch(&mut MinOutDegree::default()).is_some());
+        assert!(branch(&mut BeamFrontier::default()).is_some());
+    }
+
+    #[test]
+    fn the_rank_of_an_edge_is_the_position_of_its_last_end() {
+        // A path 0 - 1 - 2 - 3 from 0 to 3, its edges given in the order (2, 3), (0, 1), (1, 2).
+        // Before preprocessing, the root is node 0 (a fact), and the order 0, 1, 2, 3
+        let problem = crate::decomposition::tests::graph_query(4, &[(2, 3), (0, 1), (1, 2)], 0, 3);
+        assert_eq!(vec![4, 2, 3], BeamFrontier::ranks(&problem));
+        // The search takes the edge (0, 1) first, then (1, 2), then (2, 3)
+        let weights = vec![vec![0.5, 0.5]; 3];
+        let labels = labels(&problem, &weights);
+        let mut state = SearchState::new(&problem, &labels);
+        let extractor =
+            ComponentExtractor::new(&problem, CachingScheme::new(Caching::Hybrid), &mut state);
+        let mut heuristic = BeamFrontier::default();
+        BranchingDecision::<LogProbability>::init(&mut heuristic, &problem, &state);
+        let chosen = heuristic.branch_on(&problem, &mut state, &extractor, ComponentIndex(0));
+        assert_eq!(Some(DistributionIndex(1)), chosen);
+    }
+
+    #[test]
+    fn a_clause_without_existential_variable_is_reached_first() {
+        // A = {1, 2}, B = {3, 4}, C = {5, 6}; existential 7; 7 <- 1; not (7 and 3); not (2 and 5):
+        // the last clause has no existential variable, so C (and A) have rank 0, B rank 1
+        let mut builder = ProblemBuilder::new();
+        for _ in 0..3 {
+            builder.add_distribution(2).unwrap();
+        }
+        builder.add_existential_variable();
+        for clause in [vec![7, -1], vec![-7, -3], vec![-2, -5]] {
+            builder.add_clause(clause).unwrap();
+        }
+        assert_eq!(vec![0, 1, 0], BeamFrontier::ranks(&builder.build()));
     }
 
     /// A = {1, 2}, B = {3, 4}, C = {5, 6}, and the clauses C0 = 7 <- 1, C1 = 8 <- 3,

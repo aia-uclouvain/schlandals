@@ -25,12 +25,39 @@
 //!
 //! During the search, the hash of each component is computed too: a XOR of the random bit strings
 //! of its clauses and variables, drawn when the problem is created.
+//!
+//! # Equivalent existential variables in the keys
+//!
+//! An implication $u \rightarrow v$ is an active clause whose only unfixed literals are an
+//! existential body variable $u$ and an existential head $v$ (on a graph, $v \leftarrow u, e$ once
+//! the edge $e$ is present). Two variables with implications both ways are equivalent, and the
+//! classes are the transitive closure of these pairs (directed cycles longer than two are not
+//! detected). A clause is internal when its head and one of its unfixed body variables are in one
+//! class: the equivalences satisfy it. An existential variable is external when it is in a
+//! clause that is not internal.
+//!
+//! When a component has two equivalent variables, its key leaves out its internal clauses and the
+//! existential variables that are not external, and gives the class of each external one (its
+//! smallest external member). Two sub-problems that differ only by parts tied up by equivalences
+//! (on a graph, by how the decided edges join the nodes not reached) get the same key. This is
+//! sound: with $N$ the clauses that are not internal, $I$ the internal ones and $Eq$ the
+//! equalities of the classes, (1) $I$ implies $Eq$, since the implications of each pair are in
+//! $I$; (2) $Eq$ implies $I$, since each internal clause has its head equal to a variable of its
+//! body; so the clauses are equivalent to $N \wedge Eq$. (3) The existential variables that are
+//! not external are in no clause of $N$: each takes the value of an external member of its class,
+//! or any value if there is none. So whether a model of the probabilistic variables extends to
+//! the existential ones depends only on $N$ and on the classes of the external variables, which
+//! the key gives, with the probabilistic variables as before. If no class has two external
+//! members, the key is the one of the component without the parts left out, so it is shared with
+//! the sub-problems where these parts were never there. The equivalences are computed from the
+//! active clauses each time a key is made, so they need no undo.
 
 use crate::caching::*;
 use crate::modelling::index::{ClauseIndex, DistributionIndex, VariableIndex};
 use crate::modelling::problem::Problem;
 use crate::search_state::SearchState;
 use crate::semiring::OrderedSemiring;
+use rustc_hash::FxHashSet;
 use search_trail::{ReversibleUsize, UsizeManager};
 
 /// Abstraction used as a typesafe way of retrieving a `Component`
@@ -81,6 +108,46 @@ pub(crate) struct ComponentExtractor<S> {
     variables_cache: Vec<VariableIndex>,
     /// The values set to false of the distributions of the component being explored
     removed_cache: Vec<VariableIndex>,
+    /// The implications (u, v), u -> v, of the component being explored
+    implications: Vec<(VariableIndex, VariableIndex)>,
+    /// The union-find of the equivalent variables, the identity outside a key made with them
+    class_parent: Vec<usize>,
+    /// The variables whose `class_parent` changed, to reset it
+    class_touched: Vec<usize>,
+    /// For each variable, the last detection in which it was found external
+    external: Vec<u32>,
+    /// For each class representative, the last detection in which its class was labelled, and its
+    /// label then
+    labelled: Vec<u32>,
+    class_label: Vec<VariableIndex>,
+    /// For each clause, the last detection in which it was found internal
+    internal: Vec<u32>,
+}
+
+/// The implication u -> v of `clause` if its only unfixed literals are an existential body
+/// variable u and an existential head v (see the module documentation)
+fn implication<S: OrderedSemiring>(
+    g: &Problem,
+    state: &SearchState<S>,
+    clause: ClauseIndex,
+) -> Option<(VariableIndex, VariableIndex)> {
+    let (mut head, mut body, mut unfixed) = (None, None, 0);
+    for literal in g[clause].iter() {
+        let variable = literal.to_variable();
+        if state.is_fixed(variable) {
+            continue;
+        }
+        unfixed += 1;
+        if unfixed > 2 || g[variable].is_probabilitic() {
+            return None;
+        }
+        if literal.is_positive() {
+            head = Some(variable);
+        } else {
+            body = Some(variable);
+        }
+    }
+    Some((body?, head?))
 }
 
 /// A Component is identified by two integers. The first is the index in the vector of clauses at
@@ -136,6 +203,13 @@ impl<S: OrderedSemiring> ComponentExtractor<S> {
             clauses_cache: vec![],
             variables_cache: vec![],
             removed_cache: vec![],
+            implications: vec![],
+            class_parent: (0..g.number_variables()).collect(),
+            class_touched: vec![],
+            external: vec![0; g.number_variables()],
+            labelled: vec![0; g.number_variables()],
+            class_label: vec![VariableIndex(0); g.number_variables()],
+            internal: vec![0; g.number_clauses()],
         };
         let mass = S::product_up(
             g.distributions_iter()
@@ -157,6 +231,9 @@ impl<S: OrderedSemiring> ComponentExtractor<S> {
             .collect();
         self.distribution_positions = (0..g.number_distributions()).collect();
         self.seen_var = vec![0; g.number_variables()];
+        self.external = vec![0; g.number_variables()];
+        self.labelled = vec![0; g.number_variables()];
+        self.internal = vec![0; g.number_clauses()];
         self.epoch = 1;
         self.components = vec![Component {
             start: 0,
@@ -220,6 +297,7 @@ impl<S: OrderedSemiring> ComponentExtractor<S> {
                 if state.is_modified(clause) {
                     self.clauses_cache.push(clause);
                 }
+                self.implications.extend(implication(g, state, clause));
                 // The clause is swap with the clause at position comp_sart + comp_size
                 let current_pos = self.clause_positions[clause.0];
                 let new_pos = comp_start + *comp_size;
@@ -284,6 +362,121 @@ impl<S: OrderedSemiring> ComponentExtractor<S> {
         }
     }
 
+    /// The representative of the class of `variable` in the union-find of the equivalences
+    fn class(&self, variable: VariableIndex) -> usize {
+        let mut v = variable.0;
+        while self.class_parent[v] != v {
+            v = self.class_parent[v];
+        }
+        v
+    }
+
+    /// The key of the component of the clauses `start..start + size` that leaves out the parts
+    /// tied up by equivalences, `None` if it has no two equivalent variables (see the module
+    /// documentation)
+    fn equivalent_key(
+        &mut self,
+        g: &Problem,
+        state: &SearchState<S>,
+        start: usize,
+        size: usize,
+    ) -> Option<CacheKey> {
+        if self.implications.is_empty() {
+            return None;
+        }
+        let pairs: FxHashSet<(VariableIndex, VariableIndex)> =
+            self.implications.iter().copied().collect();
+        for &(u, v) in &self.implications {
+            if u < v && pairs.contains(&(v, u)) {
+                let (a, b) = (self.class(u), self.class(v));
+                if a != b {
+                    self.class_parent[a.max(b)] = a.min(b);
+                    self.class_touched.push(a.max(b));
+                }
+            }
+        }
+        if self.class_touched.is_empty() {
+            return None;
+        }
+        let epoch = self.epoch;
+        // The internal clauses, and the existential variables of the other clauses
+        let mut hash = 0u64;
+        for &clause in &self.clauses[start..start + size] {
+            let head = g[clause]
+                .iter()
+                .find(|l| l.is_positive() && !state.is_fixed(l.to_variable()))
+                .map(|l| l.to_variable())
+                .filter(|&h| !g[h].is_probabilitic());
+            let internal = head.is_some_and(|h| {
+                g[clause].iter().any(|l| {
+                    let v = l.to_variable();
+                    !l.is_positive()
+                        && !state.is_fixed(v)
+                        && !g[v].is_probabilitic()
+                        && self.class(v) == self.class(h)
+                })
+            });
+            if internal {
+                self.internal[clause.0] = epoch;
+            } else {
+                hash ^= g[clause].hash();
+                for v in g[clause].iter_variables() {
+                    if !state.is_fixed(v) && !g[v].is_probabilitic() {
+                        self.external[v.0] = epoch;
+                    }
+                }
+            }
+        }
+        let clauses: Vec<ClauseIndex> = self
+            .clauses_cache
+            .iter()
+            .copied()
+            .filter(|c| self.internal[c.0] != epoch)
+            .collect();
+        let variables: Vec<VariableIndex> = self
+            .variables_cache
+            .iter()
+            .copied()
+            .filter(|v| g[*v].is_probabilitic() || self.external[v.0] == epoch)
+            .collect();
+        // The class of each external variable: its smallest external member, the first met in
+        // the sorted variables
+        let mut labels = vec![];
+        let mut merged = false;
+        for &v in &variables {
+            hash ^= g[v].hash();
+            if g[v].is_probabilitic() {
+                continue;
+            }
+            let class = self.class(v);
+            if self.labelled[class] != epoch {
+                self.labelled[class] = epoch;
+                self.class_label[class] = v;
+            }
+            let label = self.class_label[class];
+            if label != v {
+                merged = true;
+                hash ^= g[v].hash().wrapping_mul(g[label].hash() | 1);
+            }
+            labels.push(label.0 as u32);
+        }
+        for v in &self.removed_cache {
+            hash ^= g[*v].hash().rotate_left(32);
+        }
+        for v in self.class_touched.drain(..) {
+            self.class_parent[v] = v;
+        }
+        Some(self.caching_scheme.get_key(
+            g,
+            &clauses,
+            &variables,
+            &self.removed_cache,
+            merged.then_some(labels.as_slice()),
+            hash,
+            state,
+        ))
+    }
+
     /// Pushes the active clauses of `variable` on the exploration stack
     fn push_occurrences(&mut self, state: &SearchState<S>, variable: VariableIndex) {
         self.exploration_stack
@@ -310,6 +503,9 @@ impl<S: OrderedSemiring> ComponentExtractor<S> {
         // a detection share no variable, so one epoch serves all of them.
         if self.epoch == u32::MAX {
             self.seen_var.fill(0);
+            self.external.fill(0);
+            self.labelled.fill(0);
+            self.internal.fill(0);
             self.epoch = 0;
         }
         self.epoch += 1;
@@ -332,6 +528,7 @@ impl<S: OrderedSemiring> ComponentExtractor<S> {
                 self.clauses_cache.clear();
                 self.variables_cache.clear();
                 self.removed_cache.clear();
+                self.implications.clear();
                 self.explore_component(
                     g,
                     start,
@@ -347,14 +544,19 @@ impl<S: OrderedSemiring> ComponentExtractor<S> {
                     self.clauses_cache.sort_unstable();
                     self.variables_cache.sort_unstable();
                     self.removed_cache.sort_unstable();
-                    let key = self.caching_scheme.get_key(
-                        g,
-                        &self.clauses_cache,
-                        &self.variables_cache,
-                        &self.removed_cache,
-                        hash,
-                        state,
-                    );
+                    let key = self
+                        .equivalent_key(g, state, start, size)
+                        .unwrap_or_else(|| {
+                            self.caching_scheme.get_key(
+                                g,
+                                &self.clauses_cache,
+                                &self.variables_cache,
+                                &self.removed_cache,
+                                None,
+                                hash,
+                                state,
+                            )
+                        });
                     self.components.push(Component {
                         start,
                         size,
@@ -603,5 +805,97 @@ mod cache_key_tests {
         assert!((full_mass - 1.0).abs() < 1e-12);
         assert!((reduced_mass - 0.8).abs() < 1e-12);
         assert!(full != reduced);
+    }
+
+    /// A graph query part: the nodes a, b, w1, w2 and x (variables 13 to 17) and the edges
+    /// e1 = a-w1, e2 = w1-b, e3 = a-w2, e4 = w2-b, f = a-x, g = b-x (distributions {present,
+    /// absent}, values 1 to 12), each the clauses v <- u, e and u <- v, e, and not x
+    fn graph() -> Problem {
+        let mut builder = ProblemBuilder::new();
+        for _ in 0..6 {
+            builder.add_distribution(2).unwrap();
+        }
+        builder.add_existential_variables(5);
+        let (a, b, w1, w2, x) = (13, 14, 15, 16, 17);
+        let edges = [(a, w1), (w1, b), (a, w2), (w2, b), (a, x), (b, x)];
+        for (i, &(u, v)) in edges.iter().enumerate() {
+            let present = 2 * i as isize + 1;
+            builder.add_clause(vec![v, -u, -present]).unwrap();
+            builder.add_clause(vec![u, -v, -present]).unwrap();
+        }
+        builder.add_clause(vec![-x]).unwrap();
+        builder.build()
+    }
+
+    /// The key of the component of `graph` once the edges e1 to e4 are set present (true) or
+    /// absent (false), as the propagation would leave the state: the value set and the other set
+    /// false, the clauses of an absent edge satisfied, those of a present one modified
+    fn graph_key(edges: [bool; 4]) -> CacheKey {
+        let problem = graph();
+        let labels = labels(&problem, &vec![vec![0.5, 0.5]; 6]);
+        let mut state = SearchState::new(&problem, &labels);
+        for (i, &present) in edges.iter().enumerate() {
+            let (p, q) = (VariableIndex(2 * i), VariableIndex(2 * i + 1));
+            state.set_variable(&problem, p, present);
+            state.set_variable(&problem, q, !present);
+            for clause in [ClauseIndex(2 * i), ClauseIndex(2 * i + 1)] {
+                if present {
+                    state.set_modified_occurrences(p);
+                } else {
+                    state.deactivate(clause);
+                }
+            }
+        }
+        component(&problem, &mut state).0
+    }
+
+    #[test]
+    fn parts_tied_up_by_equivalences_are_left_out_of_the_key() {
+        // a and b joined through w1, or through w2: the same sub-problem for x, f and g
+        let through_w1 = graph_key([true, true, false, false]);
+        let through_w2 = graph_key([false, false, true, true]);
+        assert!(through_w1 == through_w2);
+        // a joined to w1 only: a and b are apart, another sub-problem
+        let apart = graph_key([true, false, false, false]);
+        assert!(apart != through_w1);
+        // ... which is the one where w1 never was: w1 tied to a is left out, and no class has two
+        // members in the key, so the key is the plain one
+        let alone = graph_key([false, false, false, false]);
+        assert!(apart == alone);
+    }
+
+    #[test]
+    fn only_clauses_whose_head_is_equivalent_to_their_body_are_internal() {
+        // A = {1, 2}, B = {3, 4}; 5 <- 6 and 6 <- 5 make 5 and 6 equivalent. With 2 set to true,
+        // C2 = 5 <- 3, 2 becomes the root 5 <- 3 and C3 = not (5 and 6 and 3 and 2) the clause
+        // without head not (5 and 6 and 3): neither is internal, so removing either changes the
+        // key (3 stays in the other, so the variables do not change)
+        let key = |deactivated: Option<usize>| {
+            let mut builder = ProblemBuilder::new();
+            builder.add_distribution(2).unwrap();
+            builder.add_distribution(2).unwrap();
+            builder.add_existential_variables(2);
+            for clause in [
+                vec![5, -6],
+                vec![6, -5],
+                vec![5, -3, -2],
+                vec![-5, -6, -3, -2],
+            ] {
+                builder.add_clause(clause).unwrap();
+            }
+            let problem = builder.build();
+            let labels = labels(&problem, &[vec![0.5, 0.5], vec![0.5, 0.5]]);
+            let mut state = SearchState::new(&problem, &labels);
+            state.set_variable(&problem, VariableIndex(1), true);
+            state.set_variable(&problem, VariableIndex(0), false);
+            state.set_modified_occurrences(VariableIndex(1));
+            if let Some(c) = deactivated {
+                state.deactivate(ClauseIndex(c));
+            }
+            component(&problem, &mut state).0
+        };
+        let all = key(None);
+        assert!(all != key(Some(2)));
+        assert!(all != key(Some(3)));
     }
 }

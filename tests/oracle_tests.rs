@@ -281,6 +281,53 @@ impl Instance {
 }
 
 impl Instance {
+    /// A random undirected graph query, encoded as `schlandals.read_graph` does: five to eight
+    /// nodes, seven to twelve edges (parallel edges allowed), each a distribution {present,
+    /// absent} and the clauses v <- u, e and u <- v, e; the source a fact and the target false.
+    /// Present edges between nodes not reached make equivalent variables, whose parts the cache
+    /// keys leave out. Instances that are trivially decided are skipped.
+    fn random_graph(seed: u64) -> (Self, f64) {
+        for attempt in 0.. {
+            let mut rng = Rng::new(seed * 1000 + attempt + 13);
+            let nodes = rng.range(5, 8);
+            let edges: Vec<(usize, usize)> = (0..rng.range(7, 12))
+                .map(|_| {
+                    let u = rng.range(0, nodes - 1);
+                    let v = (u + rng.range(1, nodes - 1)) % nodes;
+                    (u, v)
+                })
+                .collect();
+            let distributions: Vec<Vec<f64>> = edges
+                .iter()
+                .map(|_| {
+                    let p = rng.range(1, 9) as f64 / 10.0;
+                    vec![p, 1.0 - p]
+                })
+                .collect();
+            let node = |v: usize| (2 * edges.len() + v + 1) as isize;
+            let mut clauses = vec![];
+            for (i, &(u, v)) in edges.iter().enumerate() {
+                let present = 2 * i as isize + 1;
+                clauses.push(vec![node(v), -node(u), -present]);
+                clauses.push(vec![node(u), -node(v), -present]);
+            }
+            clauses.push(vec![node(0)]);
+            clauses.push(vec![-node(nodes - 1)]);
+            let instance = Self {
+                distributions,
+                n_existential: nodes,
+                clauses,
+            };
+            let expected = instance.brute_force();
+            if expected > 1e-9 && expected < 1.0 - 1e-9 {
+                return (instance, expected);
+            }
+        }
+        unreachable!()
+    }
+}
+
+impl Instance {
     /// A random general Horn instance (see the module documentation), with its exact probability:
     /// five to eight distributions with two or three values, some of them in no clause; two to
     /// four definite clauses with one or two literals in the body; and two negative clauses of up
@@ -444,12 +491,25 @@ random_query_tests! {
     search_min_out_degree: MinOutDegree, false;
     compile_min_in_degree: MinInDegree, true;
     compile_min_out_degree: MinOutDegree, true;
+    search_beam_frontier: BeamFrontier, false;
+    compile_beam_frontier: BeamFrontier, true;
 }
 
 fn check_random_horn(branching: Branching, compile: bool) {
     for seed in 0..300 {
         let (instance, _) = Instance::random_horn(seed);
         assert_exact(&instance, branching, compile, &format!("horn seed {seed}"));
+    }
+}
+
+#[test]
+fn graph_queries_are_counted_exactly() {
+    for branching in ALL_BRANCHINGS {
+        for seed in 0..150 {
+            let (instance, _) = Instance::random_graph(seed);
+            assert_exact(&instance, branching, false, &format!("graph seed {seed}"));
+            assert_exact(&instance, branching, true, &format!("graph seed {seed}"));
+        }
     }
 }
 
@@ -868,7 +928,11 @@ fn independent_components_do_not_panic() {
     assert_exact(&i, Branching::MinInDegree, false, "reproducer");
 }
 
-const ALL_BRANCHINGS: [Branching; 2] = [Branching::MinInDegree, Branching::MinOutDegree];
+const ALL_BRANCHINGS: [Branching; 3] = [
+    Branching::MinInDegree,
+    Branching::MinOutDegree,
+    Branching::BeamFrontier,
+];
 
 #[test]
 fn a_distribution_left_in_no_clause_keeps_its_remaining_mass() {

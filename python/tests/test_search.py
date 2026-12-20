@@ -109,3 +109,52 @@ def test_a_search_that_empties_its_cache_at_every_node_gives_the_same_count(two_
     for clause_learning in [False, True]:
         config = schlandals.SearchConfig(memory_limit=0, clause_learning=clause_learning)
         assert schlandals.solve(problem, weights, config=config).estimate == pytest.approx(0.58)
+
+
+def test_the_structure_of_a_problem(two_paths):
+    # After preprocessing: 5 <- A1; not (5 and B1); 5 <- A2, B2 -- one existential variable
+    problem, weights = two_paths
+    assert schlandals.structure(problem, weights) == {
+        "distributions": 2,
+        "existential_variables": 1,
+        "clauses": 3,
+        "sweep_width": 0,
+    }
+
+
+def grid_query(tmp_path):
+    """A 3 x 4 grid, from a corner to the opposite one"""
+    at = lambda r, c: 4 * r + c
+    edges = [(at(r, c), at(r, c + 1)) for r in range(3) for c in range(3)]
+    edges += [(at(r, c), at(r + 1, c)) for r in range(2) for c in range(4)]
+    path = tmp_path / "grid.graph"
+    path.write_text("UNDIRECTED\n" + "".join(f"{u} {v} 0.5\n" for u, v in edges))
+    return schlandals.read_graph(path, "0 11")
+
+
+def test_the_structure_of_a_grid_graph(tmp_path):
+    # Preprocessing fixes the source and the target: the graph measured is the grid without these
+    # two corners; a sweep keeps about a column in its frontier
+    problem, weights = grid_query(tmp_path)
+    s = schlandals.structure(problem, weights)
+    assert s["existential_variables"] == 10 and s["distributions"] == 17
+    assert 2 <= s["sweep_width"] <= 4
+
+
+def test_every_branching_gives_the_same_probability(tmp_path):
+    problem, weights = grid_query(tmp_path)
+    estimates = [
+        schlandals.solve(problem, weights, config=schlandals.SearchConfig(branching=b)).estimate
+        for b in [schlandals.Branching.MIN_IN_DEGREE, schlandals.Branching.MIN_OUT_DEGREE,
+                  schlandals.Branching.BEAM_FRONTIER]
+    ]
+    assert estimates == pytest.approx([estimates[0]] * 3, abs=1e-12)
+    assert repr(schlandals.Branching.BEAM_FRONTIER) == "Branching.BEAM_FRONTIER"
+
+
+def test_an_unsatisfiable_problem_has_no_structure():
+    builder = schlandals.ProblemBuilder()
+    builder.add_distribution(2)
+    builder.add_clause([-1])
+    builder.add_clause([-2])
+    assert schlandals.structure(builder.build(), [[0.5, 0.5]]) is None

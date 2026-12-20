@@ -44,6 +44,7 @@ from ._schlandals import (
     set_data_log,
     set_num_threads,
     solve,
+    structure,
 )
 from .readers import problem_of, read, read_cnf, read_graph, read_uai
 
@@ -72,4 +73,5 @@ __all__ = [
     "set_data_log",
     "set_num_threads",
     "solve",
+    "structure",
 ]

@@ -40,6 +40,12 @@
    :members:
 ```
 
+## Structure
+
+```{eval-rst}
+.. autofunction:: structure
+```
+
 ## Compilation
 
 ```{eval-rst}

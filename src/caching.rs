@@ -26,22 +26,32 @@ impl<S: OrderedSemiring> CachingScheme<S> {
     /// The key of a sub-problem: `clauses` and `variables` are its clauses and unfixed variables,
     /// given to the strategy, and `removed` the values set to false of its distributions. These
     /// decide the mass of the sub-problem but may be in none of its clauses, so they are always in
-    /// the key, after the strategy's representation.
+    /// the key, after the strategy's representation. `classes` are the labels of the classes of
+    /// its equivalent existential variables, when it has some (see `crate::components`).
+    // Too many arguments: the parts of a key, as `explore_component` has them
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn get_key(
         &self,
         problem: &Problem,
         clauses: &[ClauseIndex],
         variables: &[VariableIndex],
         removed: &[VariableIndex],
+        classes: Option<&[u32]>,
         hash: u64,
         state: &SearchState<S>,
     ) -> CacheKey {
         let mut repr = self
             .strategy
             .get_representation(problem, clauses, variables, state);
-        if !removed.is_empty() {
+        // With the classes of equivalent existential variables (see `crate::components`), four
+        // runs: the removed values, even if there are none, then the classes
+        if !removed.is_empty() || classes.is_some() {
             repr.push(SEPARATOR);
             repr.extend(removed.iter().map(|v| v.0 as u32));
+        }
+        if let Some(classes) = classes {
+            repr.push(SEPARATOR);
+            repr.extend_from_slice(classes);
         }
         CacheKey {
             hash,
@@ -271,7 +281,7 @@ mod tests {
         let key = |caching| {
             let mut scheme = CachingScheme::<crate::semiring::LogProbability>::new(caching);
             scheme.init(problem.number_clauses(), problem.number_variables());
-            scheme.get_key(&problem, &clauses, &variables, &removed, 7, &state)
+            scheme.get_key(&problem, &clauses, &variables, &removed, None, 7, &state)
         };
         let hybrid = key(Caching::Hybrid);
         assert_eq!(

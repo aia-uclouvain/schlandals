@@ -20,13 +20,13 @@ import sys
 LAYERS = [
     ["common", "semiring", "error", "diagnostics", "parallel"],
     ["modelling"],
-    ["incidence", "occurrences", "search_state"],
+    ["incidence", "occurrences", "search_state", "decomposition"],
     ["caching"],
     ["components"],
     ["propagator", "ac", "logger"],
     ["branching", "preprocess"],
     ["solver"],
-    ["search"],
+    ["search", "structure"],
     ["compilation"],
     ["learning"],
     ["lib", "bindings"],  # the crate root (declarations, re-exports) and the Python bindings

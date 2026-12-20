@@ -1,7 +1,7 @@
 """Types of the extension module (see `src/bindings` for the documentation)."""
 
 import os
-from typing import List, Optional, Sequence, Tuple, Union
+from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 Weights = Sequence[Sequence[float]]
 
@@ -32,6 +32,7 @@ class ProblemBuilder:
 class Branching:
     MIN_IN_DEGREE: "Branching"
     MIN_OUT_DEGREE: "Branching"
+    BEAM_FRONTIER: "Branching"
 
 class Caching:
     HYBRID: "Caching"
@@ -160,6 +161,12 @@ def solve(
     config: Optional[SearchConfig] = None,
     semiring: str = "probability",
 ) -> Solution: ...
+def structure(
+    problem: Problem,
+    weights: Optional[Weights] = None,
+    *,
+    log_weights: Optional[Weights] = None,
+) -> Optional[Dict[str, int]]: ...
 def compile(
     problem: Problem,
     weights: Optional[Weights] = None,

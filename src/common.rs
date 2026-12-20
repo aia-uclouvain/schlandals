@@ -12,6 +12,12 @@ pub enum Branching {
     /// implication graph; among those, one with the most active parents, then the one first in
     /// the problem. The search starts at the queries and climbs the graph.
     MinOutDegree,
+    /// The unfixed distribution of an active clause with the smallest rank in a static order:
+    /// the order of the existential variables, with a small frontier, that a beam search finds
+    /// from the roots of the implication graph (computed once, after preprocessing), a
+    /// distribution taking the position at which the last existential variable of one of its
+    /// clauses is reached. On a graph, the search sweeps the nodes from the source.
+    BeamFrontier,
 }
 
 /// How the sub-problems are identified in the cache.
