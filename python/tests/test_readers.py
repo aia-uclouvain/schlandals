@@ -205,6 +205,43 @@ def test_a_graph_of_two_edges(tmp_path):
     assert schlandals.solve(problem, weights).estimate == pytest.approx(0.8)
 
 
+def test_a_graph_query_with_several_targets(tmp_path):
+    # A square a - b - c - d - a: the probability that a does not reach both b and d, against the
+    # enumeration of the 16 subsets of edges
+    import itertools
+
+    edges = [("a", "b", 0.5), ("b", "c", 0.6), ("c", "d", 0.7), ("d", "a", 0.8)]
+    path = tmp_path / "square.graph"
+    path.write_text("UNDIRECTED\n" + "".join(f"{u} {v} {p}\n" for u, v, p in edges))
+
+    def reached(present, source):
+        seen, stack = {source}, [source]
+        while stack:
+            x = stack.pop()
+            for (u, v, _), up in zip(edges, present):
+                for a, b in ((u, v), (v, u)):
+                    if up and a == x and b not in seen:
+                        seen.add(b)
+                        stack.append(b)
+        return seen
+
+    def expected(targets):
+        total = 0.0
+        for present in itertools.product([True, False], repeat=len(edges)):
+            weight = 1.0
+            for (_, _, p), up in zip(edges, present):
+                weight *= p if up else 1 - p
+            if not set(targets) <= reached(present, "a"):
+                total += weight
+        return total
+
+    for targets in [["c"], ["b", "d"], ["b", "c", "d"], ["c", "c"]]:
+        problem, weights = schlandals.read(str(path), " ".join(["a", *targets]))
+        assert schlandals.solve(problem, weights).estimate == pytest.approx(expected(targets), abs=1e-12)
+    with pytest.raises(schlandals.InvalidProblemError, match="one or more targets"):
+        schlandals.read(str(path), "a")
+
+
 UAI = """BAYES
 3
 2 2 2

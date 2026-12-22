@@ -136,7 +136,9 @@ table with the same weights share one distribution. Here, 6 distributions instea
 The first line is `DIRECTED` or `UNDIRECTED`, and each other line an edge: its two nodes and its
 probability. The query is the source and the target, and the problem is, as in [the chapter on
 probabilistic graphs](probabilistic-graphs.md), the probability that the source does **not**
-reach the target.
+reach the target. With several targets after the source, it is the probability that the source
+does not reach all of them; in an undirected graph, one minus the probability that the source and
+the targets are connected (their K-terminal reliability).
 
 ```{code-cell} python
 graph = write("network.graph", """DIRECTED

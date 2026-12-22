@@ -111,9 +111,12 @@ def read_cnf(path: str | os.PathLike, query: Optional[str] = None) -> Tuple[Prob
 
 
 def read_graph(path: str | os.PathLike, query: str) -> Tuple[Problem, Weights]:
-    """The problem of a probabilistic graph: the source of ``query`` does not reach its target.
-    Each edge is a distribution (up, down); the nodes are existential variables after the
-    values of the distributions."""
+    """The problem of a probabilistic graph: the source of ``query`` does not reach all its
+    targets. The query is the source then one or more targets, separated by spaces; with several
+    targets, the problem is that at least one of them is not reached (in an undirected graph, the
+    complement of the K-terminal reliability of the source and the targets). Each edge is a
+    distribution (up, down); the nodes are existential variables after the values of the
+    distributions."""
     with open(path) as f:
         tokens = f.read().split()
     if not tokens or tokens[0] not in ("DIRECTED", "UNDIRECTED"):
@@ -133,8 +136,8 @@ def read_graph(path: str | os.PathLike, query: str) -> Tuple[Problem, Weights]:
         distributions.append([up, 1.0 - up])
         edges.append((tokens[i], tokens[i + 1]))
     ends = _query(query).split()
-    if len(ends) != 2:
-        raise InvalidProblemError(f"query: must be the source and the target nodes, got {query!r}")
+    if len(ends) < 2:
+        raise InvalidProblemError(f"query: must be the source and one or more targets, got {query!r}")
     for end in ends:
         if end not in names:
             raise InvalidProblemError(f"query: node {end} is not in the graph {path}")
@@ -148,7 +151,8 @@ def read_graph(path: str | os.PathLike, query: str) -> Tuple[Problem, Weights]:
         if not directed:
             builder.add_clause([-node[target], -up, node[source]])
     builder.add_clause([node[ends[0]]])
-    builder.add_clause([-node[ends[1]]])
+    # Not all the targets are reached
+    builder.add_clause([-node[target] for target in dict.fromkeys(ends[1:])])
     return builder.build(), distributions
 
 
