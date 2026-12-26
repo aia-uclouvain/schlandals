@@ -26,8 +26,9 @@ impl<S: OrderedSemiring> CachingScheme<S> {
     /// The key of a sub-problem: `clauses` and `variables` are its clauses and unfixed variables,
     /// given to the strategy, and `removed` the values set to false of its distributions. These
     /// decide the mass of the sub-problem but may be in none of its clauses, so they are always in
-    /// the key, after the strategy's representation. `classes` are the labels of the classes of
-    /// its equivalent existential variables, when it has some (see `crate::components`).
+    /// the key, after the strategy's representation. `rewritten` are its clauses written out with
+    /// the labels of the classes of equivalent existential variables, when this changes one (see
+    /// `crate::components`).
     // Too many arguments: the parts of a key, as `explore_component` has them
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn get_key(
@@ -36,22 +37,22 @@ impl<S: OrderedSemiring> CachingScheme<S> {
         clauses: &[ClauseIndex],
         variables: &[VariableIndex],
         removed: &[VariableIndex],
-        classes: Option<&[u32]>,
+        rewritten: Option<&[u32]>,
         hash: u64,
         state: &SearchState<S>,
     ) -> CacheKey {
         let mut repr = self
             .strategy
             .get_representation(problem, clauses, variables, state);
-        // With the classes of equivalent existential variables (see `crate::components`), four
-        // runs: the removed values, even if there are none, then the classes
-        if !removed.is_empty() || classes.is_some() {
+        // With rewritten clauses (see `crate::components`), four runs: the removed values, even
+        // if there are none, then the rewritten clauses
+        if !removed.is_empty() || rewritten.is_some() {
             repr.push(SEPARATOR);
             repr.extend(removed.iter().map(|v| v.0 as u32));
         }
-        if let Some(classes) = classes {
+        if let Some(rewritten) = rewritten {
             repr.push(SEPARATOR);
-            repr.extend_from_slice(classes);
+            repr.extend_from_slice(rewritten);
         }
         CacheKey {
             hash,

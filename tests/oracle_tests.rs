@@ -283,10 +283,11 @@ impl Instance {
 impl Instance {
     /// A random undirected graph query, encoded as `schlandals.read_graph` does: five to eight
     /// nodes, seven to twelve edges (parallel edges allowed), each a distribution {present,
-    /// absent} and the clauses v <- u, e and u <- v, e; the source a fact and the target false.
+    /// absent} and the clauses v <- u, e and u <- v, e; the source a fact and, for `targets`
+    /// targets (the last nodes), the clause that not all of them are reached.
     /// Present edges between nodes not reached make equivalent variables, whose parts the cache
     /// keys leave out. Instances that are trivially decided are skipped.
-    fn random_graph(seed: u64) -> (Self, f64) {
+    fn random_graph(seed: u64, targets: usize) -> (Self, f64) {
         for attempt in 0.. {
             let mut rng = Rng::new(seed * 1000 + attempt + 13);
             let nodes = rng.range(5, 8);
@@ -312,7 +313,7 @@ impl Instance {
                 clauses.push(vec![node(u), -node(v), -present]);
             }
             clauses.push(vec![node(0)]);
-            clauses.push(vec![-node(nodes - 1)]);
+            clauses.push((nodes - targets..nodes).map(|v| -node(v)).collect());
             let instance = Self {
                 distributions,
                 n_existential: nodes,
@@ -505,10 +506,11 @@ fn check_random_horn(branching: Branching, compile: bool) {
 #[test]
 fn graph_queries_are_counted_exactly() {
     for branching in ALL_BRANCHINGS {
-        for seed in 0..150 {
-            let (instance, _) = Instance::random_graph(seed);
-            assert_exact(&instance, branching, false, &format!("graph seed {seed}"));
-            assert_exact(&instance, branching, true, &format!("graph seed {seed}"));
+        for (seed, targets) in (0..150).flat_map(|seed| (1..=3).map(move |k| (seed, k))) {
+            let (instance, _) = Instance::random_graph(seed, targets);
+            let name = format!("graph seed {seed}, {targets} targets");
+            assert_exact(&instance, branching, false, &name);
+            assert_exact(&instance, branching, true, &name);
         }
     }
 }

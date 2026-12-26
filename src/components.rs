@@ -36,21 +36,38 @@
 //! class: the equivalences satisfy it. An existential variable is external when it is in a
 //! clause that is not internal.
 //!
-//! When a component has two equivalent variables, its key leaves out its internal clauses and the
-//! existential variables that are not external, and gives the class of each external one (its
-//! smallest external member). Two sub-problems that differ only by parts tied up by equivalences
-//! (on a graph, by how the decided edges join the nodes not reached) get the same key. This is
-//! sound: with $N$ the clauses that are not internal, $I$ the internal ones and $Eq$ the
-//! equalities of the classes, (1) $I$ implies $Eq$, since the implications of each pair are in
-//! $I$; (2) $Eq$ implies $I$, since each internal clause has its head equal to a variable of its
-//! body; so the clauses are equivalent to $N \wedge Eq$. (3) The existential variables that are
-//! not external are in no clause of $N$: each takes the value of an external member of its class,
-//! or any value if there is none. So whether a model of the probabilistic variables extends to
-//! the existential ones depends only on $N$ and on the classes of the external variables, which
-//! the key gives, with the probabilistic variables as before. If no class has two external
-//! members, the key is the one of the component without the parts left out, so it is shared with
-//! the sub-problems where these parts were never there. The equivalences are computed from the
-//! active clauses each time a key is made, so they need no undo.
+//! When a component has two equivalent variables, its key leaves out its internal clauses, and
+//! replaces each existential variable of the other clauses by the label of its class: its
+//! smallest anchored external member, if it has one, else its smallest external member, where an
+//! anchored variable is in a clause that is not internal and has an unfixed probabilistic
+//! variable. The key lists the probabilistic variables and the labels, the clauses unchanged by
+//! the labels as before, and the others written out with their labels. Two sub-problems that
+//! differ only by parts tied up by equivalences get the same key: on a graph, by how the decided
+//! edges join the nodes not reached, or by which targets of a query are left in the class of a
+//! node of the frontier (the anchored labels are the nodes of the frontier, whatever the targets).
+//!
+//! This is sound. Let $N$ be the clauses that are not internal, $I$ the internal ones, $Eq$ the
+//! equalities of the classes, and $N[r]$ the clauses $N$ with each existential variable replaced
+//! by the label of its class.
+//!
+//! 1. $I$ implies $Eq$: the two implications of each equivalent pair are clauses of $I$, so $I$
+//!    makes the pair equal, and the classes by transitivity.
+//! 2. $Eq$ implies $I$: each internal clause has its head equal to one of its body variables.
+//! 3. So the clauses are equivalent to $N \wedge Eq$, and to $N[r] \wedge Eq$: under $Eq$, each
+//!    variable has the value of its label.
+//! 4. A model of the probabilistic variables extends to the existential ones in $N[r] \wedge Eq$
+//!    if and only if it extends in $N[r]$: a model of $N[r]$ gives its value to each label, the
+//!    other members of the class take it, which satisfies $Eq$, and they are in no clause of
+//!    $N[r]$. The classes with no external member are in no clause of $N$ at all.
+//!
+//! So the count of the component depends only on $N[r]$ and on its distributions, which the key
+//! gives: the written-out clauses directly; an unchanged clause by its index if it is modified;
+//! an unmodified clause, which has all its literals, is in $N$ exactly when its variables are in
+//! the key (two of them, as distinct labels, are not in one class, so it is not internal). If no
+//! clause is changed by the labels, the key is the one of the component without the parts left
+//! out, so it is shared with the sub-problems where these parts were never there. The
+//! equivalences are computed from the active clauses each time a key is made, so they need no
+//! undo.
 
 use crate::caching::*;
 use crate::modelling::index::{ClauseIndex, DistributionIndex, VariableIndex};
@@ -116,6 +133,8 @@ pub(crate) struct ComponentExtractor<S> {
     class_touched: Vec<usize>,
     /// For each variable, the last detection in which it was found external
     external: Vec<u32>,
+    /// For each variable, the last detection in which it was found anchored
+    anchored: Vec<u32>,
     /// For each class representative, the last detection in which its class was labelled, and its
     /// label then
     labelled: Vec<u32>,
@@ -207,6 +226,7 @@ impl<S: OrderedSemiring> ComponentExtractor<S> {
             class_parent: (0..g.number_variables()).collect(),
             class_touched: vec![],
             external: vec![0; g.number_variables()],
+            anchored: vec![0; g.number_variables()],
             labelled: vec![0; g.number_variables()],
             class_label: vec![VariableIndex(0); g.number_variables()],
             internal: vec![0; g.number_clauses()],
@@ -232,6 +252,7 @@ impl<S: OrderedSemiring> ComponentExtractor<S> {
         self.distribution_positions = (0..g.number_distributions()).collect();
         self.seen_var = vec![0; g.number_variables()];
         self.external = vec![0; g.number_variables()];
+        self.anchored = vec![0; g.number_variables()];
         self.labelled = vec![0; g.number_variables()];
         self.internal = vec![0; g.number_clauses()];
         self.epoch = 1;
@@ -399,8 +420,9 @@ impl<S: OrderedSemiring> ComponentExtractor<S> {
             return None;
         }
         let epoch = self.epoch;
-        // The internal clauses, and the existential variables of the other clauses
-        let mut hash = 0u64;
+        // The internal clauses; the external variables, and those anchored: in a clause that is
+        // not internal and has an unfixed probabilistic variable
+        let unfixed_existential = |v: VariableIndex| !state.is_fixed(v) && !g[v].is_probabilitic();
         for &clause in &self.clauses[start..start + size] {
             let head = g[clause]
                 .iter()
@@ -409,60 +431,117 @@ impl<S: OrderedSemiring> ComponentExtractor<S> {
                 .filter(|&h| !g[h].is_probabilitic());
             let internal = head.is_some_and(|h| {
                 g[clause].iter().any(|l| {
-                    let v = l.to_variable();
                     !l.is_positive()
-                        && !state.is_fixed(v)
-                        && !g[v].is_probabilitic()
-                        && self.class(v) == self.class(h)
+                        && unfixed_existential(l.to_variable())
+                        && self.class(l.to_variable()) == self.class(h)
                 })
             });
             if internal {
                 self.internal[clause.0] = epoch;
-            } else {
-                hash ^= g[clause].hash();
-                for v in g[clause].iter_variables() {
-                    if !state.is_fixed(v) && !g[v].is_probabilitic() {
-                        self.external[v.0] = epoch;
+                continue;
+            }
+            let open = g[clause]
+                .iter_variables()
+                .any(|v| !state.is_fixed(v) && g[v].is_probabilitic());
+            for v in g[clause].iter_variables() {
+                if unfixed_existential(v) {
+                    self.external[v.0] = epoch;
+                    if open {
+                        self.anchored[v.0] = epoch;
                     }
                 }
             }
         }
+        // The label of each class: its smallest anchored external member, else its smallest
+        // external member (the variables are sorted)
+        for anchored_only in [true, false] {
+            for i in 0..self.variables_cache.len() {
+                let v = self.variables_cache[i];
+                if g[v].is_probabilitic()
+                    || self.external[v.0] != epoch
+                    || (anchored_only && self.anchored[v.0] != epoch)
+                {
+                    continue;
+                }
+                let class = self.class(v);
+                if self.labelled[class] != epoch {
+                    self.labelled[class] = epoch;
+                    self.class_label[class] = v;
+                }
+            }
+        }
+        let label = |v: VariableIndex| -> VariableIndex {
+            if g[v].is_probabilitic() {
+                v
+            } else {
+                self.class_label[self.class(v)]
+            }
+        };
+        // The clauses that are not internal, with each variable replaced by its label: written
+        // out, as (index, number of heads, head, number of bodies, bodies), when this changes one
+        let mut hash = 0u64;
+        let mut rewritten: Vec<(ClauseIndex, Vec<u32>)> = vec![];
+        for &clause in &self.clauses[start..start + size] {
+            if self.internal[clause.0] == epoch {
+                continue;
+            }
+            let unfixed = || {
+                g[clause]
+                    .iter()
+                    .filter(|l| !state.is_fixed(l.to_variable()))
+            };
+            if unfixed().all(|l| label(l.to_variable()) == l.to_variable()) {
+                hash ^= g[clause].hash();
+                continue;
+            }
+            let head: Vec<VariableIndex> = unfixed()
+                .filter(|l| l.is_positive())
+                .map(|l| label(l.to_variable()))
+                .collect();
+            let mut body: Vec<VariableIndex> = unfixed()
+                .filter(|l| !l.is_positive())
+                .map(|l| label(l.to_variable()))
+                .collect();
+            body.sort_unstable();
+            body.dedup();
+            let mix = g[clause].hash() | 1;
+            hash ^= g[clause].hash().rotate_left(16);
+            for h in &head {
+                hash ^= g[*h].hash().wrapping_mul(mix).rotate_left(1);
+            }
+            for b in &body {
+                hash ^= g[*b].hash().wrapping_mul(mix);
+            }
+            let mut entry = vec![clause.0 as u32, head.len() as u32];
+            entry.extend(head.iter().map(|v| v.0 as u32));
+            entry.push(body.len() as u32);
+            entry.extend(body.iter().map(|v| v.0 as u32));
+            rewritten.push((clause, entry));
+        }
+        rewritten.sort_unstable_by_key(|(c, _)| *c);
         let clauses: Vec<ClauseIndex> = self
             .clauses_cache
             .iter()
             .copied()
-            .filter(|c| self.internal[c.0] != epoch)
+            .filter(|c| {
+                self.internal[c.0] != epoch
+                    && rewritten.binary_search_by_key(c, |(r, _)| *r).is_err()
+            })
             .collect();
+        // The probabilistic variables and the labels
         let variables: Vec<VariableIndex> = self
             .variables_cache
             .iter()
             .copied()
-            .filter(|v| g[*v].is_probabilitic() || self.external[v.0] == epoch)
+            .filter(|&v| g[v].is_probabilitic() || (self.external[v.0] == epoch && label(v) == v))
             .collect();
-        // The class of each external variable: its smallest external member, the first met in
-        // the sorted variables
-        let mut labels = vec![];
-        let mut merged = false;
-        for &v in &variables {
-            hash ^= g[v].hash();
-            if g[v].is_probabilitic() {
-                continue;
-            }
-            let class = self.class(v);
-            if self.labelled[class] != epoch {
-                self.labelled[class] = epoch;
-                self.class_label[class] = v;
-            }
-            let label = self.class_label[class];
-            if label != v {
-                merged = true;
-                hash ^= g[v].hash().wrapping_mul(g[label].hash() | 1);
-            }
-            labels.push(label.0 as u32);
+        for v in &variables {
+            hash ^= g[*v].hash();
         }
         for v in &self.removed_cache {
             hash ^= g[*v].hash().rotate_left(32);
         }
+        let rewritten: Vec<u32> = rewritten.into_iter().flat_map(|(_, e)| e).collect();
         for v in self.class_touched.drain(..) {
             self.class_parent[v] = v;
         }
@@ -471,7 +550,7 @@ impl<S: OrderedSemiring> ComponentExtractor<S> {
             &clauses,
             &variables,
             &self.removed_cache,
-            merged.then_some(labels.as_slice()),
+            (!rewritten.is_empty()).then_some(rewritten.as_slice()),
             hash,
             state,
         ))
@@ -504,6 +583,7 @@ impl<S: OrderedSemiring> ComponentExtractor<S> {
         if self.epoch == u32::MAX {
             self.seen_var.fill(0);
             self.external.fill(0);
+            self.anchored.fill(0);
             self.labelled.fill(0);
             self.internal.fill(0);
             self.epoch = 0;
@@ -862,6 +942,62 @@ mod cache_key_tests {
         // members in the key, so the key is the plain one
         let alone = graph_key([false, false, false, false]);
         assert!(apart == alone);
+    }
+
+    /// A query that not both targets t1 and t2 are reached, at a node w of the frontier: the
+    /// existentials w, t1, t2, z (variables 7 to 10), the edges e1 = w-t1, e2 = w-t2 and f = w-z
+    /// (distributions {present, absent}, values 1 to 6), each the clauses v <- u, e and u <- v, e,
+    /// and not (t1 and t2). The key once `reached` is reached and the edge to the other target is
+    /// present (or absent, if `tied` is false), the edge to `reached` absent, and f undecided
+    fn query_key(reached: usize, tied: bool) -> CacheKey {
+        let mut builder = ProblemBuilder::new();
+        for _ in 0..3 {
+            builder.add_distribution(2).unwrap();
+        }
+        builder.add_existential_variables(4);
+        let (w, t1, t2, z) = (7, 8, 9, 10);
+        for (i, &(u, v)) in [(w, t1), (w, t2), (w, z)].iter().enumerate() {
+            let present = 2 * i as isize + 1;
+            builder.add_clause(vec![v, -u, -present]).unwrap();
+            builder.add_clause(vec![u, -v, -present]).unwrap();
+        }
+        builder.add_clause(vec![-t1, -t2]).unwrap();
+        let problem = builder.build();
+        let labels = labels(&problem, &vec![vec![0.5, 0.5]; 3]);
+        let mut state = SearchState::new(&problem, &labels);
+        // Target 1 is t1, its edge e1 (values 0, 1, clauses 0, 1); target 2 is t2, e2 (2, 3; 2, 3)
+        let edge = |target: usize| (VariableIndex(2 * target - 2), 2 * target - 2);
+        let other = 3 - reached;
+        // The edge to the reached target absent: its clauses satisfied
+        let (value, clause) = edge(reached);
+        state.set_variable(&problem, value, false);
+        state.set_variable(&problem, VariableIndex(value.0 + 1), true);
+        state.deactivate(ClauseIndex(clause));
+        state.deactivate(ClauseIndex(clause + 1));
+        // The edge to the other target
+        let (value, clause) = edge(other);
+        state.set_variable(&problem, value, tied);
+        state.set_variable(&problem, VariableIndex(value.0 + 1), !tied);
+        if tied {
+            state.set_modified_occurrences(value);
+        } else {
+            state.deactivate(ClauseIndex(clause));
+            state.deactivate(ClauseIndex(clause + 1));
+        }
+        // The reached target true: the query loses it
+        let target = VariableIndex(6 + reached);
+        state.set_variable(&problem, target, true);
+        state.set_modified_occurrences(target);
+        component(&problem, &mut state).0
+    }
+
+    #[test]
+    fn which_target_is_left_in_the_class_of_a_frontier_node_is_not_in_the_key() {
+        // t1 reached and t2 tied to w, or t2 reached and t1 tied to w: the query is "not w" for
+        // both, w is anchored by f
+        assert!(query_key(1, true) == query_key(2, true));
+        // The target left alone, not tied to w: another sub-problem
+        assert!(query_key(1, true) != query_key(1, false));
     }
 
     #[test]
